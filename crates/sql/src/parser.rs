@@ -275,6 +275,15 @@ impl<'a> Parser<'a> {
         if self.eat(&TokenKind::Dot) {
             // Only the current database may be named.
             let third = self.label()?;
+            if self.is(&TokenKind::Dot) {
+                let mut all = format!("{}.{}.{}", first.name, second, third);
+                while self.eat(&TokenKind::Dot) {
+                    all.push('.');
+                    all.push_str(&self.label()?);
+                }
+                return Err(SqlError::at(codes::SYNTAX_ERROR,
+                    format!("improper qualified name (too many dotted names): {}", all), first.position));
+            }
             if self.catalog == Some(first.name.as_str()) {
                 return Ok(QualifiedName { schema: Some(second), name: third, position: first.position });
             }
@@ -582,7 +591,11 @@ impl<'a> Parser<'a> {
                 let mut ids = Vec::new();
                 if !self.eat_kw("all") {
                     loop {
-                        ids.push(self.qualified_name()?);
+                        // PostgreSQL finds another database's name later, without its place.
+                        ids.push(self.qualified_name().map_err(|mut e| {
+                            if e.code == codes::FEATURE_NOT_SUPPORTED { e.position = None; }
+                            e
+                        })?);
                         if !self.eat(&TokenKind::Comma) { break; }
                     }
                 }

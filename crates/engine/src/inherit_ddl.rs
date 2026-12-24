@@ -582,7 +582,7 @@ impl Engine {
 }
 
 /// One notice for everything that a change of several tables took along.
-fn gather(result: &mut QueryResult) {
+pub(crate) fn gather(result: &mut QueryResult) {
     let mut lines = Vec::new();
     result.notices.retain(|n| {
         let n = &n.error;

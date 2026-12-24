@@ -249,7 +249,7 @@ fn assignment_cast(from: Type, to: Type) -> bool {
 
 fn explicit_cast(from: Type, to: Type) -> bool {
     use Type::*;
-    crate::geometry::cast(from, to).is_some() || matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Hstore, Json | Jsonb) | (Array(25), Hstore)) || matches!((from, to), (Int4 | Int8, Bit) | (Bit, Int4 | Int8)) || matches!((from, to), (Int2 | Int4 | Int8, Regconfig | Regdictionary)) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
+    crate::geometry::cast(from, to).is_some() || matches!(from, Text | Varchar | Bpchar | Citext) || matches!((from, to), (Hstore, Json | Jsonb) | (Array(25), Hstore)) || matches!((from, to), (Int4 | Int8, Bit) | (Bit, Int4 | Int8)) || matches!((from, to), (Int2 | Int4 | Int8, Regconfig | Regdictionary) | (Regconfig | Regdictionary, Int4 | Int8)) || matches!((from, to), (Int4, Bool) | (Bool, Int4) | (Jsonb, Bool | Numeric | Int2 | Int4 | Int8 | Float4 | Float8))
 }
 
 /// A value of an object-name type such as `regclass`, which is held as a
@@ -1524,6 +1524,12 @@ impl<'a> Binder<'a> {
             let l = self.beside(&r, l)?;
             (l, r)
         } else { (l, r) };
+        // A search configuration or dictionary beside a number is its OID.
+        let named = |t: Type| matches!(t, Regconfig | Regdictionary);
+        let number = |t: Type| matches!(t, Int2 | Int4 | Int8);
+        let (l, r) = if named(l.ty) && number(r.ty) { (self.object_number(l)?, r) }
+            else if number(l.ty) && named(r.ty) { let r = self.object_number(r)?; (l, r) }
+            else { (l, r) };
         match (l.ty, r.ty) {
             (Unknown, Unknown) => {
                 let l = self.coerce_implicit(l, Text)?;

@@ -226,7 +226,8 @@ impl Engine {
                         found.add(format!("table {}",self.reg_name(2205,c.oid)),&format!("table {}",self.reg_name(2205,t.oid)));
                     }
                 }
-                found.finish(cascade,Some(&format!("schema {}",name)),&mut result)?;
+                let root = format!("schema {}",name);
+                found.finish(cascade,if names.len() == 1 { Some(root.as_str()) } else { None },&mut result)?;
                 let ids: Vec<u32> = sequences.iter().map(|s| s.id).chain(functions.iter().chain(&types).copied()).collect();
                 let dependents = self.dependents_of(&ids,&gone)?;
                 self.remove_dependents(dependents)?;
@@ -255,6 +256,7 @@ impl Engine {
             self.remove_acl(id)?;
             self.spaces.remove(&id);
         }
+        crate::inherit_ddl::gather(&mut result);
         Ok(result)
     }
 }

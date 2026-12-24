@@ -202,7 +202,7 @@ fn castable(from: Type,id: u32,explicit: bool) -> bool {
     if from == Type::Unknown { return true; }
     match id {
         19 => true,
-        26 => matches!(from,Type::Int2 | Type::Int4 | Type::Int8) || explicit && from.is_text(),
+        26 => matches!(from,Type::Int2 | Type::Int4 | Type::Int8 | Type::Regconfig | Type::Regdictionary) || explicit && from.is_text(),
         _ => matches!(from,Type::Int2 | Type::Int4 | Type::Int8) || from.is_text(),
     }
 }
@@ -231,6 +231,12 @@ impl Binder<'_> {
             return Ok(Bound::new(Kind::Param(*n),base(id,array),pos));
         }
         Ok(b)
+    }
+
+    /// The OID that a `regconfig` or `regdictionary` value stands for.
+    pub(crate) fn object_number(&mut self,b: Bound) -> Result<Bound,SqlError> {
+        let same = b.clone();
+        Ok(self.builtin_coerce(b,26,false,true)?.unwrap_or(same))
     }
 
     /// `b` as a value of the built-in type `id`; `None` if there is no such

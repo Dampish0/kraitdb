@@ -131,6 +131,7 @@ fn oid_arg(v: &Value) -> Result<Option<u32>, SqlError> {
     match v {
         I(n) => Ok(Some(*n as u32)),
         L(n) => u32::try_from(*n).map(Some).map_err(|_| SqlError::new("22003", "OID out of range".to_string())),
+        Value::Enum(3734 | 3769,n,_) => Ok(Some(*n)),
         _ => Ok(format_text(v).and_then(|t| t.parse::<u32>().ok())),
     }
 }
