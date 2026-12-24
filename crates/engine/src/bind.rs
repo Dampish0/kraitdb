@@ -2006,6 +2006,7 @@ impl<'a> Binder<'a> {
             return crate::scalar::bind(self,&format!("#ext{}",name),bound,params,ty,at);
         }
         if let Some(ty) = crate::builtin::signature(name,bound.len()) {
+            if let Some(db) = db { db.type_arguments(name,&mut bound)?; }
             if name == "pg_partition_root" { bound = crate::builtin::relation_args(self.engine,bound)?; }
             return Ok(Bound::new(Kind::Call(name.to_string(),bound),ty,pos));
         }

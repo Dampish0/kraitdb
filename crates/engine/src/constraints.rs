@@ -794,49 +794,52 @@ impl Timing {
 }
 
 impl Engine {
-    /// The name in `ids` that means this index of a table: its own, or that
-    /// of an index above it.
-    fn handed_from<'a>(&'a self, t: &'a Table, x: &'a index::Index, ids: &[sql::Ident]) -> &'a String {
+    /// Whether `name` in schema `space` means this index of a table: by its
+    /// own name, or by that of an index above it.
+    fn handed_from(&self, t: &Table, x: &index::Index, space: u32, name: &str) -> bool {
         let (mut at,mut index) = (t,x);
         loop {
-            if ids.iter().any(|id| id.name == index.spec.name) { return &index.spec.name; }
-            let Some(up) = &index.extra.parent else { return &x.spec.name; };
-            let Some(p) = self.parent(at) else { return &x.spec.name; };
-            let Some(next) = p.indexes.iter().find(|x| &x.spec.name == up) else { return &x.spec.name; };
+            if at.schema == space && index.spec.name == name { return true; }
+            let Some(up) = &index.extra.parent else { return false; };
+            let Some(p) = self.parent(at) else { return false; };
+            let Some(next) = p.indexes.iter().find(|x| &x.spec.name == up) else { return false; };
             at = p;
             index = next;
         }
     }
 
-    pub(super) fn set_constraints(&mut self,ids:&[sql::Ident],mode:bool) -> Result<QueryResult,SqlError> {
-        let mut found = BTreeSet::new();
+    /// The constraints of this name in a schema, and for each whether it
+    /// starts out deferred, if it can be.
+    fn constraints_named(&self, space: u32, name: &str) -> Vec<(u32,Option<bool>)> {
+        let mut found = Vec::new();
+        for table in self.tables.values() {
+            found.extend(table.indexes.iter().filter(|x| x.owner!=index::Owner::None && self.handed_from(table,x,space,name))
+                .map(|x| (x.oid,x.extra.options.mode)));
+            if table.schema != space { continue; }
+            found.extend(table.rules.iter().filter(|r| r.name == name)
+                .map(|r| (r.oid,match &r.test { Test::Foreign(f)=>f.mode,_=>None })));
+        }
+        found.extend(self.objects.triggers.values().map(|(t,_)| t).filter(|t| t.constraint && t.constraint_name() == name
+            && self.tables.of(t.table_oid).map_or(false,|on| on.schema == space)).map(|t| (t.oid,t.mode)));
+        found
+    }
+
+    /// A name without a schema means the constraints in the first schema on
+    /// the search path that has any of that name.
+    pub(super) fn set_constraints(&mut self,ids:&[sql::QualifiedName],mode:bool) -> Result<QueryResult,SqlError> {
         let mut next = self.timing.state().modes.clone();
         if ids.is_empty() {
             next.each.clear();
             next.all = Some(mode);
         }
-        for table in self.tables.values() {
-            let keys = table.indexes.iter().filter(|x|x.owner!=index::Owner::None)
-                .map(|x|(x.oid,self.handed_from(table,x,ids),x.extra.options.mode));
-            let rules = table.rules.iter().map(|r|(r.oid,&r.name,match &r.test { Test::Foreign(f)=>f.mode,_=>None }));
-            for (oid,name,initial) in keys.chain(rules) {
-                if ids.is_empty() || !ids.iter().any(|id|&id.name==name) { continue; }
-                found.insert(name.clone());
-                if initial.is_some() { next.each.insert(oid,mode); }
-                else if mode && !ids.is_empty() {
-                    return Err(SqlError::new("42809",format!("constraint \"{}\" is not deferrable",name)));
-                }
-            }
-        }
-        for (t,_) in self.objects.triggers.values() {
-            let name = t.constraint_name();
-            if !t.constraint || !ids.iter().any(|id|id.name==*name) { continue; }
-            found.insert(name.clone());
-            if t.mode.is_some() { next.each.insert(t.oid,mode); }
-            else if mode { return Err(SqlError::new("42809",format!("constraint \"{}\" is not deferrable",name))); }
-        }
         for id in ids {
-            if !found.contains(&id.name) { return Err(SqlError::new("42704",format!("constraint \"{}\" does not exist",id.name))); }
+            let spaces = match &id.schema { Some(s) => vec![self.required_schema(s)?],None => self.path_ids(true) };
+            let found = spaces.iter().map(|&s| self.constraints_named(s,&id.name)).find(|all| !all.is_empty())
+                .ok_or_else(|| SqlError::new("42704",format!("constraint \"{}\" does not exist",id.name)))?;
+            for (oid,initial) in found {
+                if initial.is_some() { next.each.insert(oid,mode); }
+                else if mode { return Err(SqlError::new("42809",format!("constraint \"{}\" is not deferrable",id.name))); }
+            }
         }
         let saved = std::mem::replace(&mut self.timing.state().modes,next);
         if let Err(e) = self.recheck(false).and_then(|_| self.fire_events(false)) { self.timing.state().modes = saved; return Err(e); }

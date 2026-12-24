@@ -47,7 +47,7 @@ pub enum Statement {
     Explain(Box<Explain>),
     Statistics(Box<StatisticsStmt>),
     CreateIndex(CreateIndex),
-    SetConstraints(Vec<Ident>, bool),
+    SetConstraints(Vec<QualifiedName>, bool),
     /// The flag is `CONCURRENTLY`.
     DropIndex(DropTable, bool),
     Reindex(Reindex),

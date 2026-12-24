@@ -582,7 +582,7 @@ impl<'a> Parser<'a> {
                 let mut ids = Vec::new();
                 if !self.eat_kw("all") {
                     loop {
-                        ids.push(self.col_id()?);
+                        ids.push(self.qualified_name()?);
                         if !self.eat(&TokenKind::Comma) { break; }
                     }
                 }

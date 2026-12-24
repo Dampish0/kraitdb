@@ -61,6 +61,15 @@ Z 49
 t 0000
 T [('?column?', False, 0, 23, 4, -1, 0)]
 Z 49
+-- catalog function arguments
+1
+t 0004000000190000001a0000001700000019
+T [('set_config', False, 0, 25, -1, -1, 0), ('format_type', False, 0, 25, -1, -1, 0), ('quote_ident', False, 0, 25, -1, -1, 0)]
+2
+T [('set_config', False, 0, 25, -1, -1, 0), ('format_type', False, 0, 25, -1, -1, 0), ('quote_ident', False, 0, 25, -1, -1, 0)]
+D 0003000000067075626c696300000007696e74656765720000000422614222
+C 53454c454354203100
+Z 49
 -- ambiguous
 E {'S': 'ERROR', 'C': '42P18', 'M': 'could not determine data type of parameter $1'}
 Z 49

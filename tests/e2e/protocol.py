@@ -69,6 +69,8 @@ def cases():
     yield 'infer', parse('select b, $2::int8, $3 from proto_data where a=$1'), describe, \
         bind([b'1', b'42', None]), portal, execute(), sync
     yield 'describe only', parse('select 1/0'), describe, sync
+    yield 'catalog function arguments', parse("select set_config('search_path',$1,true), format_type($2,$3), quote_ident($4)"), \
+        (b'D', b'S\0'), bind([b'public', b'23', b'-1', b'aB']), portal, execute(), sync
     yield 'ambiguous', parse('select $1 is null'), describe, sync
     yield 'pipeline rollback', bind([b'2', b'lose'], 'ins'), execute(), parse('select 1/(a-1) from proto_data'), bind(), \
         execute(), parse('select 4'), execute(), sync

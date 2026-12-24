@@ -168,6 +168,27 @@ impl Engine {
         Ok(())
     }
 
+    /// Give parameters of unknown type in a call of a built-in function the
+    /// types that it declares there. Of several, `text` goes first, as for
+    /// PostgreSQL; others stay unknown.
+    pub(super) fn type_arguments(&self, name: &str, args: &mut [Bound]) -> Result<(), SqlError> {
+        let open = |b: &Bound| if b.ty == Type::Unknown { match b.kind { Kind::Param(n) => Some(n), _ => None } } else { None };
+        if !args.iter().any(|b| open(b).is_some()) { return Ok(()); }
+        let Some(forms) = syscat::signatures::FUNCTIONS.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(' ')) else { return Ok(()); };
+        let forms: Vec<Vec<u32>> = forms.split(' ').filter_map(|f| f.split(':').next())
+            .map(|f| f.split(',').filter_map(|t| t.parse().ok()).collect::<Vec<u32>>()).filter(|f| f.len() == args.len()).collect();
+        for (i,b) in args.iter_mut().enumerate() {
+            let Some(n) = open(b) else { continue; };
+            let types: BTreeSet<u32> = forms.iter().filter_map(|f| f.get(i).copied()).collect();
+            let only = if types.len() == 1 { types.first().copied() } else { None };
+            let Some(oid) = types.get(&25).copied().or(only) else { continue; };
+            let Ok(ty) = parameter_type(oid) else { continue; };
+            self.infer(n,oid,b.pos)?;
+            b.ty = ty;
+        }
+        Ok(())
+    }
+
     /// Whether parameter `n` has no value: EXPLAIN (GENERIC_PLAN) plans without.
     pub(super) fn valueless(&self, n: usize) -> bool {
         self.params.as_ref().map_or(false, |p| p.values.get(n.saturating_sub(1)).is_none())
