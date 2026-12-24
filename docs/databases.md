@@ -91,6 +91,7 @@ version 2; the server rewrites it as version 3 on every start before
 accepting writes. Version 2 builds accept only versions 1 and 2, so they
 refuse an upgraded directory with `invalid control file magic or
 version`; their system heap reader would also reject tags 2 and 3.
+Tag 4 holds one part of a [large catalog entry](catalog.md#persistence-and-visibility).
 
 On the first start of a pre-databases directory, in one transaction:
 

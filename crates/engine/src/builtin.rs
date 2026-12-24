@@ -122,7 +122,7 @@ pub(super) fn relation_args(db: Option<&Engine>,args: Vec<Bound>) -> Result<Vec<
 }
 
 fn number(v: &Value) -> Option<i64> {
-    match v { L(n) => Some(*n), I(n) => Some(i64::from(*n)), _ => format_text(v)?.parse().ok() }
+    match v { L(n) => Some(*n), I(n) => Some(i64::from(*n)), Value::Enum(3734 | 3769,n,_) => Some(i64::from(*n)), _ => format_text(v)?.parse().ok() }
 }
 
 /// An `oid` argument as PostgreSQL coerces it: int4 reinterprets its

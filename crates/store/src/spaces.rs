@@ -106,7 +106,14 @@ impl Names {
 pub(crate) enum Entry<'a> {
     Relation { phys: u32, space: u32, logical: u32 },
     Catalog { space: u32, key: u32, bytes: &'a [u8] },
+    /// One of the `total` rows of an entry that doesn't fit on a page.
+    Part { space: u32, key: u32, index: u32, total: u32, bytes: &'a [u8] },
 }
+
+/// The bytes of an entry in each of its rows, when it takes several.
+const PART: usize = 8000;
+/// The most rows of one entry, which makes 1 GB as in PostgreSQL.
+const PARTS: u32 = 134_217;
 
 pub(crate) fn entry(row: &[u8]) -> Result<Entry<'_>, SqlError> {
     let mut input = Input(row);
@@ -124,6 +131,13 @@ pub(crate) fn entry(row: &[u8]) -> Result<Entry<'_>, SqlError> {
         3 => {
             let id = input.word()?;
             Ok(Entry::Catalog { space: key, key: id, bytes: input.0 })
+        }
+        4 => {
+            let id = input.word()?;
+            let index = input.word()?;
+            let total = input.word()?;
+            if index >= total || total < 2 || total > PARTS || input.0.is_empty() { return Err(corrupt()); }
+            Ok(Entry::Part { space: key, key: id, index, total, bytes: input.0 })
         }
         _ => Err(corrupt()),
     }
@@ -157,13 +171,64 @@ fn catalog_row(space: u32, key: u32, value: &[u8]) -> Vec<u8> {
     row
 }
 
+/// The rows that hold an entry: one, or as many as its size takes.
+fn catalog_rows(space: u32, key: u32, value: &[u8]) -> Result<Vec<Vec<u8>>, SqlError> {
+    let whole = catalog_row(space, key, value);
+    if whole.len() <= storage::heap_page::MAX_TUPLE_SIZE { return Ok(vec![whole]); }
+    let total = u32::try_from(value.len().div_ceil(PART)).ok().filter(|n| *n <= PARTS)
+        .ok_or_else(|| SqlError::new("54000", "definition is too large".to_string()))?;
+    Ok((0..total).zip(value.chunks(PART)).map(|(index, bytes)| part_row(space, key, index, total, bytes)).collect())
+}
+
+fn part_row(space: u32, key: u32, index: u32, total: u32, bytes: &[u8]) -> Vec<u8> {
+    let mut row = Vec::with_capacity(bytes.len().saturating_add(17));
+    row.push(4);
+    for n in [space, key, index, total] { row.extend_from_slice(&n.to_le_bytes()); }
+    row.extend_from_slice(bytes);
+    row
+}
+
+/// Visit the whole entries of the databases that `wanted` accepts, in heap
+/// order. An entry in parts comes after the others.
+fn entries_of(s: &State, wanted: &dyn Fn(u32) -> bool, visit: &mut dyn FnMut(u32, Vec<u8>) -> Result<(), SqlError>)
+    -> Result<(), SqlError> {
+    let mut parts: BTreeMap<(u32, u32), (u32, BTreeMap<u32, Vec<u8>>)> = BTreeMap::new();
+    heap(s, SYSTEM)?.scan(|_, row| {
+        match entry(row)? {
+            Entry::Catalog { space, key, bytes } if wanted(space) => visit(key, bytes.to_vec()),
+            Entry::Part { space, key, index, total, bytes } if wanted(space) => {
+                let all = parts.entry((space, key)).or_insert_with(|| (total, BTreeMap::new()));
+                if all.0 != total || all.1.insert(index, bytes.to_vec()).is_some() { return Err(corrupt()); }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    })?;
+    for ((_, key), (total, found)) in parts {
+        // Each index is below the total and occurs once.
+        if found.len() != total as usize { return Err(corrupt()); }
+        visit(key, found.into_values().flatten().collect())?;
+    }
+    Ok(())
+}
+
+/// Where the rows of an entry after its first one are.
+fn rest(s: &mut State, space: u32, key: u32) -> Result<Vec<Tid>, SqlError> {
+    let mut tids = Vec::new();
+    for index in 1..PARTS {
+        match entries::find(s, Name::Part(space, key, index))? {
+            Some(tid) => tids.push(tid),
+            None => break,
+        }
+    }
+    Ok(tids)
+}
+
 /// The catalog entries of `space` and the cluster, for a snapshot image.
 pub(crate) fn definitions(s: &State, space: u32) -> Result<Definitions, SqlError> {
     let mut out = Definitions::new();
-    heap(s, SYSTEM)?.scan(|_, row| {
-        if let Entry::Catalog { space: part, key, bytes } = entry(row)? {
-            if (part == space || part == SHARED_SPACE) && out.insert(key, Arc::new(bytes.to_vec())).is_some() { return Err(corrupt()); }
-        }
+    entries_of(s, &|part| part == space || part == SHARED_SPACE, &mut |key, bytes| {
+        if out.insert(key, Arc::new(bytes)).is_some() { return Err(corrupt()); }
         Ok(())
     })?;
     Ok(out)
@@ -263,8 +328,14 @@ impl Txn {
 
     pub(crate) fn put_row(&mut self, db: &Shared, s: &mut State, partition: u32, key: u32, old: Option<Tid>, value: &[u8])
         -> Result<(), SqlError> {
+        let rows = catalog_rows(partition, key, value)?;
         self.touched(partition);
-        self.edit(db, s, SYSTEM, SYSTEM, old, Some(&catalog_row(partition, key, value)))?;
+        let mut old = match old {
+            Some(tid) => std::iter::once(tid).chain(rest(s, partition, key)?).collect(),
+            None => Vec::new(),
+        }.into_iter();
+        for row in &rows { self.edit(db, s, SYSTEM, SYSTEM, old.next(), Some(row))?; }
+        for tid in old { self.edit(db, s, SYSTEM, SYSTEM, Some(tid), None)?; }
         Ok(())
     }
 
@@ -286,7 +357,8 @@ impl Txn {
         for partition in [self.space, SHARED_SPACE] {
             if let Some(tid) = entries::find(&mut s, Name::Catalog(partition, key))? {
                 self.touched(partition);
-                self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), None)?;
+                let rest = rest(&mut s, partition, key)?;
+                for tid in std::iter::once(tid).chain(rest) { self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), None)?; }
                 break;
             }
         }
@@ -324,11 +396,15 @@ impl Txn {
         let mut s = db.lock()?;
         for partition in [self.space, SHARED_SPACE] {
             if let Some(tid) = entries::find(&mut s, Name::Catalog(partition, key))? {
-                let row = heap(&s, SYSTEM)?.get(tid)?.ok_or_else(corrupt)?;
-                return match entry(&row)? {
-                    Entry::Catalog { bytes, .. } => Ok(Some(bytes.to_vec())),
-                    Entry::Relation { .. } => Err(corrupt()),
-                };
+                let mut all = Vec::new();
+                for tid in std::iter::once(tid).chain(rest(&mut s, partition, key)?) {
+                    let row = heap(&s, SYSTEM)?.get(tid)?.ok_or_else(corrupt)?;
+                    match entry(&row)? {
+                        Entry::Catalog { bytes, .. } | Entry::Part { bytes, .. } => all.extend_from_slice(bytes),
+                        Entry::Relation { .. } => return Err(corrupt()),
+                    }
+                }
+                return Ok(Some(all));
             }
         }
         Ok(None)
@@ -353,13 +429,8 @@ impl Txn {
         let db = self.shared()?;
         let s = db.lock()?;
         let mut rows = Vec::new();
-        heap(&s, SYSTEM)?.scan(|_, row| {
-            if let Entry::Catalog { space, key, bytes } = entry(row)? {
-                let wanted = match only { Some(p) => space == p, None => space == self.space || space == SHARED_SPACE };
-                if wanted { rows.push((key, bytes.to_vec())); }
-            }
-            Ok(())
-        })?;
+        let wanted = |space: u32| match only { Some(p) => space == p, None => space == self.space || space == SHARED_SPACE };
+        entries_of(&s, &wanted, &mut |key, bytes| { rows.push((key, bytes)); Ok(()) })?;
         Ok(rows)
     }
 
@@ -396,14 +467,9 @@ impl Txn {
             crate::sequence::copy_live(&db, &mut s, source, phys)?;
         }
         let mut rows = Vec::new();
-        heap(&s, SYSTEM)?.scan(|_, row| {
-            if let Entry::Catalog { space, key, bytes } = entry(row)? {
-                if space == template { rows.push((key, bytes.to_vec())); }
-            }
-            Ok(())
-        })?;
+        entries_of(&s, &|space| space == template, &mut |key, bytes| { rows.push((key, bytes)); Ok(()) })?;
         for (key, bytes) in rows {
-            self.edit(&db, &mut s, SYSTEM, SYSTEM, None, Some(&catalog_row(target, key, &bytes)))?;
+            for row in catalog_rows(target, key, &bytes)? { self.edit(&db, &mut s, SYSTEM, SYSTEM, None, Some(&row))?; }
         }
         Ok(())
     }
@@ -421,7 +487,7 @@ impl Txn {
         for phys in relations { self.unregister(&db, &mut s, phys)?; }
         let mut tids = Vec::new();
         heap(&s, SYSTEM)?.scan(|tid, row| {
-            if matches!(entry(row)?, Entry::Catalog { space: p, .. } if p == space) { tids.push(tid); }
+            if matches!(entry(row)?, Entry::Catalog { space: p, .. } | Entry::Part { space: p, .. } if p == space) { tids.push(tid); }
             Ok(())
         })?;
         for tid in tids { self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), None)?; }
@@ -446,6 +512,7 @@ impl Txn {
             match entry(row)? {
                 Entry::Relation { phys, space, logical } if space == from => rows.push((tid, relation_row(phys, to, logical), Some((phys, logical)))),
                 Entry::Catalog { space, key, bytes } if space == from => rows.push((tid, catalog_row(to, key, bytes), None)),
+                Entry::Part { space, key, index, total, bytes } if space == from => rows.push((tid, part_row(to, key, index, total, bytes), None)),
                 _ => {}
             }
             Ok(())

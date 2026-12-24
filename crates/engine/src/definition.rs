@@ -494,8 +494,12 @@ impl Writer {
         Ok(())
     }
 
+    /// The length takes two bytes, or 0xffff and then four.
     fn text(&mut self, s: &str) -> Result<(), SqlError> {
-        self.short(s.len())?;
+        if s.len() < usize::from(u16::MAX) { self.short(s.len())?; } else {
+            self.short(usize::from(u16::MAX))?;
+            self.oid(u32::try_from(s.len()).map_err(|_| large())?);
+        }
         self.0.extend_from_slice(s.as_bytes());
         Ok(())
     }
@@ -509,7 +513,6 @@ impl Writer {
     fn expr(&mut self, e: &Expr, depth: usize) -> Result<(), SqlError> {
         use ExprKind::*;
         let d = depth.checked_sub(1).ok_or_else(large)?;
-        if self.0.len() > 8155 { return Err(large()); }
         match &e.kind {
             Null => self.0.push(0),
             Bool(b) => { self.0.push(1); self.flag(*b); }
@@ -647,7 +650,8 @@ impl<'a> Reader<'a> {
     }
 
     fn text(&mut self) -> Result<String, SqlError> {
-        let n = self.short()?;
+        let mut n = self.short()?;
+        if n == usize::from(u16::MAX) { n = self.word()? as usize; }
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| invalid())
     }
 

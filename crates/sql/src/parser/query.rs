@@ -302,7 +302,7 @@ impl<'a> Parser<'a> {
     pub(super) fn nested_select(&mut self) -> Result<Select, SqlError> {
         let at = self.start();
         if self.query_depth >= MAX_QUERIES { return Err(too_deep(at)); }
-        self.enter()?;
+        // Counted apart from `depth`, which the expression around it uses.
         self.query_depth += 1;
         let (tallest, below) = (self.tallest.replace(0), std::mem::take(&mut self.below));
         let q = self.select()?;
@@ -310,7 +310,6 @@ impl<'a> Parser<'a> {
         if total > MAX_TOTAL { return Err(too_deep(at)); }
         self.below = below.max(total);
         self.query_depth -= 1;
-        self.leave();
         Ok(q)
     }
 

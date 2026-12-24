@@ -290,7 +290,7 @@ impl<'a> Batch<'a> {
             if private {
                 read = define || effects.private_safe(text);
                 if read {
-                    admit(&client,locks::ACCESS,reads,ddl)?;
+                    admit(&client,locks::ACCESS,reads.then_some(locks::ACCESS))?;
                     // An earlier statement of the transaction took it.
                     if !again { self.joined = client.manager.mark(client.pid) == self.entry; }
                 }
@@ -310,7 +310,8 @@ impl<'a> Batch<'a> {
                 self.force = false;
                 self.lock_schema(&client,stmt)?;
             }
-            admit(&client,locks::EXCLUSIVE,reads,ddl || define)?;
+            let held = if ddl || define { Some(self.schema_mode(stmt)) } else { reads.then_some(locks::ACCESS) };
+            admit(&client,locks::EXCLUSIVE,held)?;
             self.unregister();
             self.invalid = true;
             self.lease = Some(self.shared.gate.enter(|| self.wait_check(stream))?);
@@ -388,9 +389,7 @@ impl<'a> Batch<'a> {
     /// Take the lock on the definitions as a whole that a change of existing
     /// ones needs.
     fn lock_schema(&self, client: &Client, stmt: &Statement) -> Result<(),SqlError> {
-        // A serializable transaction's DDL is not tracked for conflicts.
-        let mode = if beside_readers(stmt) && self.settings.isolation() != "serializable" { locks::DEFINE }
-            else { locks::EXCLUSIVE };
+        let mode = self.schema_mode(stmt);
         if !client.acquire(Resource::Schema,mode,locks::SKIP,"schema")? {
             // Two sessions that have read and now want to change
             // definitions would each wait for the other's reads.
@@ -398,6 +397,11 @@ impl<'a> Batch<'a> {
             client.acquire(Resource::Schema,mode,locks::WAIT,"schema")?;
         }
         Ok(())
+    }
+
+    fn schema_mode(&self, stmt: &Statement) -> u8 {
+        // A serializable transaction's DDL is not tracked for conflicts.
+        if beside_readers(stmt) && self.settings.isolation() != "serializable" { locks::DEFINE } else { locks::EXCLUSIVE }
     }
 
     /// Whether the statement makes objects that stay private until COMMIT.
@@ -842,11 +846,12 @@ fn beside_readers(stmt: &Statement) -> bool {
 }
 
 /// Wait for a place among the writers. A session that holds one may go on
-/// to change definitions, which waits for everyone reading them. So whoever
-/// waits here gives up its own hold on them and takes it again afterwards.
-/// A transaction that keeps its snapshot can't: its definitions must stay.
-fn admit(client: &Client, mode: u8, reads: bool, ddl: bool) -> Result<(),SqlError> {
-    if ddl || client.repeatable {
+/// to change definitions, which waits for everyone who has a lock on them. So
+/// whoever waits here gives up its own, of mode `held`, and takes it again
+/// afterwards. A transaction that keeps its snapshot can't: its definitions
+/// must stay.
+fn admit(client: &Client, mode: u8, held: Option<u8>) -> Result<(),SqlError> {
+    if client.repeatable {
         client.acquire(Resource::Writers,mode,locks::WAIT,"writers")?;
         return Ok(());
     }
@@ -855,9 +860,10 @@ fn admit(client: &Client, mode: u8, reads: bool, ddl: bool) -> Result<(),SqlErro
         client.manager.forget(client.pid,&Resource::Schema);
         let mark = client.manager.mark(client.pid);
         client.acquire(Resource::Writers,mode,locks::WAIT,"writers")?;
-        if !reads || client.acquire(Resource::Schema,locks::ACCESS,locks::SKIP,"schema")? { return Ok(()); }
+        let Some(held) = held else { return Ok(()); };
+        if client.acquire(Resource::Schema,held,locks::SKIP,"schema")? { return Ok(()); }
         client.manager.rewind(client.pid,mark);
-        client.acquire(Resource::Schema,locks::ACCESS,locks::WAIT,"schema")?;
+        client.acquire(Resource::Schema,held,locks::WAIT,"schema")?;
     }
 }
 

@@ -71,6 +71,11 @@ with a foreign key, as a partition's parent, by INHERITS or by OWNED BY,
 when the database has event triggers, in SERIALIZABLE, and for temporary or
 replaced objects.
 
+Functions, triggers, grants, comments and changes of older objects always need
+it. Two transactions that have each made objects and then get to such a
+statement cannot both go on, even in different schemas: one gets `40P01`,
+where PostgreSQL runs both. Run it again, or start with that statement.
+
 A name that another open transaction is defining makes the second one wait,
 in the usual ways (`lock_timeout`, deadlock detection). If the first commits,
 the statement runs again and reports the name as taken: `42P07` or `42710`,

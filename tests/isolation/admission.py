@@ -152,6 +152,24 @@ def ddl_beside_readers(connect):
     ok(w, "drop table ddl_t, ddl_1, ddl_2, ddl_3, ddl_4")
 
 
+def ddl_waits_apart(connect):
+    """A schema change that waits for a writer must not hold up the change
+    that the writer goes on to make."""
+    with connect() as a, connect() as b:
+        ok(a, "create table apart(i int)")
+        for first in ["insert into apart values (1)", "create table apart_new(i int)"]:
+            for alone, tag in [("create or replace function apart_f() returns int language sql as 'select 1'", "CREATE FUNCTION"),
+                               ("drop table apart_old", "DROP TABLE")]:
+                ok(a, "create table if not exists apart_old(i int)")
+                ok(a, "begin; " + first)
+                send(b, alone)
+                blocked(b)
+                ok(a, "create or replace function apart_g() returns int language sql as 'select 2'; commit")
+                assert drain(b) == [tag]
+                ok(a, "drop table if exists apart_new")
+        ok(a, "drop table if exists apart, apart_old; drop function apart_f(); drop function apart_g()")
+
+
 def batch_texts(connect):
     """A BEGIN ATOMIC body splits differently from the parser; the batch
     then runs through the installer instead of misclassifying."""
@@ -324,11 +342,12 @@ def main(port):
         schema_pin(connect)
         barrier_retry(connect)
         ddl_beside_readers(connect)
+        ddl_waits_apart(connect)
         batch_texts(connect)
         join_locks(connect)
         jobs(addr)
         print("FIFO, cancel, timeout, disconnect, ParseComplete, DDL barrier, serializable, "
-              "routine/trigger DDL pins, barrier retry, batch texts, join locks passed")
+              "routine/trigger DDL pins, barrier retry, DDL apart, batch texts, join locks passed")
 
 
 if __name__ == "__main__":

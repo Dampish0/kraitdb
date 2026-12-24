@@ -15,14 +15,18 @@ use types::SqlError;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Name {
     Relation(u32),
+    /// An entry's first row, which is its only one unless it is large.
     Catalog(u32, u32),
+    /// A later row of an entry, counted from 1.
+    Part(u32, u32, u32),
 }
 
 impl Name {
     fn of(row: &[u8]) -> Result<Name, SqlError> {
         Ok(match entry(row)? {
             Entry::Relation { phys, .. } => Name::Relation(phys),
-            Entry::Catalog { space, key, .. } => Name::Catalog(space, key),
+            Entry::Catalog { space, key, .. } | Entry::Part { space, key, index: 0, .. } => Name::Catalog(space, key),
+            Entry::Part { space, key, index, .. } => Name::Part(space, key, index),
         })
     }
 }

@@ -77,6 +77,17 @@ A column's modifier for `time`, `timetz`, `timestamp`, `timestamptz` and
 `interval` is its number of fractional digits, 0 to 6. Catalogs written before
 w18 kept none for the first four, and those columns stay without one.
 
+An entry that doesn't fit on a page, up to 1 GB, is split over system heap
+rows with tag 4: database, key, index and number of parts as u32, then up
+to 8,000 bytes. A smaller entry keeps its single row, so a directory
+changes only when it gets a large definition. Older builds then refuse
+the directory as corrupt. Text of 65,535 bytes or more inside a table
+definition has the length 0xffff followed by its length as u32.
+
+`tests/crash/definitions.py` kills the server while four sessions replace
+small and large definitions, and checks that each transaction is there
+whole or not at all.
+
 Catalog rows live in partitions: one per database plus the shared
 partition (database 0), which holds tags 140, 141, 200, 201 and the 142
 ACLs of databases. A pre-databases directory keeps its rows as system

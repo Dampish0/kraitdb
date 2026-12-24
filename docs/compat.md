@@ -111,6 +111,7 @@ Known differences, kept out of those files:
 | `CASE ... THEN NULL ELSE name_col END` | name | text |
 | pg_attribute system columns (ctid, xmin, ...) | listed | absent (the columns themselves are readable) |
 | LATERAL inside a parenthesized join | sees the tables left of the whole join | sees those inside the parentheses |
+| A table row over 8,160 bytes ([storage](storage.md)) | accepted: long values are compressed or go to a TOAST table | 54000 |
 | More than 500 `UNION`s in a chain, 128 queries nested in each other, or nested expressions over 5,000 operators deep in total | accepted while its stack allows | 54001; a VALUES list has no such limit |
 | `ALTER COLUMN TYPE` of a partitioned table's column that a foreign key references | changes both | 0A000 |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
@@ -174,7 +175,10 @@ LOCK TABLE run privately, with the triggers and referential actions
 they cause, and so does DDL that makes
 [new objects](locks.md#new-objects); COPY, effectful routines and other
 DDL serialize writers (the
-[full list](locks.md#what-runs-privately)). Two transactions that create the
+[full list](locks.md#what-runs-privately)). Two transactions that have both
+written or defined something and then both need that serialized path can't
+both go on: one gets `40P01`, also where PostgreSQL has no conflict, as
+between two migrations that each create functions. Two transactions that create the
 same name get `42P07` or `42710` where PostgreSQL raises `23505`. Upserts wait for
 in-progress conflicting writers and raise `21000` and RR `40001` as
 PostgreSQL does. [MERGE](dml.md#merge) serializes writers; its

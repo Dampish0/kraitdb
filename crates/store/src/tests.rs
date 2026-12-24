@@ -903,3 +903,58 @@ fn duplicate(from: &str, to: &str) {
         else { ok(fs::copy(source, target)); }
     }
 }
+
+/// A catalog entry that takes several rows behaves like any other.
+#[test]
+fn large_catalog_entries() {
+    let dir = scratch("large-entries");
+    let db = open(&dir);
+    let text = |n: usize, seed: usize| (0..n).map(|i| (i.wrapping_mul(31).wrapping_add(seed) % 251) as u8).collect::<Vec<u8>>();
+    let stored = |db: &Store| {
+        let mut rows = ok(ok(db.begin()).catalog_scan());
+        rows.sort();
+        rows
+    };
+    // Around the size of a page, and of two parts.
+    for (key, n) in [(1, 8150), (2, 8151), (3, 8152), (4, 8160), (5, 16000), (6, 16001), (7, 300_000)] {
+        let mut tx = ok(db.begin());
+        ok(tx.catalog_put(key, &text(n, 1)));
+        assert!(ok(tx.entry_bytes(key)) == Some(text(n, 1)));
+        ok(tx.commit());
+    }
+    let mut tx = ok(db.begin());
+    ok(tx.catalog_put(8, b"small"));
+    // Fewer parts, one part, more parts, and an entry that grows.
+    ok(tx.catalog_put(7, &text(20_000, 2)));
+    ok(tx.catalog_put(6, b"six"));
+    ok(tx.catalog_put(5, &text(50_000, 2)));
+    ok(tx.catalog_put(1, &text(9_000, 2)));
+    ok(tx.catalog_delete(4));
+    ok(tx.commit());
+    let expected = vec![(1, text(9_000, 2)), (2, text(8151, 1)), (3, text(8152, 1)), (5, text(50_000, 2)),
+        (6, b"six".to_vec()), (7, text(20_000, 2)), (8, b"small".to_vec())];
+    assert!(stored(&db) == expected);
+    let mut tx = ok(db.begin());
+    ok(tx.catalog_put(7, &text(90_000, 3)));
+    ok(tx.catalog_delete(5));
+    ok(tx.catalog_put(8, &text(70_000, 3)));
+    ok(tx.abort());
+    assert!(stored(&db) == expected);
+    // Whatever a stopped server had not committed is gone.
+    let mut tx = ok(db.begin());
+    ok(tx.catalog_put(2, &text(90_000, 3)));
+    ok(tx.catalog_delete(7));
+    drop(tx);
+    drop(db);
+    let db = open(&dir);
+    assert!(stored(&db) == expected);
+    let mut tx = ok(db.in_space(20000).begin());
+    ok(tx.copy_space(DEFAULT_SPACE, 20000));
+    ok(tx.commit());
+    assert!(stored(&db.in_space(20000)) == expected);
+    let mut tx = ok(db.begin());
+    ok(tx.drop_space(20000));
+    ok(tx.commit());
+    assert!(stored(&db.in_space(20000)).is_empty());
+    assert!(stored(&db) == expected);
+}

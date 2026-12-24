@@ -58,7 +58,7 @@ immediately on success. A stale savepoint gives 3B001.
 Use the returned relation id as the table OID. Put the definition under
 that key in the same transaction. Delete both on DROP. Keys are independent
 of the registry. Put replaces an existing entry and deleting a missing key
-succeeds. Catalog values have at most 8155 bytes. Heap rows have at most
+succeeds. A large value takes [several rows](catalog.md). Heap rows have at most
 8160 encoded bytes (54000). TIDs are `(u32, u16)`. Scan materializes rows
 in TID order so mutations cannot revisit moved rows. Always retain the
 new TID from update. Deleted slots are immediately reusable.
