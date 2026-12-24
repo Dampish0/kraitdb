@@ -32,4 +32,4 @@ Publish the port beyond loopback only with TLS or a [TLS proxy](tls-proxy.md). S
 
 ## Build
 
-Stage a context directory holding `rattled`, `rdb`, `zoneinfo/` (a copy of `/usr/share/zoneinfo`), `passwd` and `group` files with the `rattledb` user (65532) and an empty `data/` directory. Then run `docker build -f packaging/Dockerfile -t rattledb CONTEXT`.
+Stage a context directory holding `LICENSE`, `NOTICE`, `rattled`, `rdb`, `zoneinfo/` (a copy of `/usr/share/zoneinfo`), `passwd` and `group` files with the `rattledb` user (65532) and an empty `data/` directory. Then run `docker build -f packaging/Dockerfile -t rattledb CONTEXT`.
