@@ -1151,6 +1151,10 @@ mod tests {
         assert!(matches!(parse(&long_chain), Err(ref e) if e.code == "54001"));
         let ok_chain = format!("SELECT 1{}", " + 1".repeat(MAX_HEIGHT / 2));
         assert!(parse(&ok_chain).is_ok());
+        for word in ["AND", "OR"] {
+            let long = format!("SELECT a = 1{}", format!(" {} a = 2", word).repeat(MAX_HEIGHT * 5));
+            assert!(parse(&long).is_ok());
+        }
         let wide = format!("SELECT 1 IN ({}1)", "1, ".repeat(5000));
         assert!(parse(&wide).is_ok());
     }

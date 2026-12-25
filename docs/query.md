@@ -132,6 +132,12 @@ that an equality in WHERE links to those already joined. `FROM a, b, c WHERE
 a.x = c.x AND c.y = b.y` thus never pairs all rows of `a` and `b`. Explicit JOINs
 keep their order, no statistics are used, and EXPLAIN shows the written order.
 
+Conditions in WHERE that cannot fail and always give the same value are applied
+as soon as their columns are there (`join.rs` `narrowed`): for `a LEFT JOIN b …
+WHERE a.id = 5` before the join, with an index of `a` if one fits. A later RIGHT
+or FULL JOIN puts them off, since it can turn the columns to NULL. The whole
+WHERE is still applied at the end.
+
 ## SELECT INTO
 
 `SELECT ... INTO [TEMP | UNLOGGED] [TABLE] t ...` is `CREATE TABLE t AS SELECT`

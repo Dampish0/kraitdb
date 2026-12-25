@@ -60,6 +60,7 @@ mod policies;
 mod functions_user;
 mod procedures;
 mod trigger;
+mod key_triggers;
 use std::cell::{RefCell, Ref};
 pub use functions_user::{Plans, SESSION_STACK};
 mod namespace;

@@ -273,7 +273,14 @@ function itself sees the relations, not the functions that it calls.
 
 Triggers receive OLD and NEW fields, TG_OP, TG_NAME, TG_WHEN, TG_LEVEL,
 TG_TABLE_NAME, TG_TABLE_SCHEMA, TG_NARGS and zero-based TG_ARGV subscripts.
-Use ALTER TABLE ... ENABLE or DISABLE TRIGGER with a name, ALL or USER.
+Use ALTER TABLE ... ENABLE or DISABLE TRIGGER with a name, ALL or USER. ALL
+also turns the foreign keys of the table off, for superusers only as in
+PostgreSQL: the referencing table then checks no written row, and the
+referenced table refuses nothing and runs no action. Partitions follow, a check
+that already waits refuses the command (55006), and rows written meanwhile are
+never checked later. `pg_dump --disable-triggers` and the fixture loaders of
+ORMs need this. `key_triggers.rs` owns it; `pg_trigger` doesn't list the
+internal triggers.
 DROP TABLE removes the table's triggers.
 
 `ALTER TABLE ... ENABLE REPLICA TRIGGER` and `ENABLE ALWAYS TRIGGER` name one

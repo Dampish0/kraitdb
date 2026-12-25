@@ -1,0 +1,92 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TABLE chain(id int primary key, v int);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+INSERT INTO chain SELECT n, n * n FROM generate_series(1, 3000) n;
+--
+tag: INSERT 0 3000
+
+=== #3 (line 4)
+DO $$ DECLARE q text; r bigint; BEGIN SELECT 'select count(*) from chain where ' || string_agg(format('id = %s and v = %s', n, n * n), ' or ' ORDER BY n) INTO q FROM generate_series(1, 3000) n; EXECUTE q INTO r; RAISE NOTICE 'or: %', r; END $$;
+--
+notice: NOTICE 00000 or: 3000
+tag: DO
+
+=== #4 (line 5)
+DO $$ DECLARE q text; r bigint; BEGIN SELECT 'select count(*) from chain where ' || string_agg(format('id <> %s', n), ' and ' ORDER BY n) INTO q FROM generate_series(1, 2990) n; EXECUTE q INTO r; RAISE NOTICE 'and: %', r; END $$;
+--
+notice: NOTICE 00000 and: 10
+tag: DO
+
+=== #5 (line 6)
+DO $$ DECLARE q text; r bool; BEGIN SELECT 'select ' || string_agg(CASE WHEN n = 700 THEN 'true' WHEN n = 701 THEN '1/0 = 1' ELSE 'false' END, ' or ' ORDER BY n) INTO q FROM generate_series(1, 1500) n; EXECUTE q INTO r; RAISE NOTICE 'first true wins: %', r; END $$;
+--
+notice: NOTICE 00000 first true wins: t
+tag: DO
+
+=== #6 (line 7)
+SELECT true OR false AND false OR NULL, false OR NULL AND true;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | NULL
+tag: SELECT 1
+
+=== #7 (line 9)
+CREATE TABLE vehicles(id bigserial primary key, name varchar);
+--
+tag: CREATE TABLE
+
+=== #8 (line 10)
+CREATE TABLE modes(id bigserial primary key, kind varchar);
+--
+tag: CREATE TABLE
+
+=== #9 (line 11)
+CREATE TABLE trains(id bigserial primary key) INHERITS (vehicles, modes);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "id"
+notice: NOTICE 00000 merging column "id" with inherited definition
+tag: CREATE TABLE
+
+=== #10 (line 12)
+INSERT INTO trains(name, kind) VALUES ('a', 'b'), ('c', 'd');
+--
+tag: INSERT 0 2
+
+=== #11 (line 13)
+SELECT * FROM trains ORDER BY id;
+--
+columns: id (int8 20) | name (varchar 1043) | kind (varchar 1043)
+row: 1 | a | b
+row: 2 | c | d
+tag: SELECT 2
+
+=== #12 (line 14)
+SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 'trains'::regclass;
+--
+columns: pg_get_expr (text 25)
+row: nextval('trains_id_seq'::regclass)
+tag: SELECT 1
+
+=== #13 (line 15)
+CREATE TABLE planes() INHERITS (vehicles, modes);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "id"
+ERROR 42611 column "id" inherits conflicting default values
+
+=== #14 (line 16)
+CREATE TABLE planes(id bigint) INHERITS (vehicles, modes);
+--
+notice: NOTICE 00000 merging multiple inherited definitions of column "id"
+notice: NOTICE 00000 merging column "id" with inherited definition
+ERROR 42611 column "id" inherits conflicting default values
+
+=== #15 (line 17)
+DROP TABLE trains, vehicles, modes, chain;
+--
+tag: DROP TABLE

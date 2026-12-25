@@ -116,17 +116,19 @@ either.
 
 Private execution covers plain INSERT, UPDATE and DELETE (including
 RETURNING and FROM/USING sources), INSERT ... ON CONFLICT, `nextval`,
-`setval` and serial or identity defaults, [MERGE](dml.md#merge),
-[COPY FROM](#copy-from), SELECT with a locking
-clause, LOCK TABLE, and foreign key and unique checks on those
-statements. The same holds when they write a partitioned table or go
-through an updatable view, which locks the row of the table below, when
-they fire triggers, and for the referential actions (CASCADE, SET NULL,
-SET DEFAULT) they cause. Every other write runs on the serialized path,
-holding exclusive writer admission through transaction end. That includes
-TRUNCATE (except of tables that the transaction made), DO, CALL, effectful functions in a statement of
-their own, row security policies that call them and DDL other than what [New objects](#new-objects) lists. The classifier
-errs toward serializing.
+`setval` and serial or identity defaults, [MERGE](dml.md#merge), [COPY
+FROM](#copy-from), SELECT with a locking clause, LOCK TABLE, and foreign key
+and unique checks on those statements. The same holds when they write a
+partitioned table or go through an updatable view, which locks the row of
+the table below, when they fire triggers, and for the referential actions
+(CASCADE, SET NULL, SET DEFAULT) they cause. Every other write runs on the
+serialized path, holding exclusive writer admission through transaction end.
+It also holds the installer, which all databases of the cluster share: a
+serialized statement or a commit in another database waits for that
+transaction. That includes TRUNCATE (except of tables that the transaction
+made), DO, CALL, effectful functions in a statement of their own, row
+security policies that call them and DDL other than what [New
+objects](#new-objects) lists. The classifier errs toward serializing.
 
 ### COPY FROM
 

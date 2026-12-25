@@ -140,7 +140,7 @@ Known differences, kept out of those files:
 | `CASE ... THEN NULL ELSE name_col END` over a system catalog's column | name | text |
 | pg_attribute system columns (ctid, xmin, ...) | listed | absent (the columns themselves are readable) |
 | LATERAL inside a parenthesized join | sees the tables left of the whole join | sees those inside the parentheses |
-| More than 500 `UNION`s in a chain, 128 queries nested in each other, or nested expressions over 5,000 operators deep in total | accepted while its stack allows | 54001; a VALUES list has no such limit |
+| More than 500 `UNION`s in a chain, 128 queries nested in each other, or nested expressions over 5,000 operators deep in total (long chains of AND or OR don't count) | accepted while its stack allows | 54001; a VALUES list has no such limit |
 | A select-list sub-query repeated through `GROUP BY`, `ORDER BY` or `WITH RECURSIVE`, nested until its copies hold more than 4,096 queries | accepted | 54001 |
 | `ALTER COLUMN TYPE` of a partitioned table's column that a foreign key references | changes both | 0A000 |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
@@ -160,7 +160,8 @@ Known differences, kept out of those files:
 | AFTER ROW triggers of a writer in a WITH and of the query that reads its rows | fire in turns, row by row | the writer's fire first |
 | `login` event triggers | run at login | `CREATE EVENT TRIGGER ... ON login` returns `0A000` |
 | A user operator in a policy clause without a subquery | accepted | 42883 at CREATE POLICY |
-| Deferrable UNIQUE and exclusion constraints under `session_replication_role = replica` | not checked, since internal triggers do it | enforced |
+| Deferrable UNIQUE and exclusion constraints under `session_replication_role = replica` or `DISABLE TRIGGER ALL` | not checked, since internal triggers do it | enforced |
+| The internal triggers of foreign keys in `pg_trigger` | listed | not listed; `ENABLE` and `DISABLE TRIGGER ALL` do switch the keys |
 | `DROP TABLE a, b` in `pg_event_trigger_dropped_objects()` | lists `b` first | lists `a` first |
 | `DROP ROLE` of a role that owns an event trigger | refused (`2BP01`) | accepted |
 | `time(7)`, `timestamp(7)`, `interval(7)` | warns and uses 6 | uses 6 without the warning |
@@ -219,7 +220,8 @@ they cause, and so does DDL that makes
 [new objects](locks.md#new-objects), comments, grants, revokes and replaces
 functions and views, as do MERGE and COPY FROM; effectful routines and other
 DDL serialize writers (the
-[full list](locks.md#what-runs-privately)). Two transactions that have both
+[full list](locks.md#what-runs-privately)), also those of other databases,
+until their transaction ends. Two transactions that have both
 written or defined something and then both need that serialized path can't
 both go on: one gets `40P01`, also where PostgreSQL has no conflict, as
 between two migrations that each alter or drop older tables. A REPEATABLE
@@ -237,6 +239,9 @@ can still raise `40001` on unrelated changes. SERIALIZABLE runs
 concurrently with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolation),
 raising `40001` on write skew, phantom write skew, read-only anomalies
 and 3-transaction rw-cycles while reporting `SIReadLock` in `pg_locks`.
+Such a failure inside a savepoint ends the whole transaction: after
+ROLLBACK TO SAVEPOINT every statement gets `40001` again, where PostgreSQL
+sometimes lets the transaction go on.
 
 The [isolation runner](../tests/isolation/run.py) matched all 7,212
 steps in 771 schedules recorded on PostgreSQL 17.11, including

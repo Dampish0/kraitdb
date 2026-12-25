@@ -211,6 +211,14 @@ this order. It is written only when a flag is set.
 
 | 128 | Index details: a u16 count of (u32 index OID, u16 key position, u32 operator class OID) triples for written btree classes, then a u16 count of u32 OIDs of invalid indexes. Key position 0x4000, which no class has, holds `deduplicate_items` in the same triples; the value codes its spelling. Older servers ignore it |
 
+The version byte is 2 when a second flags byte follows the first. It is written
+only when a flag in it is set, so older servers read every other record. The
+data comes after that of the first byte:
+
+| Flag | Data |
+|---:|---|
+| 1 | Foreign keys that `DISABLE TRIGGER ALL` turned off on this table: a u16 count of (u32 constraint OID, u8 1 on the referenced table, 0 on the referencing one). `ENABLE TRIGGER ALL` removes them |
+
 Older servers refuse such a record with `XX001`.
 
 The `bloom` extension's objects have fixed OIDs: access method 15520, its

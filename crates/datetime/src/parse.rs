@@ -12,6 +12,38 @@ fn field(src: &str) -> SqlError {
     SqlError::new("22008", format!("date/time field value out of range: \"{}\"", src))
 }
 
+/// The text in lower case with a space for each character that PostgreSQL only
+/// takes as the end of a field: quotes, brackets, commas and other punctuation.
+/// A colon and a slash count inside a field, `_` only in the name of a zone.
+pub(super) fn spaced(src: &str) -> String {
+    let mut out = String::new();
+    let mut first = ' ';
+    let mut mark = ' ';
+    for c in src.trim().to_ascii_lowercase().chars() {
+        let kept = match c {
+            '+' | '-' | '.' => true,
+            ':' => first.is_ascii_alphabetic() || first != ' ' && matches!(mark,' ' | ':' | '+'),
+            '/' => first.is_ascii_alphabetic() || first.is_ascii_digit() && matches!(mark,' ' | '/'),
+            '_' => first.is_ascii_alphabetic() && mark != ' ',
+            _ => !c.is_ascii_punctuation() && !c.is_ascii_whitespace(),
+        };
+        if !kept {
+            out.push(' ');
+            first = ' ';
+            mark = ' ';
+            continue;
+        }
+        // The T between a date and a time starts a field, and so does a sign
+        // after a time.
+        if first == ' ' || c == 't' && first.is_ascii_digit() || c == '+' && first.is_ascii_digit() || c == '-' && mark == ':' {
+            first = c;
+            mark = ' ';
+        } else if !c.is_ascii_alphanumeric() && mark == ' ' { mark = c; }
+        out.push(c);
+    }
+    out.trim().to_string()
+}
+
 fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
 }
@@ -293,7 +325,7 @@ impl Session {
     /// Parse in the order of DateStyle, using a transaction-stable clock for relative words.
     pub fn parse(self, k: Kind, src: &str) -> Res<Temporal> {
         if src.len() > 128 { return Err(syntax(k,src)); }
-        let lower = src.trim().to_ascii_lowercase();
+        let lower = spaced(src);
         let s = lower.as_str();
         match s {
             "infinity" | "+infinity" | "-infinity" if k != Time => infinite(k,s.starts_with('-')),
@@ -332,7 +364,7 @@ impl Session {
 
     fn timetz(self, src: &str) -> Res<(Temporal, Option<Zone>)> {
         if src.len() > 128 { return Err(syntax(Time,src)); }
-        let lower = src.trim().to_ascii_lowercase();
+        let lower = spaced(src);
         if matches!(lower.as_str(), "allballs" | "now") { return Ok((self.parse(Time,src)?, None)); }
         let (t, zone, day) = civil(Time,src,&lower,self)?;
         let zone = match zone {

@@ -187,12 +187,14 @@ impl Parts<'_> {
 /// An empty qualifier selects the full interval range.
 pub fn parse_interval(src: &str, qualifier: &str) -> Res<Temporal> {
     if src.len() > 128 || qualifier.len() > 32 { return Err(syntax(Interval,src)); }
-    let text = src.trim().to_ascii_lowercase();
+    // Only the ISO 8601 form is read as it stands.
+    let lower = src.trim().to_ascii_lowercase();
+    let text = if lower.starts_with('p') { lower } else { parse::spaced(&lower) };
     let q = qualifier.trim().to_ascii_lowercase();
     let mut p = Parts { src,months:0,days:0,time:0,seen:0 };
     let s = text.as_str();
     if matches!(s,"infinity" | "+infinity" | "-infinity") { return infinite(Interval,s.starts_with('-')); }
-    if let Some(iso) = s.strip_prefix('p') {
+    if let Some(iso) = s.strip_prefix('p').filter(|_| src.trim_start().starts_with(['p','P'])) {
         if let Some((a,b)) = iso.split_once('t') {
             if !a.is_empty() { p.iso(a,false)?; }
             p.iso(b,true)?;

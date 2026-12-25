@@ -780,6 +780,7 @@ impl Engine {
                     return Err(SqlError::new("42704", format!("trigger \"{}\" for table \"{}\" does not exist", name, table)));
                 }
                 for (id,t,source) in changed { self.save_trigger(Some(id),&t,&source)?; }
+                if name == "all" { self.switch_keys(relation,enabled != b'D')?; }
                 Ok(QueryResult::command("ALTER TABLE".to_string()))
             }
         }

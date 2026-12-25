@@ -670,6 +670,65 @@ impl Source {
     }
 }
 
+impl Source {
+    /// The rows for which every one of `terms` is true, which are `quiet` and
+    /// read them as if they followed `skip` other columns. An index can find
+    /// the rows of a table.
+    fn narrowed(&self,engine:&Execution,outer:&[Value],terms:&[&Bound],width:usize,skip:usize) -> Result<Vec<Row>,SqlError> {
+        if terms.is_empty() { return self.rows(engine,outer); }
+        let mut places = vec![0; skip];
+        places.extend(0..width);
+        let own: Vec<Bound> = terms.iter().filter_map(|t| {
+            let mut t = (*t).clone();
+            relocate(&mut t,&places).then_some(t)
+        }).collect();
+        if own.len() < terms.len() { return passing(engine,self.rows(engine,outer)?,skip,terms); }
+        let tests: Vec<&Bound> = own.iter().collect();
+        let Source::Table(id,who,system,only) = self else { return passing(engine,self.rows(engine,outer)?,0,&tests); };
+        let db = engine.engine;
+        let table = db.input_table(*id)?;
+        if table.oid < FIRST_USER { return passing(engine,self.rows(engine,outer)?,0,&tests); }
+        let all = own.iter().cloned().reduce(|a,b| Bound::new(Kind::And(Box::new(a),Box::new(b)),Type::Bool,0));
+        let policy = db.row_filter_as(table,"select",false,*who)?;
+        let mut rows = Vec::new();
+        access::Path::over(engine,table,all.as_ref(),&[],*only)?.scan(db,table,!db.objects.functions.is_empty(),|part,tid,mut row| {
+            db.check_cancel()?;
+            if let Some(f) = &policy { if !f.passes(db,&row)? { return Ok(true); } }
+            system_columns::extend(&db.tx()?,part,*system,tid,&mut row)?;
+            for t in &tests { if !is_true(&eval(engine,t,&row,&[])?) { return Ok(true); } }
+            engine.charge(&row)?;
+            rows.push(row);
+            Ok(true)
+        })?;
+        Ok(rows)
+    }
+}
+
+/// Those of `terms` that read only columns before `end`, taken out.
+fn within<'a>(terms: &mut Vec<(&'a Bound,usize,usize)>, end: usize) -> Vec<&'a Bound> {
+    let found = terms.iter().filter(|t| t.2 < end).map(|t| t.0).collect();
+    terms.retain(|t| t.2 >= end);
+    found
+}
+
+impl Input {
+    /// The rows for which `terms` are true, whose columns follow `skip`
+    /// others. Each term is applied as soon as no later join could still turn
+    /// its columns to NULL.
+    fn narrowed(&self,engine:&Execution,outer:&[Value],mut terms:Vec<(&Bound,usize,usize)>,skip:usize) -> Result<Vec<Row>,SqlError> {
+        let kept = |n: usize| self.steps.iter().skip(n).all(|s| matches!(s.kind,JoinKind::Inner | JoinKind::Left));
+        let width = self.steps.first().map_or(self.width,|s| s.left_width);
+        let first = if kept(0) { within(&mut terms,skip.saturating_add(width)) } else { Vec::new() };
+        let mut rows = self.first.narrowed(engine,outer,&first,width,skip)?;
+        for (n,step) in self.steps.iter().enumerate() {
+            if kept(n) { rows = passing(engine,rows,skip,&within(&mut terms,skip.saturating_add(step.left_width)))?; }
+            rows = step.join(engine,outer,&rows)?;
+        }
+        let rest: Vec<&Bound> = terms.iter().map(|t| t.0).collect();
+        passing(engine,rows,skip,&rest)
+    }
+}
+
 /// Index lookups of the right side's rows, by a value of the left's.
 struct Probe<'a> {
     table: &'a Table,
@@ -1721,12 +1780,8 @@ fn joined(engine: &Execution, inputs: &[&Input], outer: &[Value], terms: &[&Boun
                 }
             }
         }
-        let mut part = input.first.rows(engine,outer)?;
-        for step in &input.steps {
-            part = step.join(engine, outer, &part)?;
-        }
-        let own: Vec<_> = ready.iter().filter(|t| t.1 >= left).map(|t| t.0).collect();
-        part = passing(engine,part,left,&own)?;
+        let own: Vec<_> = ready.iter().filter(|t| t.1 >= left).copied().collect();
+        let part = input.narrowed(engine,outer,own,left)?;
         if left == 0 {
             rows = part;
         } else {

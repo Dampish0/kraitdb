@@ -1143,3 +1143,17 @@ fn field_errors() {
         check(p(kind,input).and_then(|v| v.date_trunc(field,Zone::UTC)),state,msg);
     }
 }
+
+#[test]
+fn punctuation_ends_a_field() {
+    for (kind,input,want) in [
+        (Date,"'2012-01-02'","2012-01-02"), (Date,"[(2012-01-02)];","2012-01-02"), (Date,"2012_01_02","2012-01-02"),
+        (Date,"/2012-01-02:","2012-01-02"), (Date,"'January' 2, 2012","2012-01-02"), (Time,"?10:00?","10:00:00"),
+        (Timestamp,"2012-01-02 @ '10:00'","2012-01-02 10:00:00"), (Interval,"'1 day'; 2 hours","1 day 02:00:00"),
+        (Interval,"1:00 'ago'","-01:00:00"),
+    ] { check(p(kind,input),"",want); }
+    for (kind,input) in [(Date,"#"), (Date,"'"), (Date,"2012'-01-02"), (Date,"2012-01-02 -"), (Date,"2012-01-02."), (Date,".2012-01-02"),
+        (Interval,"'P1D'"), (Interval,"a'b")] {
+        assert!(p(kind,input).err().map(|e| e.code) == Some("22007"));
+    }
+}

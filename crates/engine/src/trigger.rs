@@ -244,15 +244,6 @@ impl Engine {
         Ok((triggers,handed))
     }
 
-    /// Whether foreign keys have to be checked after writing `table`.
-    /// PostgreSQL checks and acts on them with internal triggers, so a session
-    /// that replays replicated changes does neither.
-    fn checked_keys(&self, table:&Table, op:&str) -> Result<bool,SqlError> {
-        if self.replica()? { return Ok(false); }
-        Ok(table.rules.iter().any(|r| matches!(r.test,constraints::Test::Foreign(_)))
-            || op != "INSERT" && std::iter::once(table).chain(self.above(table)).any(|t| !self.incoming(&t.key()).is_empty()))
-    }
-
     /// What a statement that names a table above the partition `oid` does in it.
     fn leaf_events(&self, root:&Events, oid:u32, op:&'static str) -> Result<Events,SqlError> {
         let table = self.trigger_table(oid)?;

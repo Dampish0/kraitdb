@@ -1,0 +1,94 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+SELECT '''2012-01-02'''::date, '"2012-01-02"'::date, '(2012-01-02)'::date, '2012-01-02;'::date, '2012_01_02'::date, '/2012-01-02:'::date, '''January'' 2, 2012'::date;
+--
+columns: date (date 1082) | date (date 1082) | date (date 1082) | date (date 1082) | date (date 1082) | date (date 1082) | date (date 1082)
+row: 2012-01-02 | 2012-01-02 | 2012-01-02 | 2012-01-02 | 2012-01-02 | 2012-01-02 | 2012-01-02
+tag: SELECT 1
+
+=== #2 (line 3)
+SELECT '''2012-01-02 10:00:00'''::timestamp, '2012-01-02 @ 10:00'::timestamp, '2012-01-02 ''10:00'''::timestamp, '[2012-01-02T10:00:00]'::timestamp, '(infinity)'::timestamp;
+--
+columns: timestamp (timestamp 1114) | timestamp (timestamp 1114) | timestamp (timestamp 1114) | timestamp (timestamp 1114) | timestamp (timestamp 1114)
+row: 2012-01-02 10:00:00 | 2012-01-02 10:00:00 | 2012-01-02 10:00:00 | 2012-01-02 10:00:00 | infinity
+tag: SELECT 1
+
+=== #3 (line 4)
+SELECT '''2012-01-02 10:00:00+02'''::timestamptz AT TIME ZONE 'UTC', '"2012-01-02 10:00:00 America/New_York"'::timestamptz AT TIME ZONE 'UTC', '2012-01-02 10:00:00-05:30;'::timestamptz AT TIME ZONE 'UTC', '2012-07-02 10:00:00 America/Port-au-Prince'::timestamptz AT TIME ZONE 'UTC';
+--
+columns: timezone (timestamp 1114) | timezone (timestamp 1114) | timezone (timestamp 1114) | timezone (timestamp 1114)
+row: 2012-01-02 08:00:00 | 2012-01-02 15:00:00 | 2012-01-02 15:30:00 | 2012-07-02 14:00:00
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT '?10:00?'::time, '10:00 $'::time, '10:00:00''+02'::timetz;
+--
+columns: time (time 1083) | time (time 1083) | timetz (? 1266)
+row: 10:00:00 | 10:00:00 | 10:00:00+02
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT '''1 day'''::interval, '1 day; 2 hours'::interval, '1 day, 2 hours'::interval, '1,day'::interval, '1:00 ''ago'''::interval, '@ 1 day!'::interval;
+--
+columns: interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186)
+row: 1 day | 1 day 02:00:00 | 1 day 02:00:00 | 1 day | -01:00:00 | 1 day
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT '[''2012-01-02'', ''2012-01-04'']'::daterange, '[''2012-01-02 10:00'', ''2012-01-04 11:00'')'::tsrange, '{[''2012-01-02'', ''2012-01-04'']}'::datemultirange;
+--
+columns: daterange (? 3912) | tsrange (? 3908) | datemultirange (? 4535)
+row: [2012-01-02,2012-01-05) | "[\"2012-01-02 10:00:00\",\"2012-01-04 11:00:00\")" | {[2012-01-02,2012-01-05)}
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT '#'::date;
+--
+ERROR 22007 invalid input syntax for type date: "#" [position 8]
+
+=== #8 (line 9)
+SELECT ''''::date;
+--
+ERROR 22007 invalid input syntax for type date: "'" [position 8]
+
+=== #9 (line 10)
+SELECT '2012-01-02 -'::date;
+--
+ERROR 22007 invalid input syntax for type date: "2012-01-02 -" [position 8]
+
+=== #10 (line 11)
+SELECT '2012-01-02 +'::date;
+--
+ERROR 22007 invalid input syntax for type date: "2012-01-02 +" [position 8]
+
+=== #11 (line 12)
+SELECT '2012-01-02.'::date;
+--
+ERROR 22007 invalid input syntax for type date: "2012-01-02." [position 8]
+
+=== #12 (line 13)
+SELECT '.2012-01-02'::date;
+--
+ERROR 22007 invalid input syntax for type date: ".2012-01-02" [position 8]
+
+=== #13 (line 14)
+SELECT '2012''-01-02'::date;
+--
+ERROR 22007 invalid input syntax for type date: "2012'-01-02" [position 8]
+
+=== #14 (line 15)
+SELECT '2012-01-02€'::date;
+--
+ERROR 22007 invalid input syntax for type date: "2012-01-02€" [position 8]
+
+=== #15 (line 16)
+SELECT '''P1D'''::interval;
+--
+ERROR 22007 invalid input syntax for type interval: "'P1D'" [position 8]
+
+=== #16 (line 17)
+SELECT 'a''b'::interval;
+--
+ERROR 22007 invalid input syntax for type interval: "a'b" [position 8]

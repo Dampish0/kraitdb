@@ -439,6 +439,8 @@ def restart(root):
                     begin new.n:=increment(new.n); return new; end $$;
                     create trigger bump before insert on counters for each row execute function bump()""")
         query(c, "begin; drop function bump() cascade; rollback")
+        query(c, "create table keyed(id int primary key, up int references keyed); "
+                 "create table loose(up int references keyed); alter table loose disable trigger all")
         query(c, "create schema old_catalog; create table old_catalog.docs(id int primary key); "
                  "comment on table old_catalog.docs is 'saved'; alter schema old_catalog rename to library")
         probe = ("select 'library.docs'::regclass::oid, 'library.docs_pkey'::regclass::oid, "
@@ -474,6 +476,10 @@ def restart(root):
     with server(root, signal.SIGINT), connect() as c:
         assert snapshot(c) == before
         query(c, "insert into counters values(41)")
+        query(c, "insert into loose values(9); delete from loose")
+        error(c, "insert into keyed values(1,9)", "23503")
+        query(c, "alter table loose enable trigger all")
+        error(c, "insert into loose values(9)", "23503")
         assert query(c, "select n,increment(n) from counters").rows == [["42","43"]]
         assert query(c, typed).rows == persisted
         error(c, "update typed_restart set s='{abcd}'", "22001")

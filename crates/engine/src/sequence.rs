@@ -48,6 +48,11 @@ pub(super) struct Sequence {
     pub owner: Option<(String,String)>,
 }
 
+/// Whether a written column is a `serial` one, whose default is its own sequence.
+pub(super) fn serial(c: &sql::ColumnDef) -> bool {
+    matches!(c.type_name.name.as_str(),"serial" | "serial4" | "bigserial" | "serial8" | "smallserial" | "serial2")
+}
+
 fn invalid() -> SqlError { SqlError::new("XX001", "invalid sequence".to_string()) }
 fn option(message: String) -> SqlError { SqlError::new("22023",message) }
 
@@ -912,7 +917,7 @@ impl Engine {
 
     pub(super) fn make_column(&mut self, schema:u32, table: &str, src: &sql::ColumnDef) -> Result<ColumnDef,SqlError> {
         let name = src.type_name.name.as_str();
-        let serial = matches!(name,"serial" | "serial4" | "bigserial" | "serial8" | "smallserial" | "serial2");
+        let serial = serial(src);
         let small = matches!(name,"smallserial" | "serial2") || src.identity.is_some() && matches!(name,"int2" | "smallint");
         let (ty,max_length,domain) = if small || serial {
             (if small { Type::Int2 } else if matches!(name,"bigserial" | "serial8") { Type::Int8 } else { Type::Int4 },None,0)
