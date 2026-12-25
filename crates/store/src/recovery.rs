@@ -124,7 +124,7 @@ impl RecoveryHandler for Restart<'_> {
                     if !self.replica { self.inverses.push(bytes.to_vec()); }
                     return Ok(());
                 }
-                if matches!(payload.first(), Some(32..=42)) {
+                if matches!(payload.first(), Some(32..=42 | 44..=47)) {
                     let op = btree::BtreeOp::decode(payload)?;
                     let p = self.page(*rel, *page_no, op.is_image())?;
                     return btree::apply(p, &op, lsn);

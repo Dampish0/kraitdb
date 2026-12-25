@@ -111,7 +111,11 @@ pages' room again as it goes ([storage](storage.md#free-space)).
 ## VACUUM
 
 Plain `VACUUM` calls `tx.survey_relation`, which reads every page of the heap
-and notes its free room. It writes nothing.
+and notes its free room. Then `tx.sweep_index` takes the empty leaves out of
+each index of the table, for later splits to use
+([btree](btree.md#pages-used-again)); `INDEX_CLEANUP off` leaves that out. The
+heap is not written. Each step of a sweep is redo-only, like a split, and stays
+whatever becomes of the transaction.
 
 `VACUUM FULL` calls `tx.rewrite_relation(rel, indexes)` (`vacuum.rs`). In one
 transaction, under the engine's exclusion of other writers, it:

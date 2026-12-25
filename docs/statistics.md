@@ -76,8 +76,8 @@ Space (details in [store](store.md#vacuum)):
 - `VACUUM FULL` writes the table and every index of it into new files, packed,
   and removes the old files when it commits. Table and index OIDs stay; `ctid`
   changes; `xmin` and what open snapshots see do not.
-- Index pages that became empty are not used again until `VACUUM FULL` or
-  `REINDEX`.
+- `VACUUM` also frees B-tree pages that became empty, and later keys use them
+  ([B+tree](btree.md)). Only `VACUUM FULL` and `REINDEX` make the files smaller.
 
 Differences from PostgreSQL: plain `VACUUM` waits for open writers and holds
 them off (PostgreSQL's `SHARE UPDATE EXCLUSIVE` does not); `VACUUM FULL` waits

@@ -76,6 +76,27 @@ fn pack(kind: u8, data: &[u8]) -> Result<Box<Page>, SqlError> {
     Ok(p)
 }
 
+/// The level of a page that waits to be used again.
+const FREE: u8 = 255;
+
+/// A page out of the tree. It names the next one, or 0 at the end.
+pub(crate) fn free_page(next: u32) -> Result<Box<Page>, SqlError> {
+    let mut data = vec![FREE];
+    data.extend_from_slice(&next.to_le_bytes());
+    pack(NODE, &data)
+}
+
+/// The page after this one in the list of free pages.
+pub(crate) fn next_free(p: &Page) -> Result<u32, SqlError> {
+    let mut c = payload(p, NODE)?;
+    if c.byte()? != FREE {
+        return Err(corrupt());
+    }
+    let next = c.number()?;
+    c.end()?;
+    Ok(next)
+}
+
 /// The durable split plan. A zero parent means the new root is already built.
 pub(crate) struct Split {
     pub left: u32,
@@ -87,11 +108,35 @@ pub(crate) struct Split {
     pub separator: Vec<u8>,
 }
 
+/// Take an empty leaf out of the tree. It is not its parent's first child,
+/// so its left neighbour is a child of the same parent and takes over its keys.
+pub(crate) struct Unlink {
+    pub leaf: u32,
+    pub left: u32,
+    pub right: u32,
+    pub parent: u32,
+    pub slot: u16,
+    /// The free page that the leaf goes in front of.
+    pub free: u32,
+}
+
+/// What a crash may have left half done.
+pub(crate) enum Plan {
+    Split(Split),
+    Unlink(Unlink),
+}
+
+/// In front of the first free page and a plan of any kind. Written only while
+/// there is something of either, so other files stay as older versions know them.
+const EXTENDED: u8 = 16;
+
 pub(crate) struct Meta {
     pub root: u32,
     pub height: u8,
     pub signature: Vec<u8>,
-    pub pending: Option<Split>,
+    pub pending: Option<Plan>,
+    /// The first free page, or 0.
+    pub free: u32,
     pub lsn: u64,
 }
 
@@ -104,7 +149,16 @@ impl Meta {
         if root == 0 || height == 0 || height > MAX_HEIGHT || signature.len() > 161 {
             return Err(corrupt());
         }
-        let pending = match c.byte()? {
+        let mut kind = c.byte()?;
+        let mut free = 0;
+        if kind == EXTENDED {
+            free = c.number()?;
+            kind = c.byte()?;
+            if (free == 0 && kind != 2) || free == root {
+                return Err(corrupt());
+            }
+        }
+        let pending = match kind {
             0 => None,
             1 => {
                 let s = Split {
@@ -117,26 +171,57 @@ impl Meta {
                     || (s.next != 0 && s.next == s.parent) {
                     return Err(corrupt());
                 }
-                Some(s)
+                Some(Plan::Split(s))
+            }
+            2 => {
+                let u = Unlink {
+                    leaf: c.number()?, left: c.number()?, right: c.number()?, parent: c.number()?,
+                    slot: c.short()?, free,
+                };
+                let blocks = [u.leaf, u.left, u.parent, u.right, free];
+                for (i, n) in blocks.iter().enumerate() {
+                    // The neighbour on the right and the next free page may be missing.
+                    if (*n == 0 && i < 3) || (*n != 0 && blocks.iter().skip(i + 1).any(|m| m == n)) {
+                        return Err(corrupt());
+                    }
+                }
+                if u.leaf == root || u.left == root {
+                    return Err(corrupt());
+                }
+                Some(Plan::Unlink(u))
             }
             _ => return Err(corrupt()),
         };
         c.end()?;
-        Ok(Meta { root, height, signature, pending, lsn: page::lsn(p) })
+        Ok(Meta { root, height, signature, pending, free, lsn: page::lsn(p) })
     }
 
     pub fn image(&self) -> Result<Box<Page>, SqlError> {
         let mut data = self.root.to_le_bytes().to_vec();
         data.push(self.height);
         put(&mut data, &self.signature);
-        data.push(self.pending.is_some() as u8);
-        if let Some(s) = &self.pending {
-            for n in [s.left, s.right, s.next, s.parent] {
-                data.extend_from_slice(&n.to_le_bytes());
+        if self.free != 0 || matches!(self.pending, Some(Plan::Unlink(_))) {
+            data.push(EXTENDED);
+            data.extend_from_slice(&self.free.to_le_bytes());
+        }
+        match &self.pending {
+            None => data.push(0),
+            Some(Plan::Split(s)) => {
+                data.push(1);
+                for n in [s.left, s.right, s.next, s.parent] {
+                    data.extend_from_slice(&n.to_le_bytes());
+                }
+                data.extend_from_slice(&s.keep.to_le_bytes());
+                data.extend_from_slice(&s.slot.to_le_bytes());
+                put(&mut data, &s.separator);
             }
-            data.extend_from_slice(&s.keep.to_le_bytes());
-            data.extend_from_slice(&s.slot.to_le_bytes());
-            put(&mut data, &s.separator);
+            Some(Plan::Unlink(u)) => {
+                data.push(2);
+                for n in [u.leaf, u.left, u.right, u.parent] {
+                    data.extend_from_slice(&n.to_le_bytes());
+                }
+                data.extend_from_slice(&u.slot.to_le_bytes());
+            }
         }
         pack(META, &data)
     }

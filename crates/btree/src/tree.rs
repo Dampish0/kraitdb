@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use storage::{page, BufferPool, Page, WriteGuard};
 use types::{SqlError, Value};
 use crate::{corrupt, internal, invalid, key, BtreeOp, Spec, Tid};
-use crate::node::{Item, Meta, Node, Split, CAPACITY, MAX_HEIGHT, MAX_KEY};
+use crate::node::{self, Item, Meta, Node, Plan, Split, CAPACITY, MAX_HEIGHT, MAX_KEY};
 
 /// Return the strictly increasing, nonzero WAL end LSN. Never reenter the pool.
 pub type Append<'a> = dyn FnMut(u32, u32, &BtreeOp) -> Result<u64, SqlError> + 'a;
@@ -85,7 +85,7 @@ impl Btree {
                 return Ok(m);
             }
         }
-        Ok(Meta { root: 0, height: 0, signature: self.spec.signature()?, pending: None, lsn: 0 })
+        Ok(Meta { root: 0, height: 0, signature: self.spec.signature()?, pending: None, free: 0, lsn: 0 })
     }
 
     /// Apply outstanding structural edits in the reader's private copy.
@@ -165,6 +165,26 @@ impl Btree {
         self.pool.files().extend(self.rel)
     }
 
+    /// A block for a new page: the first free one, or one at the end. A
+    /// crash before the caller writes to it leaves it in no list and in no
+    /// tree. Handing it out twice would be worse.
+    fn take(&self, meta: &mut Meta, horizon: u64, append: &mut Append<'_>) -> Result<u32, SqlError> {
+        let n = meta.free;
+        if n == 0 {
+            return self.allocate();
+        }
+        let next = {
+            let g = self.pool.pin_read(self.rel, n)?;
+            node::next_free(g.page()?)?
+        };
+        if next == n {
+            return Err(corrupt());
+        }
+        meta.lsn = self.write(0, BtreeOp::SetFree { free: next }, horizon, append)?;
+        meta.free = next;
+        Ok(n)
+    }
+
     pub(crate) fn reserve_meta(&self) -> Result<(), SqlError> {
         if self.pool.files().num_pages(self.rel)? == 0 && self.allocate()? != 0 {
             return Err(internal());
@@ -179,7 +199,7 @@ impl Btree {
         Ok(())
     }
 
-    fn ready(&self, horizon: u64, append: &mut Append<'_>) -> Result<Meta, SqlError> {
+    pub(crate) fn ready(&self, horizon: u64, append: &mut Append<'_>) -> Result<Meta, SqlError> {
         let mut meta = self.meta()?;
         if meta.root == 0 {
             self.reserve_meta()?;
@@ -193,24 +213,29 @@ impl Btree {
         Ok(meta)
     }
 
-    /// Each target is touched exactly once after BeginSplit. Its page LSN
+    /// Each target is touched exactly once after the plan's record. Its page LSN
     /// tells us whether that step survived, including during repeated crashes.
-    fn complete(&self, meta: &mut Meta, horizon: u64, append: &mut Append<'_>)
+    pub(crate) fn complete(&self, meta: &mut Meta, horizon: u64, append: &mut Append<'_>)
         -> Result<(), SqlError> {
-        if let Some(s) = &meta.pending {
-            for n in [s.left, s.next, s.parent] {
+        if let Some(plan) = &meta.pending {
+            let (targets, end) = plan.targets(meta);
+            for n in targets {
                 if n != 0 {
                     let mut g = self.pool.pin_write(self.rel, n)?;
                     if page::lsn(g.page()?) < meta.lsn {
-                        let op = s.step(n).ok_or_else(corrupt)?;
+                        let op = plan.step(n).ok_or_else(corrupt)?;
                         let data = op.stage(g.page()?)?;
                         self.publish(n, &mut g, op, data, horizon, append)?;
                     }
                 }
             }
-            let end = BtreeOp::SetRoot { root: meta.root, height: meta.height };
+            let free = match plan {
+                Plan::Split(_) => meta.free,
+                Plan::Unlink(u) => u.leaf,
+            };
             meta.lsn = self.write(0, end, horizon, append)?;
             meta.pending = None;
+            meta.free = free;
         }
         Ok(())
     }
@@ -223,19 +248,20 @@ impl Btree {
         if parent.0 == 0 && meta.height >= MAX_HEIGHT {
             return Err(SqlError::new("54000", "btree height limit exceeded".to_string()));
         }
-        let right = self.allocate()?;
+        let right = self.take(meta, horizon, append)?;
         self.write(right, BtreeOp::SplitRight(other.image()?), horizon, append)?;
         if parent.0 == 0 {
             let mut root = Node::empty(meta.height, n);
             root.insert(0, Item { key: separator.clone(), child: right })?;
-            meta.root = self.allocate()?;
+            let top = self.take(meta, horizon, append)?;
+            meta.root = top;
             meta.height += 1;
             self.write(meta.root, BtreeOp::InitInner(root.image()?), horizon, append)?;
         }
-        meta.pending = Some(Split {
+        meta.pending = Some(Plan::Split(Split {
             left: n, right, next: node.right, parent: parent.0, slot: parent.1,
             keep: keep as u16, separator,
-        });
+        }));
         meta.lsn = self.write(0, BtreeOp::BeginSplit(meta.image()?), horizon, append)?;
         self.complete(meta, horizon, append)
     }
