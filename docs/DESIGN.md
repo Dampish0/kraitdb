@@ -180,7 +180,7 @@ Protocol v3, as specified in PostgreSQL's documentation:
 - **Extended query** (`Parse`/`Bind`/`Describe`/`Execute`/`Sync`/`Close`), with named and unnamed prepared statements and portals. Most drivers depend on this.
 - Text and binary formats for the supported types.
 - `CancelRequest` on a separate connection, matched by process ID and secret key.
-- `COPY FROM STDIN` / `COPY TO STDOUT` (text and CSV) for bulk loading. `pgbench -i` needs it.
+- `COPY FROM STDIN` / `COPY TO STDOUT` (text, CSV and binary) for bulk loading. `pgbench -i` needs it.
 - Errors and notices carry SQLSTATE, severity, message, detail, hint and position, with PostgreSQL's codes.
 - Every message decoder is total: a malformed message closes that connection with an error and never panics. Tests check this today; proving it is a tier 2 goal (§11).
 
