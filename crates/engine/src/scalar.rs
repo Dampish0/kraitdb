@@ -136,7 +136,7 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("to_timestamp",1) => (vec![Float8],Timestamptz),
         ("to_timestamp",2) => (vec![Text,Text],Timestamptz),
         ("to_date",2) => (vec![Text,Text],Date),
-        ("to_char",2) => (vec![match ty(0) { Date => Timestamptz, Int4 | Int8 => Numeric, t => t },Text],Text),
+        ("to_char",2) => (vec![match ty(0) { Date => Timestamptz, Int8 => Numeric, t => t },Text],Text),
         ("justify_interval" | "justify_hours" | "justify_days",1) => (vec![Interval],Interval),
         ("isfinite",1) if ty(0).temporal().is_some() => (vec![ty(0)],Bool),
         ("row_to_json",1 | 2) if matches!(ty(0),Named(_)) => (optional(vec![Unknown,Bool],Json)),
@@ -221,7 +221,11 @@ pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value
                 return Err(SqlError::new("2201E", if *x == 0.0 { "cannot take logarithm of zero" }
                     else { "cannot take logarithm of a negative number" }.to_string()));
             }
-            Ok(Float8(match name { "exp" => x.exp(), "ln" => x.ln(), _ => x.log10() }))
+            let y = match name { "exp" => x.exp(), "ln" => x.ln(), _ => x.log10() };
+            if name == "exp" && x.is_finite() && (y.is_infinite() || y == 0.0) {
+                return Err(SqlError::new("22003",format!("value out of range: {}",if y == 0.0 { "underflow" } else { "overflow" })));
+            }
+            Ok(Float8(y))
         }
         ("gcd" | "lcm",[x,y]) => {
             let l = types::cast(x,ty,Type::Numeric)?;
@@ -232,6 +236,7 @@ pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value
             } else { Err(bad()) }
         }
         ("to_char",[Number(x),Text(fmt)]) => Ok(Text(x.to_char(fmt)?)),
+        ("to_char",[Int4(x),Text(fmt)]) => Ok(Text(numeric::Numeric::int4_to_char(*x,fmt)?)),
         ("~" | "~*" | "!~" | "!~*" | "similar" | "!similar" | "substring",_) => pattern(db,name,a),
         _ if name.starts_with("regexp_") => pattern(db,name,a),
         _ if name.starts_with("json") || name.starts_with("to_json") || matches!(name,"row_to_json" | "array_to_json")

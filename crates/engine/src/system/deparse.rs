@@ -232,8 +232,8 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
             sql::UnaryOp::Not => format!("NOT {}",expression(db,operand)?),
             sql::UnaryOp::Minus => format!("-{}",expression(db,operand)?),
             sql::UnaryOp::Plus => format!("+{}",expression(db,operand)?),
-            sql::UnaryOp::Other(op) if op.contains('.') => format!("{} {}",written(op),expression(db,operand)?),
-            sql::UnaryOp::Other(op) => format!("{}{}",op,expression(db,operand)?),
+            sql::UnaryOp::Other(op) if op.contains('.') => format!("({} {})",written(op),expression(db,operand)?),
+            sql::UnaryOp::Other(op) => format!("({} {})",op,expression(db,operand)?),
         },
         Binary {op,left,right} => format!("({} {} {})",expression(db,left)?,written(op.symbol()),expression(db,right)?),
         Cast {operand,type_name} => {

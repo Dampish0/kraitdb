@@ -1056,6 +1056,9 @@ mod tests {
         assert!(show(&expr("1 - 2 - 3")) == "((1 - 2) - 3)");
         assert!(show(&expr("-2 ^ 2")) == "(-2 ^ 2)");
         assert!(show(&expr("- x ^ 2")) == "((-x) ^ 2)");
+        assert!(show(&expr("@ a - b * 2 | c")) == "((@(a - (b * 2))) | c)");
+        assert!(show(&expr("a * ~ b + 1 = c")) == "((a * (~(b + 1))) = c)");
+        assert!(show(&expr("- @ a + 1")) == "(-(@(a + 1)))");
         assert!(show(&expr("a OR b AND NOT c = d")) == "(a OR (b AND (NOT (c = d))))");
         assert!(show(&expr("a || b = c")) == "((a || b) = c)");
         assert!(show(&expr("a + 1 IS NOT NULL")) == "((a + 1) IS NOT NULL)");

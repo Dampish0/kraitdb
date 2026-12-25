@@ -1,0 +1,958 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+SET timezone = 'Asia/Kathmandu';
+--
+tag: SET
+
+=== #2 (line 4)
+SELECT p, to_char('2026-02-28 13:04:05.678901'::timestamp, p), to_char('0044-03-15 BC 00:00:00'::timestamp, p), to_char('12011-12-31 23:59:59+05:45'::timestamptz, p), to_char('2021-01-03'::date, p) FROM unnest(ARRAY['Y', 'YY', 'YYY', 'YYYY', 'Y,YYY', 'IW', 'WW', 'W', 'Q', 'DDD', 'DD', 'IDDD', 'J', 'CC', 'RM', 'rm', 'SSSS', 'SSSSS', 'FF1', 'FF2', 'FF3', 'FF4', 'FF5', 'FF6', 'MS', 'US', 'A.M.', 'p.m.', 'am', 'HH', 'HH12', 'HH24', 'MI', 'SS', 'IYYY', 'IYY', 'IY', 'I', 'FMMM', 'FMHH24', 'HH24th', 'MITH', 'FMRM', 'FMYY', 'FMIW', 'FMDDD', 'FMMS', 'Of', 'ff3', 'Yy', 'Dd', 'Hh24', 'MOnth', 'FXDD', 'FMTMDD', 'FM', 'TH', 'SP', 'DDSP', 'DDth', 'FMDDth', 'y,yyy', 'TMMM']) WITH ORDINALITY AS t(p, n) ORDER BY n;
+--
+columns: p (text 25) | to_char (text 25) | to_char (text 25) | to_char (text 25) | to_char (text 25)
+row: Y | 6 | 4 | 1 | 1
+row: YY | 26 | 44 | 11 | 21
+row: YYY | 026 | 044 | 011 | 021
+row: YYYY | 2026 | 0044 | 12011 | 2021
+row: Y,YYY | 2,026 | 0,044 | 12,011 | 2,021
+row: IW | 09 | 11 | 52 | 53
+row: WW | 09 | 11 | 53 | 01
+row: W | 4 | 3 | 5 | 1
+row: Q | 1 | 1 | 4 | 1
+row: DDD | 059 | 074 | 365 | 003
+row: DD | 28 | 15 | 31 | 03
+row: IDDD | 062 | 075 | 363 | 371
+row: J | 2461100 | 1705428 | 6108352 | 2459218
+row: CC | 21 | -01 | 121 | 21
+row: RM | "II  " | "III " | "XII " | "I   "
+row: rm | "ii  " | "iii " | "xii " | "i   "
+row: SSSS | 47045 | 0 | 86399 | 0
+row: SSSSS | 47045 | 0 | 86399 | 0
+row: FF1 | 6 | 0 | 0 | 0
+row: FF2 | 67 | 00 | 00 | 00
+row: FF3 | 678 | 000 | 000 | 000
+row: FF4 | 6789 | 0000 | 0000 | 0000
+row: FF5 | 67890 | 00000 | 00000 | 00000
+row: FF6 | 678901 | 000000 | 000000 | 000000
+row: MS | 678 | 000 | 000 | 000
+row: US | 678901 | 000000 | 000000 | 000000
+row: A.M. | P.M. | A.M. | P.M. | A.M.
+row: p.m. | p.m. | a.m. | p.m. | a.m.
+row: am | pm | am | pm | am
+row: HH | 01 | 12 | 11 | 12
+row: HH12 | 01 | 12 | 11 | 12
+row: HH24 | 13 | 00 | 23 | 00
+row: MI | 04 | 00 | 59 | 00
+row: SS | 05 | 00 | 59 | 00
+row: IYYY | 2026 | 0044 | 12011 | 2020
+row: IYY | 026 | 044 | 011 | 020
+row: IY | 26 | 44 | 11 | 20
+row: I | 6 | 4 | 1 | 0
+row: FMMM | 2 | 3 | 12 | 1
+row: FMHH24 | 13 | 0 | 23 | 0
+row: HH24th | 13th | 00th | 23rd | 00th
+row: MITH | 04TH | 00TH | 59TH | 00TH
+row: FMRM | II | III | XII | I
+row: FMYY | 26 | 44 | 11 | 21
+row: FMIW | 9 | 11 | 52 | 53
+row: FMDDD | 59 | 74 | 365 | 3
+row: FMMS | 678 | 000 | 000 | 000
+row: Of | Of | Of | Of | Of
+row: ff3 | 678 | 000 | 000 | 000
+row: Yy | 66 | 44 | 11 | 11
+row: Dd | 77 | 66 | 77 | 11
+row: Hh24 | Hh24 | Hh24 | Hh24 | Hh24
+row: MOnth | MOnth | MOnth | MOnth | MOnth
+row: FXDD | 28 | 15 | 31 | 03
+row: FMTMDD | TM28 | TM15 | TM31 | TM03
+row: FM | "" | "" | "" | ""
+row: TH | TH | TH | TH | TH
+row: SP | SP | SP | SP | SP
+row: DDSP | 28 | 15 | 31 | 03
+row: DDth | 28th | 15th | 31st | 03rd
+row: FMDDth | 28th | 15th | 31st | 3rd
+row: y,yyy | 2,026 | 0,044 | 12,011 | 2,021
+row: TMMM | 02 | 03 | 12 | 01
+tag: SELECT 63
+
+=== #3 (line 5)
+SELECT p, to_char('2026-02-28 13:04:05.678901'::timestamp, p), to_char('0044-03-15 BC 00:00:00'::timestamp, p), to_char('12011-12-31 23:59:59+05:45'::timestamptz, p), to_char('2021-01-03'::date, p) FROM unnest(ARRAY['of', 'OF', 'tzh', 'TZH', 'TZM', 'tzm', 'FMOF', 'D', 'ID', 'Dth', 'AD', 'b.c.', 'A.D.', 'bc', 'Mon', 'MON', 'mon', 'Month', 'MONTH', 'month', 'Day', 'DAY', 'day', 'Dy', 'TMMonth', 'tmDay', 'FMDay,', 'tmmonth']) WITH ORDINALITY AS t(p, n) ORDER BY n;
+--
+columns: p (text 25) | to_char (text 25) | to_char (text 25) | to_char (text 25) | to_char (text 25)
+row: of | +00 | +00 | +05:45 | +05:45
+row: OF | +00 | +00 | +05:45 | +05:45
+row: tzh | +00 | +00 | +05 | +05
+row: TZH | +00 | +00 | +05 | +05
+row: TZM | 00 | 00 | 45 | 45
+row: tzm | 00 | 00 | 45 | 45
+row: FMOF | +0 | +0 | +5:45 | +5:45
+row: D | 7 | 6 | 7 | 1
+row: ID | 6 | 5 | 6 | 7
+row: Dth | 7th | 6th | 7th | 1st
+row: AD | AD | BC | AD | AD
+row: b.c. | a.d. | b.c. | a.d. | a.d.
+row: A.D. | A.D. | B.C. | A.D. | A.D.
+row: bc | ad | bc | ad | ad
+row: Mon | Feb | Mar | Dec | Jan
+row: MON | FEB | MAR | DEC | JAN
+row: mon | feb | mar | dec | jan
+row: Month | "February " | "March    " | "December " | "January  "
+row: MONTH | "FEBRUARY " | "MARCH    " | "DECEMBER " | "JANUARY  "
+row: month | "february " | "march    " | "december " | "january  "
+row: Day | "Saturday " | "Friday   " | "Saturday " | "Sunday   "
+row: DAY | "SATURDAY " | "FRIDAY   " | "SATURDAY " | "SUNDAY   "
+row: day | "saturday " | "friday   " | "saturday " | "sunday   "
+row: Dy | Sat | Fri | Sat | Sun
+row: TMMonth | February | March | December | January
+row: tmDay | Saturday | Friday | Saturday | Sunday
+row: FMDay, | Saturday, | Friday, | Saturday, | Sunday,
+row: tmmonth | february | march | december | january
+tag: SELECT 28
+
+=== #4 (line 6)
+SELECT p, to_char('-1 year -3 mons -2 days -04:05:06.7'::interval, p), to_char('100 years 25:00:00'::interval, p), to_char('0 mons'::interval, p), to_char('-12 mons'::interval, p), to_char('-1 mons'::interval, p), to_char('12:34:56.789'::time, p) FROM unnest(ARRAY['Y', 'YY', 'YYY', 'YYYY', 'Y,YYY', 'IW', 'WW', 'W', 'Q', 'DDD', 'DD', 'IDDD', 'J', 'CC', 'RM', 'rm', 'SSSS', 'SSSSS', 'FF1', 'FF2', 'FF3', 'FF4', 'FF5', 'FF6', 'MS', 'US', 'A.M.', 'p.m.', 'am', 'HH', 'HH12', 'HH24', 'MI', 'SS', 'IYYY', 'IYY', 'IY', 'I', 'FMMM', 'FMHH24', 'HH24th', 'MITH', 'FMRM', 'FMYY', 'FMIW', 'FMDDD', 'FMMS', 'Of', 'ff3', 'Yy', 'Dd', 'Hh24', 'MOnth', 'FXDD', 'FMTMDD', 'FM', 'TH', 'SP', 'DDSP', 'DDth', 'FMDDth', 'y,yyy', 'TMMM']) WITH ORDINALITY AS t(p, n) ORDER BY n;
+--
+ERROR 22007 invalid format specification for an interval value
+
+=== #5 (line 7)
+SELECT to_char('1 day'::interval, 'Day');
+--
+ERROR 22007 invalid format specification for an interval value
+
+=== #6 (line 8)
+SELECT to_char('12:00'::time, 'TZH');
+--
+ERROR 22007 invalid format specification for an interval value
+
+=== #7 (line 9)
+SELECT d::date, to_char(d, 'IYYY-IW-ID IDDD | YYYY-WW-D DDD | Q W J') FROM generate_series('2019-12-28'::timestamp, '2021-01-05', '1 day') AS d WHERE extract(day FROM d) < 6 AND extract(month FROM d) IN (1, 12) OR extract(day FROM d) > 26;
+--
+columns: d (date 1082) | to_char (text 25)
+row: 2019-12-28 | "2019-52-6 363 | 2019-52-7 362 | 4 4 2458846"
+row: 2019-12-29 | "2019-52-7 364 | 2019-52-1 363 | 4 5 2458847"
+row: 2019-12-30 | "2020-01-1 001 | 2019-52-2 364 | 4 5 2458848"
+row: 2019-12-31 | "2020-01-2 002 | 2019-53-3 365 | 4 5 2458849"
+row: 2020-01-01 | "2020-01-3 003 | 2020-01-4 001 | 1 1 2458850"
+row: 2020-01-02 | "2020-01-4 004 | 2020-01-5 002 | 1 1 2458851"
+row: 2020-01-03 | "2020-01-5 005 | 2020-01-6 003 | 1 1 2458852"
+row: 2020-01-04 | "2020-01-6 006 | 2020-01-7 004 | 1 1 2458853"
+row: 2020-01-05 | "2020-01-7 007 | 2020-01-1 005 | 1 1 2458854"
+row: 2020-01-27 | "2020-05-1 029 | 2020-04-2 027 | 1 4 2458876"
+row: 2020-01-28 | "2020-05-2 030 | 2020-04-3 028 | 1 4 2458877"
+row: 2020-01-29 | "2020-05-3 031 | 2020-05-4 029 | 1 5 2458878"
+row: 2020-01-30 | "2020-05-4 032 | 2020-05-5 030 | 1 5 2458879"
+row: 2020-01-31 | "2020-05-5 033 | 2020-05-6 031 | 1 5 2458880"
+row: 2020-02-27 | "2020-09-4 060 | 2020-09-5 058 | 1 4 2458907"
+row: 2020-02-28 | "2020-09-5 061 | 2020-09-6 059 | 1 4 2458908"
+row: 2020-02-29 | "2020-09-6 062 | 2020-09-7 060 | 1 5 2458909"
+row: 2020-03-27 | "2020-13-5 089 | 2020-13-6 087 | 1 4 2458936"
+row: 2020-03-28 | "2020-13-6 090 | 2020-13-7 088 | 1 4 2458937"
+row: 2020-03-29 | "2020-13-7 091 | 2020-13-1 089 | 1 5 2458938"
+row: 2020-03-30 | "2020-14-1 092 | 2020-13-2 090 | 1 5 2458939"
+row: 2020-03-31 | "2020-14-2 093 | 2020-13-3 091 | 1 5 2458940"
+row: 2020-04-27 | "2020-18-1 120 | 2020-17-2 118 | 2 4 2458967"
+row: 2020-04-28 | "2020-18-2 121 | 2020-17-3 119 | 2 4 2458968"
+row: 2020-04-29 | "2020-18-3 122 | 2020-18-4 120 | 2 5 2458969"
+row: 2020-04-30 | "2020-18-4 123 | 2020-18-5 121 | 2 5 2458970"
+row: 2020-05-27 | "2020-22-3 150 | 2020-22-4 148 | 2 4 2458997"
+row: 2020-05-28 | "2020-22-4 151 | 2020-22-5 149 | 2 4 2458998"
+row: 2020-05-29 | "2020-22-5 152 | 2020-22-6 150 | 2 5 2458999"
+row: 2020-05-30 | "2020-22-6 153 | 2020-22-7 151 | 2 5 2459000"
+row: 2020-05-31 | "2020-22-7 154 | 2020-22-1 152 | 2 5 2459001"
+row: 2020-06-27 | "2020-26-6 181 | 2020-26-7 179 | 2 4 2459028"
+row: 2020-06-28 | "2020-26-7 182 | 2020-26-1 180 | 2 4 2459029"
+row: 2020-06-29 | "2020-27-1 183 | 2020-26-2 181 | 2 5 2459030"
+row: 2020-06-30 | "2020-27-2 184 | 2020-26-3 182 | 2 5 2459031"
+row: 2020-07-27 | "2020-31-1 211 | 2020-30-2 209 | 3 4 2459058"
+row: 2020-07-28 | "2020-31-2 212 | 2020-30-3 210 | 3 4 2459059"
+row: 2020-07-29 | "2020-31-3 213 | 2020-31-4 211 | 3 5 2459060"
+row: 2020-07-30 | "2020-31-4 214 | 2020-31-5 212 | 3 5 2459061"
+row: 2020-07-31 | "2020-31-5 215 | 2020-31-6 213 | 3 5 2459062"
+row: 2020-08-27 | "2020-35-4 242 | 2020-35-5 240 | 3 4 2459089"
+row: 2020-08-28 | "2020-35-5 243 | 2020-35-6 241 | 3 4 2459090"
+row: 2020-08-29 | "2020-35-6 244 | 2020-35-7 242 | 3 5 2459091"
+row: 2020-08-30 | "2020-35-7 245 | 2020-35-1 243 | 3 5 2459092"
+row: 2020-08-31 | "2020-36-1 246 | 2020-35-2 244 | 3 5 2459093"
+row: 2020-09-27 | "2020-39-7 273 | 2020-39-1 271 | 3 4 2459120"
+row: 2020-09-28 | "2020-40-1 274 | 2020-39-2 272 | 3 4 2459121"
+row: 2020-09-29 | "2020-40-2 275 | 2020-39-3 273 | 3 5 2459122"
+row: 2020-09-30 | "2020-40-3 276 | 2020-40-4 274 | 3 5 2459123"
+row: 2020-10-27 | "2020-44-2 303 | 2020-43-3 301 | 4 4 2459150"
+row: 2020-10-28 | "2020-44-3 304 | 2020-44-4 302 | 4 4 2459151"
+row: 2020-10-29 | "2020-44-4 305 | 2020-44-5 303 | 4 5 2459152"
+row: 2020-10-30 | "2020-44-5 306 | 2020-44-6 304 | 4 5 2459153"
+row: 2020-10-31 | "2020-44-6 307 | 2020-44-7 305 | 4 5 2459154"
+row: 2020-11-27 | "2020-48-5 334 | 2020-48-6 332 | 4 4 2459181"
+row: 2020-11-28 | "2020-48-6 335 | 2020-48-7 333 | 4 4 2459182"
+row: 2020-11-29 | "2020-48-7 336 | 2020-48-1 334 | 4 5 2459183"
+row: 2020-11-30 | "2020-49-1 337 | 2020-48-2 335 | 4 5 2459184"
+row: 2020-12-01 | "2020-49-2 338 | 2020-48-3 336 | 4 1 2459185"
+row: 2020-12-02 | "2020-49-3 339 | 2020-49-4 337 | 4 1 2459186"
+row: 2020-12-03 | "2020-49-4 340 | 2020-49-5 338 | 4 1 2459187"
+row: 2020-12-04 | "2020-49-5 341 | 2020-49-6 339 | 4 1 2459188"
+row: 2020-12-05 | "2020-49-6 342 | 2020-49-7 340 | 4 1 2459189"
+row: 2020-12-27 | "2020-52-7 364 | 2020-52-1 362 | 4 4 2459211"
+row: 2020-12-28 | "2020-53-1 365 | 2020-52-2 363 | 4 4 2459212"
+row: 2020-12-29 | "2020-53-2 366 | 2020-52-3 364 | 4 5 2459213"
+row: 2020-12-30 | "2020-53-3 367 | 2020-53-4 365 | 4 5 2459214"
+row: 2020-12-31 | "2020-53-4 368 | 2020-53-5 366 | 4 5 2459215"
+row: 2021-01-01 | "2020-53-5 369 | 2021-01-6 001 | 1 1 2459216"
+row: 2021-01-02 | "2020-53-6 370 | 2021-01-7 002 | 1 1 2459217"
+row: 2021-01-03 | "2020-53-7 371 | 2021-01-1 003 | 1 1 2459218"
+row: 2021-01-04 | "2021-01-1 001 | 2021-01-2 004 | 1 1 2459219"
+row: 2021-01-05 | "2021-01-2 002 | 2021-01-3 005 | 1 1 2459220"
+tag: SELECT 73
+
+=== #8 (line 10)
+SELECT n, to_char(make_interval(secs => n), 'SSth SSTH') FROM generate_series(0, 59, 1) AS n WHERE n < 25 OR n % 10 < 4;
+--
+columns: n (int4 23) | to_char (text 25)
+row: 0 | 00th 00TH
+row: 1 | 01st 01ST
+row: 2 | 02nd 02ND
+row: 3 | 03rd 03RD
+row: 4 | 04th 04TH
+row: 5 | 05th 05TH
+row: 6 | 06th 06TH
+row: 7 | 07th 07TH
+row: 8 | 08th 08TH
+row: 9 | 09th 09TH
+row: 10 | 10th 10TH
+row: 11 | 11th 11TH
+row: 12 | 12th 12TH
+row: 13 | 13th 13TH
+row: 14 | 14th 14TH
+row: 15 | 15th 15TH
+row: 16 | 16th 16TH
+row: 17 | 17th 17TH
+row: 18 | 18th 18TH
+row: 19 | 19th 19TH
+row: 20 | 20th 20TH
+row: 21 | 21st 21ST
+row: 22 | 22nd 22ND
+row: 23 | 23rd 23RD
+row: 24 | 24th 24TH
+row: 30 | 30th 30TH
+row: 31 | 31st 31ST
+row: 32 | 32nd 32ND
+row: 33 | 33rd 33RD
+row: 40 | 40th 40TH
+row: 41 | 41st 41ST
+row: 42 | 42nd 42ND
+row: 43 | 43rd 43RD
+row: 50 | 50th 50TH
+row: 51 | 51st 51ST
+row: 52 | 52nd 52ND
+row: 53 | 53rd 53RD
+tag: SELECT 37
+
+=== #9 (line 11)
+SELECT to_char('2026-02-28 13:04:05'::timestamp, E'tmMonth| fmMonth| Mmonth| \\"x\\\\y"a\\\\b\\"c"| sp DDsp DDSPth| MonTH D');
+--
+columns: to_char (text 25)
+row: "February| February| Mfebruary | \"x\\\\6a\\b\"c| sp 28sp 28th| Feb 7"
+tag: SELECT 1
+
+=== #10 (line 12)
+SELECT to_char('2026-02-28'::date, E'"abc\\'), to_char('2026-02-28'::date, ''), to_char('infinity'::date, 'YY');
+--
+columns: to_char (text 25) | to_char (text 25) | to_char (text 25)
+row: "abc\\" | NULL | NULL
+tag: SELECT 1
+
+=== #11 (line 13)
+SELECT to_char(d, 'CC YY YYY Y,YYY') FROM unnest(ARRAY['0099-12-31', '0100-01-01', '0101-01-01', '0100-01-01 BC', '0101-01-01 BC', '9901-01-01']::date[]) AS d;
+--
+columns: to_char (text 25)
+row: 01 99 099 0,099
+row: 01 00 100 0,100
+row: 02 01 101 0,101
+row: -01 00 100 0,100
+row: -02 01 101 0,101
+row: 100 01 901 9,901
+tag: SELECT 6
+
+=== #12 (line 14)
+SET timezone = 'America/St_Johns';
+--
+tag: SET
+
+=== #13 (line 15)
+SELECT to_char('2026-02-28 13:04:05'::timestamptz, 'TZ OF TZH:TZM FMOF tz'), to_char('1800-02-28 13:04:05'::timestamptz, 'TZ OF TZH:TZM FMOF tz');
+--
+columns: to_char (text 25) | to_char (text 25)
+row: NST -03:30 -03:30 -3:30 nst | LMT -03:30 -03:30 -3:30 lmt
+tag: SELECT 1
+
+=== #14 (line 16)
+SELECT exp(1e300::float8);
+--
+ERROR 22003 value out of range: overflow
+
+=== #15 (line 17)
+SELECT exp(-1e300::float8);
+--
+ERROR 22003 value out of range: underflow
+
+=== #16 (line 18)
+SELECT exp('-inf'::float8), exp('inf'::float8), exp('nan'::float8);
+--
+columns: exp (float8 701) | exp (float8 701) | exp (float8 701)
+row: 0 | Infinity | NaN
+tag: SELECT 1
+
+=== #17 (line 19)
+SET timezone = 'Europe/Berlin';
+--
+tag: SET
+
+=== #18 (line 20)
+SELECT to_timestamp('12 345', 'SS FF3');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0001-01-01 00:00:12.345+00:53:28 BC
+tag: SELECT 1
+
+=== #19 (line 21)
+SELECT to_timestamp('12345', 'SSFF3');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0001-01-01 00:00:12.345+00:53:28 BC
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT to_timestamp('12345', 'SSMS');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0001-01-01 00:00:12.345+00:53:28 BC
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT to_timestamp('2026 1 5', 'YYYYMMDD');
+--
+ERROR 22007 invalid value "1 " for "MM"
+
+=== #22 (line 24)
+SELECT to_timestamp('2026-1-5', 'YYYYMMDD');
+--
+ERROR 22008 date/time field value out of range: "2026-1-5"
+
+=== #23 (line 25)
+SELECT to_timestamp('05+5', 'HH24TZH');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0001-01-01 00:53:28+00:53:28 BC
+tag: SELECT 1
+
+=== #24 (line 26)
+SELECT to_timestamp('055', 'HH24TZH');
+--
+ERROR 22008 date/time field value out of range: "055"
+
+=== #25 (line 27)
+SELECT to_timestamp('0530', 'TZHTZM');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0002-12-31 19:23:28+00:53:28 BC
+tag: SELECT 1
+
+=== #26 (line 28)
+SELECT to_timestamp('2026-01-05 99:00', 'YYYY-MM-DD TZH:TZM');
+--
+ERROR 22009 time zone displacement out of range: "2026-01-05 99:00"
+
+=== #27 (line 29)
+SELECT to_timestamp('2026-01-05 5:99', 'YYYY-MM-DD TZH:TZM');
+--
+ERROR 22009 time zone displacement out of range: "2026-01-05 5:99"
+
+=== #28 (line 30)
+SELECT to_timestamp('2026-01-05 -5', 'YYYY-MM-DD TZH');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 2026-01-05 06:00:00+01
+tag: SELECT 1
+
+=== #29 (line 31)
+SELECT to_timestamp('2026-01-05 -5', 'YYYY-MM-DDTZH');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 2026-01-05 06:00:00+01
+tag: SELECT 1
+
+=== #30 (line 32)
+SELECT to_timestamp('2026-01-05--5', 'YYYY-MM-DD-TZH');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 2026-01-05 06:00:00+01
+tag: SELECT 1
+
+=== #31 (line 33)
+SELECT to_date('2026 60', 'YYYY DDD');
+--
+columns: to_date (date 1082)
+row: 2026-03-01
+tag: SELECT 1
+
+=== #32 (line 34)
+SELECT to_date('60', 'DDD');
+--
+ERROR 22007 cannot calculate day of year without year information
+
+=== #33 (line 35)
+SELECT to_date('2026 09 3', 'IYYY IW ID');
+--
+columns: to_date (date 1082)
+row: 2026-02-25
+tag: SELECT 1
+
+=== #34 (line 36)
+SELECT to_date('2026 09 3', 'YYYY IW ID');
+--
+ERROR 22007 invalid combination of date conventions
+
+=== #35 (line 37)
+SELECT to_date('2026 09', 'YYYY WW');
+--
+columns: to_date (date 1082)
+row: 2026-02-26
+tag: SELECT 1
+
+=== #36 (line 38)
+SELECT to_date('2026 02 2', 'YYYY MM W');
+--
+columns: to_date (date 1082)
+row: 2026-02-08
+tag: SELECT 1
+
+=== #37 (line 39)
+SELECT to_date('2461100', 'J');
+--
+columns: to_date (date 1082)
+row: 2026-02-28
+tag: SELECT 1
+
+=== #38 (line 40)
+SELECT to_date('99', 'YY');
+--
+columns: to_date (date 1082)
+row: 1999-01-01
+tag: SELECT 1
+
+=== #39 (line 41)
+SELECT to_date('5', 'Y');
+--
+columns: to_date (date 1082)
+row: 2005-01-01
+tag: SELECT 1
+
+=== #40 (line 42)
+SELECT to_date('519', 'YYY');
+--
+columns: to_date (date 1082)
+row: 2519-01-01
+tag: SELECT 1
+
+=== #41 (line 43)
+SELECT to_date('21 05', 'CC YY');
+--
+columns: to_date (date 1082)
+row: 2005-01-01
+tag: SELECT 1
+
+=== #42 (line 44)
+SELECT to_date('21', 'CC');
+--
+columns: to_date (date 1082)
+row: 2001-01-01
+tag: SELECT 1
+
+=== #43 (line 45)
+SELECT to_date('20 BC', 'CC BC');
+--
+columns: to_date (date 1082)
+row: 2000-01-01 BC
+tag: SELECT 1
+
+=== #44 (line 46)
+SELECT to_date('2,026', 'Y,YYY');
+--
+columns: to_date (date 1082)
+row: 2026-01-01
+tag: SELECT 1
+
+=== #45 (line 47)
+SELECT to_date('2026', 'Y,YYY');
+--
+ERROR 22007 invalid input string for "Y,YYY"
+
+=== #46 (line 48)
+SELECT to_date('vii 2026', 'RM YYYY');
+--
+columns: to_date (date 1082)
+row: 2026-07-01
+tag: SELECT 1
+
+=== #47 (line 49)
+SELECT to_date('February 3', 'Mon DD');
+--
+ERROR 22007 invalid value "ru" for "DD"
+
+=== #48 (line 50)
+SELECT to_date('Feb 3', 'Month DD');
+--
+ERROR 22007 invalid value "Feb" for "Month"
+
+=== #49 (line 51)
+SELECT to_date('4714-11-23 BC', 'YYYY-MM-DD BC');
+--
+ERROR 22008 date out of range: "4714-11-23 BC"
+
+=== #50 (line 52)
+SELECT to_date('6000000-01-01', 'YYYY-MM-DD');
+--
+ERROR 22008 date out of range: "6000000-01-01"
+
+=== #51 (line 53)
+SELECT to_timestamp('600000-01-01', 'YYYY-MM-DD');
+--
+ERROR 22008 timestamp out of range
+
+=== #52 (line 54)
+SELECT to_date('99999999999', 'YYYY');
+--
+ERROR 22008 value for "YYYY" in source string is out of range
+
+=== #53 (line 55)
+SELECT to_date('2026 2027', 'YYYY YYYY');
+--
+ERROR 22007 conflicting values for "YYYY" field in formatting string
+
+=== #54 (line 56)
+SELECT to_date('20262', 'YYYYMM');
+--
+columns: to_date (date 1082)
+row: 2026-02-01
+tag: SELECT 1
+
+=== #55 (line 57)
+SELECT to_date('2026x2', 'YYYYMM');
+--
+ERROR 22007 invalid value "x2" for "MM"
+
+=== #56 (line 58)
+SELECT to_date('2026-02-30', 'YYYY-DD-MM');
+--
+ERROR 22008 date/time field value out of range: "2026-02-30"
+
+=== #57 (line 59)
+SELECT to_date('30 02', 'DD MM');
+--
+columns: to_date (date 1082)
+row: 0001-03-01 BC
+tag: SELECT 1
+
+=== #58 (line 60)
+SELECT to_date('5th 2 2026', 'DDth MM YYYY');
+--
+columns: to_date (date 1082)
+row: 2026-02-05
+tag: SELECT 1
+
+=== #59 (line 61)
+SELECT to_date('Saturday 28 2 2026', 'Day DD MM YYYY');
+--
+columns: to_date (date 1082)
+row: 2026-02-28
+tag: SELECT 1
+
+=== #60 (line 62)
+SELECT to_date('foo bar', 'Day DD');
+--
+ERROR 22007 invalid value "foo" for "Day"
+
+=== #61 (line 63)
+SELECT to_timestamp('86399', 'SSSS');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0001-01-01 23:59:59+00:53:28 BC
+tag: SELECT 1
+
+=== #62 (line 64)
+SELECT to_timestamp('86400', 'SSSSS');
+--
+ERROR 22008 date/time field value out of range: "86400"
+
+=== #63 (line 65)
+SELECT to_timestamp('4 p.m.', 'HH A.M.');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0001-01-01 16:00:00+00:53:28 BC
+tag: SELECT 1
+
+=== #64 (line 66)
+SELECT to_timestamp('0 pm', 'HH AM');
+--
+ERROR 22007 hour "0" is invalid for the 12-hour clock
+
+=== #65 (line 67)
+SELECT to_date('2026 1 3', 'FXYYYY MM DD');
+--
+columns: to_date (date 1082)
+row: 2026-01-03
+tag: SELECT 1
+
+=== #66 (line 68)
+SELECT to_date('2026  01 03', 'FXYYYY MM DD');
+--
+columns: to_date (date 1082)
+row: 2026-01-03
+tag: SELECT 1
+
+=== #67 (line 69)
+SELECT to_date('2026-01-03', 'FXYYYY MM DD');
+--
+columns: to_date (date 1082)
+row: 2026-01-03
+tag: SELECT 1
+
+=== #68 (line 70)
+SELECT to_date('  2026-01-03', 'YYYY MM DD');
+--
+columns: to_date (date 1082)
+row: 2026-01-03
+tag: SELECT 1
+
+=== #69 (line 71)
+SELECT to_date('2026-01-03', 'YYYYMMDD');
+--
+columns: to_date (date 1082)
+row: 2026-01-01
+tag: SELECT 1
+
+=== #70 (line 72)
+SELECT to_date('a2026', '"a"YYYY');
+--
+columns: to_date (date 1082)
+row: 2026-01-01
+tag: SELECT 1
+
+=== #71 (line 73)
+SELECT to_date('b2026', '"a"YYYY');
+--
+columns: to_date (date 1082)
+row: 2026-01-01
+tag: SELECT 1
+
+=== #72 (line 74)
+SELECT to_date('2026', '"a"YYYY');
+--
+columns: to_date (date 1082)
+row: 0026-01-01
+tag: SELECT 1
+
+=== #73 (line 75)
+SELECT to_date('', 'YYYY');
+--
+columns: to_date (date 1082)
+row: 0001-01-01 BC
+tag: SELECT 1
+
+=== #74 (line 76)
+SELECT to_date('2026', '');
+--
+columns: to_date (date 1082)
+row: 0001-01-01 BC
+tag: SELECT 1
+
+=== #75 (line 77)
+SELECT to_date('-44-02-01', 'YYYY-MM-DD');
+--
+columns: to_date (date 1082)
+row: 0044-02-01 BC
+tag: SELECT 1
+
+=== #76 (line 78)
+SELECT to_date('-44-02-01 BC', 'YYYY-MM-DD BC');
+--
+columns: to_date (date 1082)
+row: 0044-02-01
+tag: SELECT 1
+
+=== #77 (line 79)
+SELECT to_date('0000-02-01', 'YYYY-MM-DD');
+--
+columns: to_date (date 1082)
+row: 0001-02-01 BC
+tag: SELECT 1
+
+=== #78 (line 80)
+SELECT to_timestamp('2026-06-01 EST', 'YYYY-MM-DD TZ');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 2026-06-01 07:00:00+02
+tag: SELECT 1
+
+=== #79 (line 81)
+SELECT to_timestamp('2026-06-01 MSK', 'YYYY-MM-DD TZ');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 2026-05-31 23:00:00+02
+tag: SELECT 1
+
+=== #80 (line 82)
+SELECT to_timestamp('2026-06-01 xx', 'YYYY-MM-DD TZ');
+--
+ERROR 22007 invalid value "xx" for "TZ"
+
+=== #81 (line 83)
+SELECT to_timestamp('2026-06-01 -03:30', 'YYYY-MM-DD OF');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 2026-06-01 05:30:00+02
+tag: SELECT 1
+
+=== #82 (line 84)
+SELECT to_timestamp('2026-06-01 1 5', 'YYYY-MM-DD MS US');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 2026-06-01 00:00:00.6+02
+tag: SELECT 1
+
+=== #83 (line 85)
+SELECT to_timestamp('2026-06-01 1 5', 'YYYY-MM-DD Q US');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 2026-06-01 00:00:00.5+02
+tag: SELECT 1
+
+=== #84 (line 86)
+SELECT to_date('367 2026', 'DDD YYYY');
+--
+ERROR 22008 date/time field value out of range: "367 2026"
+
+=== #85 (line 87)
+SELECT to_date('0 2026', 'DDD YYYY');
+--
+columns: to_date (date 1082)
+row: 2026-01-01
+tag: SELECT 1
+
+=== #86 (line 88)
+SELECT to_timestamp('a,b,,c', 'Hello World');
+--
+ERROR 22007 invalid value "c" for "W"
+
+=== #87 (line 89)
+SELECT to_date('2026-12', 'YYYY-ID');
+--
+ERROR 22007 invalid combination of date conventions
+
+=== #88 (line 90)
+SELECT to_date('2026 13', 'IYYY ID');
+--
+columns: to_date (date 1082)
+row: 2026-01-01
+tag: SELECT 1
+
+=== #89 (line 91)
+SELECT to_date('2026 400', 'IYYY IDDD');
+--
+columns: to_date (date 1082)
+row: 2027-02-01
+tag: SELECT 1
+
+=== #90 (line 92)
+SELECT to_date('+5 2026', 'MM YYYY');
+--
+columns: to_date (date 1082)
+row: 2026-05-01
+tag: SELECT 1
+
+=== #91 (line 93)
+SELECT to_date('1 5 2026', 'FMMM FMDD YYYY');
+--
+columns: to_date (date 1082)
+row: 2026-01-05
+tag: SELECT 1
+
+=== #92 (line 94)
+SELECT to_timestamp('15:12:02.020.001230', 'HH24:MI:SS.MS.US');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0001-01-01 15:12:02.02123+00:53:28 BC
+tag: SELECT 1
+
+=== #93 (line 95)
+SELECT to_date('2026 01  5', 'YYYY MM DD');
+--
+columns: to_date (date 1082)
+row: 2026-01-05
+tag: SELECT 1
+
+=== #94 (line 96)
+SELECT to_date('26-12-31', 'YY-MM-DD');
+--
+columns: to_date (date 1082)
+row: 2026-12-31
+tag: SELECT 1
+
+=== #95 (line 97)
+SELECT to_date('70', 'YY');
+--
+columns: to_date (date 1082)
+row: 1970-01-01
+tag: SELECT 1
+
+=== #96 (line 98)
+SELECT to_date('1999 Feb', 'YYYY MONTH');
+--
+ERROR 22007 invalid value "Feb" for "MONTH"
+
+=== #97 (line 99)
+SELECT to_timestamp('1 am 2', 'HH24 am MI');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0001-01-01 01:02:00+00:53:28 BC
+tag: SELECT 1
+
+=== #98 (line 100)
+SELECT to_timestamp('24', 'HH24');
+--
+ERROR 22008 date/time field value out of range: "24"
+
+=== #99 (line 101)
+SELECT to_date('2026 05', 'YYYY  MM');
+--
+columns: to_date (date 1082)
+row: 2026-05-01
+tag: SELECT 1
+
+=== #100 (line 102)
+SELECT to_date('2026   05', 'YYYY MM');
+--
+columns: to_date (date 1082)
+row: 2026-05-01
+tag: SELECT 1
+
+=== #101 (line 103)
+SELECT to_date('2026---05', 'YYYY-MM');
+--
+ERROR 22007 invalid value "--" for "MM"
+
+=== #102 (line 104)
+SELECT to_date('2026--05', 'YYYY--MM');
+--
+columns: to_date (date 1082)
+row: 2026-05-01
+tag: SELECT 1
+
+=== #103 (line 105)
+SELECT to_date('5 ad', 'YYYY BC');
+--
+columns: to_date (date 1082)
+row: 0005-01-01
+tag: SELECT 1
+
+=== #104 (line 106)
+SELECT to_date('5 xd', 'YYYY BC');
+--
+ERROR 22007 invalid value "xd" for "BC"
+
+=== #105 (line 107)
+SELECT to_date('Monday 1', 'Day D');
+--
+ERROR 22007 conflicting values for "D" field in formatting string
+
+=== #106 (line 108)
+SELECT to_date('Monday Tue', 'Day Dy');
+--
+columns: to_date (date 1082)
+row: 0001-01-01 BC
+tag: SELECT 1
+
+=== #107 (line 109)
+SELECT to_timestamp('12:00 1', 'HH24:MI FF1');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 0001-01-01 12:00:00.1+00:53:28 BC
+tag: SELECT 1
+
+=== #108 (line 110)
+SELECT to_timestamp('2026-06-01 05 -5', 'YYYY-MM-DD HH24 TZH');
+--
+columns: to_timestamp (timestamptz 1184)
+row: 2026-06-01 12:00:00+02
+tag: SELECT 1
+
+=== #109 (line 111)
+SELECT to_date('12, 26', 'Y,YYY');
+--
+columns: to_date (date 1082)
+row: 12026-01-01
+tag: SELECT 1
+
+=== #110 (line 112)
+SELECT to_date('2,0261', 'Y,YYYDD');
+--
+columns: to_date (date 1082)
+row: 2026-01-01
+tag: SELECT 1
+
+=== #111 (line 113)
+SELECT to_date('12300000', 'J');
+--
+columns: to_date (date 1082)
+row: 28964-02-26
+tag: SELECT 1
+
+=== #112 (line 114)
+SELECT to_date('1 2', 'D ID');
+--
+ERROR 22007 invalid combination of date conventions
+
+=== #113 (line 115)
+SELECT d, to_date(to_char(d, f), f) = d AS same, f FROM unnest(ARRAY['2026-02-28', '1969-07-20', '2020-12-31', '2021-01-03']::date[]) AS d, unnest(ARRAY['YYYY-DDD', 'IYYY-IW-ID', 'IYYY-IDDD', 'J', 'FMDDth FMMonth YYYY', 'YY/MM/DD', 'YYYYMMDD', 'DD-RM-YYYY', 'Dy Mon DD Y,YYY', 'CC YY MM DD']) AS f ORDER BY f, d;
+--
+columns: d (date 1082) | same (bool 16) | f (text 25)
+row: 1969-07-20 | t | CC YY MM DD
+row: 2020-12-31 | t | CC YY MM DD
+row: 2021-01-03 | t | CC YY MM DD
+row: 2026-02-28 | t | CC YY MM DD
+row: 1969-07-20 | t | DD-RM-YYYY
+row: 2020-12-31 | t | DD-RM-YYYY
+row: 2021-01-03 | t | DD-RM-YYYY
+row: 2026-02-28 | t | DD-RM-YYYY
+row: 1969-07-20 | t | Dy Mon DD Y,YYY
+row: 2020-12-31 | t | Dy Mon DD Y,YYY
+row: 2021-01-03 | t | Dy Mon DD Y,YYY
+row: 2026-02-28 | t | Dy Mon DD Y,YYY
+row: 1969-07-20 | t | FMDDth FMMonth YYYY
+row: 2020-12-31 | t | FMDDth FMMonth YYYY
+row: 2021-01-03 | t | FMDDth FMMonth YYYY
+row: 2026-02-28 | t | FMDDth FMMonth YYYY
+row: 1969-07-20 | t | IYYY-IDDD
+row: 2020-12-31 | t | IYYY-IDDD
+row: 2021-01-03 | t | IYYY-IDDD
+row: 2026-02-28 | t | IYYY-IDDD
+row: 1969-07-20 | t | IYYY-IW-ID
+row: 2020-12-31 | t | IYYY-IW-ID
+row: 2021-01-03 | t | IYYY-IW-ID
+row: 2026-02-28 | t | IYYY-IW-ID
+row: 1969-07-20 | t | J
+row: 2020-12-31 | t | J
+row: 2021-01-03 | t | J
+row: 2026-02-28 | t | J
+row: 1969-07-20 | f | YY/MM/DD
+row: 2020-12-31 | t | YY/MM/DD
+row: 2021-01-03 | t | YY/MM/DD
+row: 2026-02-28 | t | YY/MM/DD
+row: 1969-07-20 | t | YYYY-DDD
+row: 2020-12-31 | t | YYYY-DDD
+row: 2021-01-03 | t | YYYY-DDD
+row: 2026-02-28 | t | YYYY-DDD
+row: 1969-07-20 | t | YYYYMMDD
+row: 2020-12-31 | t | YYYYMMDD
+row: 2021-01-03 | t | YYYYMMDD
+row: 2026-02-28 | t | YYYYMMDD
+tag: SELECT 40

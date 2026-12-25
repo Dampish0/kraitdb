@@ -73,7 +73,7 @@ impl Picture {
                             return Err(error("42601", "cannot use \"S\" twice"));
                         }
                         p.plus = true;
-                        p.trailing = p.digits != 0;
+                        p.trailing = p.digits != 0 || p.point;
                     }
                     _ => return Err(error("0A000", "unsupported numeric format pattern")),
                 }
@@ -82,7 +82,25 @@ impl Picture {
                 return Err(error("42601", "cannot use \"PR\" and \"S\"/\"PL\"/\"MI\"/\"SG\" together"));
             }
         }
+        // Without a digit before the point there is nothing for the sign to stand in front of.
+        if p.plus && p.point && p.digits == 0 {
+            p.trailing = true;
+        }
         Ok(p)
+    }
+
+    /// A picture without a digit or a point: only its blanks are left.
+    fn blank(&self) -> String {
+        let mut out = String::new();
+        if self.currency {
+            out.push(' ');
+        }
+        if !self.fill {
+            for _ in self.whole.chars() {
+                out.push(' ');
+            }
+        }
+        out
     }
 
     fn exponential(&self, x: &Numeric) -> String {
@@ -100,7 +118,9 @@ impl Picture {
         let text = rounded.abs().to_string();
         let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
         let overflow = whole.len() > self.digits;
-        let nan = rounded.is_nan() && !overflow;
+        // NaN and Infinity have no fraction, and a picture that ends in its point has none either:
+        // the point then goes, and with it the sign that would follow.
+        let bare = self.point && !overflow && (self.places == 0 || !rounded.is_finite());
         let mut frac = if overflow { "#".repeat(self.places) } else { fraction.to_string() };
         if self.fill {
             while frac.len() > self.mandatory && frac.ends_with('0') {
@@ -148,11 +168,11 @@ impl Picture {
         if digits.is_empty() {
             self.prefix(&mut out, rounded.negative());
         }
-        if self.point && !nan && (self.places != 0 || overflow) {
+        if self.point && !bare {
             out.push('.');
             out.push_str(&frac);
         }
-        if !nan || !self.point {
+        if !bare {
             if self.trailing {
                 out.push(if rounded.negative() { '-' } else { '+' });
             } else if self.brackets {
@@ -191,9 +211,38 @@ impl Numeric {
         if picture.scientific {
             Ok(picture.exponential(self))
         } else if picture.digits == 0 && !picture.point {
-            Ok(String::new())
+            Ok(picture.blank())
         } else {
             Ok(picture.render(self))
         }
+    }
+
+    /// `to_char(integer, text)`. PostgreSQL formats EEEE for an integer as a double, whose exact
+    /// halves go to the even digit; for every other type they go away from zero.
+    pub fn int4_to_char(value: i32, pattern: &str) -> Result<String, SqlError> {
+        let exact = Numeric::from_i64(value as i64);
+        if pattern.len() > 16383 {
+            return exact.to_char(pattern);
+        }
+        let picture = Picture::parse(pattern)?;
+        if !picture.scientific {
+            return exact.to_char(pattern);
+        }
+        let size = value.unsigned_abs().to_string().len();
+        let mut unit = 1i64;
+        for _ in picture.places.saturating_add(1)..size {
+            unit = unit.saturating_mul(10);
+        }
+        let wide = value as i64;
+        let rest = wide.checked_rem(unit).unwrap_or(0);
+        let kept = wide.saturating_sub(rest);
+        let twice = rest.saturating_mul(2).saturating_abs();
+        let odd = kept.checked_div(unit).unwrap_or(0).checked_rem(2) != Some(0);
+        let rounded = if twice > unit || twice == unit && odd {
+            kept.saturating_add(unit.saturating_mul(rest.signum()))
+        } else {
+            kept
+        };
+        Ok(picture.exponential(&Numeric::from_i64(rounded)))
     }
 }

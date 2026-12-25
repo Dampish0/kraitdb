@@ -1,0 +1,142 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+select ~1 + 2 as a, ~1 * 2 as b, ~1 % 2 as c, (~1) + 2 as d, ~(1) + 2 as e;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23) | d (int4 23) | e (int4 23)
+row: -4 | -3 | -2 | 0 | -4
+tag: SELECT 1
+
+=== #2 (line 3)
+select @ -5 + 2 as a, @ -5 - 3 as b, @ 3 - 5 as c, (@ -5) - 3 as d, @ -5 * 2 as e;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23) | d (int4 23) | e (int4 23)
+row: 3 | 8 | 2 | 2 | 10
+tag: SELECT 1
+
+=== #3 (line 4)
+select |/ 16 + 9 as a, |/ 4 * 4 as b, ||/ 27 - 19 as c, |/ 16.0::float8 + ||/ 27.0::float8 as d;
+--
+columns: a (float8 701) | b (float8 701) | c (float8 701) | d (float8 701)
+row: 5 | 4 | 2 | 4.358898943540674
+tag: SELECT 1
+
+=== #4 (line 6)
+select 5 + ~ 1 + 2 as a, 5 * @ -3 * 2 as b, 2 ^ @ -3 + 1 as c, 1 - ~ 1 * 2 as d, 2 ^ ~ 1 * 2 as e, 1 - ~ 1 | 2 as f;
+--
+columns: a (int4 23) | b (int4 23) | c (float8 701) | d (int4 23) | e (float8 701) | f (int4 23)
+row: 1 | 30 | 4 | 4 | 0.125 | 3
+tag: SELECT 1
+
+=== #5 (line 7)
+select - @ 3 - 5 as a, @ - 3 - 5 as b, ~ ~ 1 + 1 as c, @ @ -3 - 5 as d;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23) | d (int4 23)
+row: -2 | 8 | 2 | 8
+tag: SELECT 1
+
+=== #6 (line 9)
+select ~1 | 2 as a, @ 3 - 5 | 8 as b, 1 | ~ 2 | 4 as c, 1 | ~ 1 + 1 | 2 as d, ~ 5 & 4 as e, ~ 5 # 4 + 1 as f, ~ 1 || 'x' as g;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23) | d (int4 23) | e (int4 23) | f (int4 23) | g (text 25)
+row: -2 | 10 | -3 | -1 | 0 | -1 | -2x
+tag: SELECT 1
+
+=== #7 (line 10)
+select ~1 = -2 as a, not ~1 = 2 as b, ~ 1 between -3 and 0 as c, ~1 in (-2) as d, ~ 1 is null as e, 1 < ~ 1 + 1 as f, @ -3 between 2 + 1 and 4 as g;
+--
+columns: a (bool 16) | b (bool 16) | c (bool 16) | d (bool 16) | e (bool 16) | f (bool 16) | g (bool 16)
+row: t | t | t | t | f | f | t
+tag: SELECT 1
+
+=== #8 (line 12)
+select - 2 ^ 2 as a, 2 ^ - 1 as b, 2 * - 3 + 1 as c, - 3 - 1 as d, @ -1.5::numeric - 2 as e, @ -1.5::numeric::int - 2 as f, ~ -1::int8 as g, (~1)::text as h;
+--
+columns: a (float8 701) | b (float8 701) | c (int4 23) | d (int4 23) | e (numeric 1700) | f (int4 23) | g (int8 20) | h (text 25)
+row: 4 | 0.5 | -5 | -4 | 3.5 | 4 | 0 | -2
+tag: SELECT 1
+
+=== #9 (line 13)
+select @ (array[-1,2])[1] - 2 as a, ~ '10.0.0.1'::inet - 1 as b, ~ b'101' || b'1' as c;
+--
+columns: a (int4 23) | b (? 869) | c (? 1562)
+row: 3 | 245.255.255.255 | 0101
+tag: SELECT 1
+
+=== #10 (line 14)
+select operator(pg_catalog.~) 1 + 2 as a, operator(pg_catalog.-) 1 + 2 as b, operator(pg_catalog.@) -5 - 3 as c, operator(pg_catalog.-) 1 | 2 as d;
+--
+columns: a (int4 23) | b (int4 23) | c (int4 23) | d (int4 23)
+row: -4 | -3 | 8 | -1
+tag: SELECT 1
+
+=== #11 (line 15)
+select @-@ '((0,0),(1,1))'::lseg + 1;
+--
+ERROR 42883 operator does not exist: lseg + integer [position 34]
+
+=== #12 (line 16)
+select # '((0,0),(1,1))'::path + 1;
+--
+ERROR 42883 operator does not exist: path + integer [position 32]
+
+=== #13 (line 17)
+select !! 'a'::tsquery && 'b'::tsquery as a, !! 'a'::tsquery || 'b'::tsquery as b;
+--
+columns: a (? 3615) | b (? 3615)
+row: !'a' & 'b' | "!'a' | 'b'"
+tag: SELECT 1
+
+=== #14 (line 18)
+create table prefix_t(a int, b int, f float8);
+--
+tag: CREATE TABLE
+
+=== #15 (line 19)
+insert into prefix_t values (5, 2, 16), (-7, 1, 9);
+--
+tag: INSERT 0 2
+
+=== #16 (line 20)
+create view prefix_v as select ~a + b as x, (~a) + b as y, @ a - 3 as z, (@ a) - 3 as w, - @ a as m, ~ (a | b) as n, ~a | b as o, |/ f * 2 as p, @ - a as q, b - ~ a as r, b * (@ a) as s from prefix_t;
+--
+tag: CREATE VIEW
+
+=== #17 (line 21)
+select pg_get_viewdef('prefix_v'), pg_get_viewdef('prefix_v', true);
+--
+columns: pg_get_viewdef (text 25) | pg_get_viewdef (text 25)
+row: " SELECT (~ (a + b)) AS x,\n    ((~ a) + b) AS y,\n    (@ (a - 3)) AS z,\n    ((@ a) - 3) AS w,\n    (- (@ a)) AS m,\n    (~ (a | b)) AS n,\n    ((~ a) | b) AS o,\n    (|/ (f * (2)::double precision)) AS p,\n    (@ (- a)) AS q,\n    (b - (~ a)) AS r,\n    (b * (@ a)) AS s\n   FROM prefix_t;" | " SELECT ~ (a + b) AS x,\n    (~ a) + b AS y,\n    @ (a - 3) AS z,\n    (@ a) - 3 AS w,\n    - (@ a) AS m,\n    ~ (a | b) AS n,\n    (~ a) | b AS o,\n    |/ (f * 2::double precision) AS p,\n    @ (- a) AS q,\n    b - (~ a) AS r,\n    b * (@ a) AS s\n   FROM prefix_t;"
+tag: SELECT 1
+
+=== #18 (line 22)
+select * from prefix_v;
+--
+columns: x (int4 23) | y (int4 23) | z (int4 23) | w (int4 23) | m (int4 23) | n (int4 23) | o (int4 23) | p (float8 701) | q (int4 23) | r (int4 23) | s (int4 23)
+row: -8 | -4 | 2 | 2 | -5 | -8 | -6 | 5.656854249492381 | 5 | 8 | 10
+row: 5 | 7 | 10 | 4 | -7 | 6 | 7 | 4.242640687119285 | 7 | -5 | 7
+tag: SELECT 2
+
+=== #19 (line 23)
+select a, b from prefix_t where @ a - b > 4 order by ~a + b;
+--
+columns: a (int4 23) | b (int4 23)
+row: -7 | 1
+tag: SELECT 1
+
+=== #20 (line 24)
+do $$ declare n int := -5; begin raise notice '% %', @ n - 3, ~n + 1; end $$;
+--
+notice: NOTICE 00000 8 3
+tag: DO
+
+=== #21 (line 25)
+drop view prefix_v;
+--
+tag: DROP VIEW
+
+=== #22 (line 26)
+drop table prefix_t;
+--
+tag: DROP TABLE

@@ -345,7 +345,10 @@ impl<'a> Parser<'a> {
         let position = self.bump().start;
         let position = if written { self.expect(&TokenKind::RParen)?; start } else { position };
         self.enter()?;
-        let operand = self.unary();
+        // A sign holds only what follows it. Any other prefix operator, and
+        // one written as OPERATOR(), takes all arithmetic: `@ a - b` is `@ (a - b)`.
+        let loose = written || matches!(op, UnaryOp::Other(_));
+        let operand = if loose { self.additive() } else { self.unary() };
         self.leave();
         let operand = operand?;
         // PostgreSQL folds a minus into a numeric literal, so `-2147483648` is an integer.
