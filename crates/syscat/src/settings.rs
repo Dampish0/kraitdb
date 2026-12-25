@@ -394,7 +394,7 @@ static SETTINGS: [Setting; 230] = [
         "Sets the planner's estimate of the cost of a sequentially fetched disk page.", "", Free),
     row("server_encoding", Text, "internal", "", "UTF8", ("", ""), "", "Preset Options",
         "Shows the server (database) character set encoding.", "", Server),
-    row("server_version", Text, "internal", "", "17.11 (rattleDB 0.0.0)", ("", ""), "", "Preset Options",
+    row("server_version", Text, "internal", "", "17.11 (rattleDB 0.2.0-alpha)", ("", ""), "", "Preset Options",
         "Shows the server version.", "", Server),
     row("server_version_num", Int, "internal", "", "170011", ("170011", "170011"), "", "Preset Options",
         "Shows the server version as an integer.", "", Server),
