@@ -11,6 +11,12 @@ pub enum Input<'a> {
     Jsonb(&'a Jsonb),
 }
 
+/// Refuse a document longer than PostgreSQL's longest value.
+fn room(body: &str, more: usize) -> Res<()> {
+    if body.len().saturating_add(more) > 0x3fff_ffff { return Err(err("54000", "out of memory")); }
+    Ok(())
+}
+
 fn null_key() -> SqlError { err("22004", "null value not allowed for object key") }
 
 impl Input<'_> {
@@ -62,6 +68,7 @@ impl ArrayAgg {
     /// array value, which json_agg starts on a line of its own.
     pub fn add(&mut self, value: Input<'_>, new_line: bool) -> Res<()> {
         let v = value.to_json()?;
+        room(&self.body, v.as_str().len())?;
         if !self.body.is_empty() {
             self.body.push_str(", ");
             if new_line { self.body.push_str("\n "); }
@@ -96,6 +103,7 @@ impl ObjectAgg {
         key.write(&mut pair, true)?;
         pair.push_str(" : ");
         value.write(&mut pair, false)?;
+        room(&self.body, pair.len())?;
         if !self.body.is_empty() { self.body.push_str(", "); }
         self.body.push_str(&pair);
         Ok(())

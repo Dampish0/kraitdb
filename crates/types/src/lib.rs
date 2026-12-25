@@ -26,7 +26,7 @@ pub use payload::{receive, send, record};
 pub use arrays::hstore_from_array;
 
 pub use ops::{timetz_key, round_half_even, arithmetic, cast, cast_in, type_of, compare, negate, ArithmeticOp};
-pub use text::{format_in, format_json, format_text, parse_in, parse_text, settled};
+pub use text::{MAX_TEXT, printable, sized, within, format_in, format_json, format_text, parse_in, parse_text, settled};
 pub use text::parse_interval_of;
 
 /// A SQL type that a value or an expression can have.

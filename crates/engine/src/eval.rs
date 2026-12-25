@@ -69,7 +69,10 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             }
             if name == "#row" {
                 let fields = args.iter().zip(values).map(|(a,v)| (if a.ty == Type::Unknown { Type::Text } else { a.ty },v)).collect();
-                return Ok(Value::Record(2249,fields,None));
+                let row = Value::Record(2249,fields,None);
+                // Rows in rows can be short here and endless when printed.
+                if args.iter().any(|a| matches!(a.ty, Type::Named(_)) || a.ty.element().is_some()) { types::printable(&row)?; }
+                return Ok(row);
             }
             if crate::rows::whole_parts(name).is_some() {
                 return Ok(crate::rows::whole_value(name,b.ty,values,args.iter().map(|a| a.ty)));
@@ -95,9 +98,9 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 let runtime = matches!(name.as_str(), "pg_database_size" | "has_database_privilege" | "set_config" | "current_setting")
                     || name.strip_prefix("cast_").map_or(false,|n| crate::builtin_domains::lookup(n).is_some())
                     || name.starts_with("pg_event_trigger_");
-                return crate::builtin::apply(engine.engine,name,&values).map_err(|e| if runtime { e } else { e.or_at(b.pos) });
+                return crate::builtin::apply(engine.engine,name,&values).map_err(|e| if runtime { e } else { e.or_at(b.pos) }).and_then(types::sized);
             }
-            crate::scalar::apply(engine.engine,name,&values,b.ty)
+            crate::scalar::apply(engine.engine,name,&values,b.ty).and_then(types::sized)
         }
         Kind::User(..) => engine.engine.scalar_function(engine, b, row, aggregates),
         Kind::Quantify { left, array, test, all } => {
@@ -122,6 +125,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         Kind::Agg(i) => Ok(aggregates.get(*i).cloned().unwrap_or(Value::Null)),
         Kind::Cast { operand, truncate } => {
             let v = eval(engine, operand, row, aggregates)?;
+            if b.ty.is_text() && matches!(v, Value::Record(..) | Value::Array(..)) { types::printable(&v)?; }
             let v = if operand.wire().is_some() && b.ty.is_text() {
                 engine.engine.settings.format(&v).map(Value::Text).unwrap_or(Value::Null)
             } else { types::cast_in(&v, operand.ty, b.ty, engine.engine.clock()?)? };
@@ -220,6 +224,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             let rv = eval(engine, r, row, aggregates)?;
             match (lv, rv) {
                 (Value::Text(mut a), Value::Text(c)) => {
+                    types::within(a.len().saturating_add(c.len()))?;
                     a.push_str(&c);
                     Ok(Value::Text(a))
                 }
@@ -353,7 +358,7 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             if let Func::Replication(name) = func {
                 return operation(engine.engine, name, &values);
             }
-            function(*func, values, &engine.engine.settings)
+            function(*func, values, &engine.engine.settings).and_then(types::sized)
         }
     }
 }
@@ -722,7 +727,9 @@ impl Accumulator {
             Accumulator::Bytes(buf) => {
                 if let Value::Bytea(bytes) = value {
                     if let Some(out) = buf {
-                        if let Value::Bytea(delim) = sep { out.extend_from_slice(&delim); }
+                        let delim = if let Value::Bytea(delim) = sep { delim } else { Vec::new() };
+                        types::within(out.len().saturating_add(delim.len()).saturating_add(bytes.len()))?;
+                        out.extend_from_slice(&delim);
                         out.extend_from_slice(&bytes);
                     } else { *buf = Some(bytes); }
                 }
@@ -732,7 +739,11 @@ impl Accumulator {
                     match buf {
                         None => *buf = Some(s),
                         Some(out) => {
-                            if let Value::Text(delim) = sep { out.push_str(&delim); }
+                            if let Value::Text(delim) = sep {
+                                types::within(out.len().saturating_add(delim.len()))?;
+                                out.push_str(&delim);
+                            }
+                            types::within(out.len().saturating_add(s.len()))?;
                             out.push_str(&s);
                         }
                     }

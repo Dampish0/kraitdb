@@ -17,6 +17,61 @@ pub fn format_json(value: &Value, zone: Zone) -> Option<String> {
     }
 }
 
+/// The most bytes that a value's text can have, as in PostgreSQL.
+pub const MAX_TEXT: usize = 0x3fff_ffff;
+
+/// 54000 for a text longer than a value may be.
+pub fn within(bytes: usize) -> Result<(), SqlError> {
+    if bytes <= MAX_TEXT { return Ok(()); }
+    Err(SqlError::new("54000", "out of memory".to_string())
+        .with_detail(format!("A text can't be longer than {} bytes.", MAX_TEXT)))
+}
+
+/// Refuse a function's result that is too long, so that calls inside calls
+/// can't grow it any further.
+pub fn sized(value: Value) -> Result<Value, SqlError> {
+    match &value {
+        Value::Text(s) => within(s.len())?,
+        Value::Json(j) => within(j.as_str().len())?,
+        Value::Bytea(b) => within(b.len())?,
+        _ => {}
+    }
+    Ok(value)
+}
+
+/// Refuse a row or array whose text would be too long, before it is made:
+/// every level of rows in rows doubles the quotes of those inside it.
+pub fn printable(value: &Value) -> Result<(), SqlError> { within(extent(value).0) }
+
+/// About how long a value's text is, and how many characters in it a row or
+/// array around it would double.
+fn extent(value: &Value) -> (usize, usize) {
+    let mut total = (2usize, 0usize);
+    let mut add = |v: &Value| {
+        let (bytes, doubled) = extent(v);
+        total.0 = total.0.saturating_add(bytes).saturating_add(doubled);
+        total.1 = total.1.saturating_add(doubled.saturating_mul(2));
+        // Commas, and quotes around what needs them.
+        if doubled > 0 || matches!(v, Value::Record(..) | Value::SearchRecord(_) | Value::Array(..)) {
+            total.0 = total.0.saturating_add(3);
+            total.1 = total.1.saturating_add(2);
+        }
+    };
+    let plain = |s: &str| (s.len(), s.bytes().filter(|b| matches!(b, b'"' | b'\\')).count());
+    match value {
+        Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) | Value::Enum(_,_,s) => return plain(s),
+        Value::Json(j) => return plain(j.as_str()),
+        Value::Bytea(b) => return (b.len().saturating_mul(2), 1),
+        Value::Jsonb(_) | Value::Hstore(_) | Value::TsVector(_) | Value::TsQuery(_) | Value::JsonPath(_) | Value::Range(..) =>
+            return format_text(value).map_or((0, 0), |s| plain(&s)),
+        Value::Record(_,fields,_) => { for (_,v) in fields { add(v); } }
+        Value::SearchRecord(fields) => { for v in fields.iter() { add(v); } }
+        Value::Array(_,a) => { for v in a.unnest().flatten() { add(v); } }
+        _ => return (0, 0),
+    }
+    total
+}
+
 /// A value's text form for a session with this zone and its output styles.
 pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
     match value {
@@ -286,6 +341,20 @@ mod tests {
 
     fn float(f: f64) -> String {
         format_float8(f)
+    }
+
+    #[test]
+    fn rows_in_rows_have_a_longest_text() {
+        let row = |v| Value::Record(2249, vec![(Type::Text, v)], None);
+        let mut v = row(Value::Text("a b".to_string()));
+        for _ in 0..12 { v = row(v); }
+        // The estimate is never short of the real text, nor far from it.
+        let real = format_text(&v).map_or(0, |s| s.len());
+        let (bytes, _) = extent(&v);
+        assert!(bytes >= real && bytes <= real.saturating_mul(4));
+        assert!(printable(&v).is_ok());
+        for _ in 0..20 { v = row(v); }
+        assert!(printable(&v).map_err(|e| e.code) == Err("54000"));
     }
 
     #[test]
