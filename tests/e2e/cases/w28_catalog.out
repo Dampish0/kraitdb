@@ -1,0 +1,262 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+drop materialized view if exists w28_mv;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+drop view if exists w28_v;
+--
+notice: NOTICE 00000 view "w28_v" does not exist, skipping
+tag: DROP VIEW
+
+=== #3 (line 4)
+drop table if exists w28_base;
+--
+notice: NOTICE 00000 table "w28_base" does not exist, skipping
+tag: DROP TABLE
+
+=== #4 (line 6)
+create table w28_base (a int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+create materialized view w28_mv as select a from w28_base;
+--
+tag: SELECT 0
+
+=== #6 (line 8)
+create view w28_v as select a from w28_base;
+--
+tag: CREATE VIEW
+
+=== #7 (line 9)
+select table_name::text, column_name::text from information_schema.columns where table_name like 'w28\_%' order by 1, 2;
+--
+columns: table_name (text 25) | column_name (text 25)
+row: w28_base | a
+row: w28_v | a
+tag: SELECT 2
+
+=== #8 (line 10)
+select table_name::text from information_schema.tables where table_name like 'w28\_%' order by 1;
+--
+columns: table_name (text 25)
+row: w28_base
+row: w28_v
+tag: SELECT 2
+
+=== #9 (line 11)
+select distinct table_name::text from information_schema.table_privileges where table_name like 'w28\_%' order by 1;
+--
+columns: table_name (text 25)
+row: w28_base
+row: w28_v
+tag: SELECT 2
+
+=== #10 (line 12)
+select distinct table_name::text from information_schema.column_privileges where table_name like 'w28\_%' order by 1;
+--
+columns: table_name (text 25)
+row: w28_base
+row: w28_v
+tag: SELECT 2
+
+=== #11 (line 14)
+select time(7) '01:02:03.1234567';
+--
+notice: WARNING 22023 TIME(7) precision reduced to maximum allowed, 6 [position 8]
+columns: time (time 1083)
+row: 01:02:03.123457
+tag: SELECT 1
+
+=== #12 (line 15)
+select '2020-01-01 01:02:03.1234567'::timestamp(7);
+--
+notice: WARNING 22023 TIMESTAMP(7) precision reduced to maximum allowed, 6 [position 39]
+columns: timestamp (timestamp 1114)
+row: 2020-01-01 01:02:03.123457
+tag: SELECT 1
+
+=== #13 (line 16)
+select '1 sec'::interval(7);
+--
+notice: WARNING 22023 INTERVAL(7) precision reduced to maximum allowed, 6 [position 17]
+columns: interval (? 1186)
+row: 00:00:01
+tag: SELECT 1
+
+=== #14 (line 17)
+select '2020-01-01 00:00:00+00'::timestamptz(8);
+--
+notice: WARNING 22023 TIMESTAMP(8) WITH TIME ZONE precision reduced to maximum allowed, 6 [position 34]
+columns: timestamptz (timestamptz 1184)
+row: 2020-01-01 00:00:00+00
+tag: SELECT 1
+
+=== #15 (line 18)
+select current_timestamp(7) is not null;
+--
+notice: WARNING 22023 TIMESTAMP(7) WITH TIME ZONE precision reduced to maximum allowed, 6
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #16 (line 19)
+create table w28_prec (a timestamp(6), b interval(3));
+--
+tag: CREATE TABLE
+
+=== #17 (line 20)
+select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'w28_prec'::regclass and attnum > 0 order by attnum;
+--
+columns: format_type (text 25)
+row: timestamp(6) without time zone
+row: interval(3)
+tag: SELECT 2
+
+=== #18 (line 22)
+drop table w28_prec;
+--
+tag: DROP TABLE
+
+=== #19 (line 23)
+drop view w28_v;
+--
+tag: DROP VIEW
+
+=== #20 (line 24)
+drop materialized view w28_mv;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #21 (line 25)
+drop table w28_base;
+--
+tag: DROP TABLE
+
+=== #22 (line 27)
+create table w28_o (o oid, n name, r regclass, i int);
+--
+tag: CREATE TABLE
+
+=== #23 (line 28)
+insert into w28_o values (1, 'n', 'pg_class', 2);
+--
+tag: INSERT 0 1
+
+=== #24 (line 29)
+select case when true then o else 1 end, coalesce(i, o), greatest(o, 1), nullif(o, 1), array[o, 1] from w28_o;
+--
+columns: case (oid 26) | coalesce (oid 26) | greatest (oid 26) | nullif (oid 26) | array (? 1028)
+row: 1 | 2 | 1 | NULL | {1,1}
+tag: SELECT 1
+
+=== #25 (line 30)
+select case when true then n else 'x' end, coalesce(n, 'x'::text), greatest('x', n), array[n, 'x'] from w28_o;
+--
+columns: case (name 19) | coalesce (name 19) | greatest (name 19) | array (? 1003)
+row: n | n | x | {n,x}
+tag: SELECT 1
+
+=== #26 (line 31)
+select coalesce(r, o), coalesce(o, r), coalesce(i, r) from w28_o;
+--
+columns: coalesce (? 2205) | coalesce (oid 26) | coalesce (? 2205)
+row: pg_class | 1 | 2
+tag: SELECT 1
+
+=== #27 (line 32)
+select array_agg(n), array_agg(r), array(select n from w28_o) from w28_o;
+--
+columns: array_agg (? 1003) | array_agg (? 2210) | array (? 1003)
+row: {n} | {pg_class} | {n}
+tag: SELECT 1
+
+=== #28 (line 33)
+prepare w28_q as select coalesce($1, 1::oid);
+--
+tag: PREPARE
+
+=== #29 (line 34)
+execute w28_q(5);
+--
+columns: coalesce (oid 26)
+row: 5
+tag: SELECT 1
+
+=== #30 (line 35)
+deallocate w28_q;
+--
+tag: DEALLOCATE
+
+=== #31 (line 36)
+drop table w28_o;
+--
+tag: DROP TABLE
+
+=== #32 (line 38)
+select null::anyarray;
+--
+columns: anyarray (? 2277)
+row: NULL
+tag: SELECT 1
+
+=== #33 (line 39)
+select null::anyelement, null::"any";
+--
+columns: anyelement (text 25) | any (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #34 (line 40)
+select null::record;
+--
+columns: record (? 2249)
+row: NULL
+tag: SELECT 1
+
+=== #35 (line 41)
+select null::cstring;
+--
+columns: cstring (? 2275)
+row: NULL
+tag: SELECT 1
+
+=== #36 (line 42)
+select null::anyarray is null, null::anyarray::text, pg_typeof(null::anyarray);
+--
+columns: ?column? (bool 16) | text (text 25) | pg_typeof (? 2206)
+row: t | NULL | anyarray
+tag: SELECT 1
+
+=== #37 (line 44)
+create table w28_body (a int);
+--
+tag: CREATE TABLE
+
+=== #38 (line 45)
+do $do$ begin execute format($f$create function w28_f() returns bigint language sql as 'select count(*) from %I.public.w28_body'$f$, current_database()); execute format($f$create function w28_g() returns int language plpgsql as 'begin return (select count(*) from %I.public.w28_body); end'$f$, current_database()); end $do$;
+--
+tag: DO
+
+=== #39 (line 46)
+select w28_f(), w28_g();
+--
+columns: w28_f (int8 20) | w28_g (int4 23)
+row: 0 | 0
+tag: SELECT 1
+
+=== #40 (line 47)
+drop function w28_f, w28_g;
+--
+tag: DROP FUNCTION
+
+=== #41 (line 48)
+drop table w28_body;
+--
+tag: DROP TABLE

@@ -420,6 +420,14 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
     Ok((ty, None))
 }
 
+/// The OID of a pseudo-type that a NULL can be cast to.
+fn pseudo_type(name: &str) -> Option<u32> {
+    match name {
+        "anyarray" => Some(2277), "anyelement" => Some(2283), "any" => Some(2276),
+        "record" => Some(2249), "cstring" => Some(2275), _ => None,
+    }
+}
+
 /// Whether the type's modifier is the precision of its seconds, and no more.
 pub(crate) fn timed(scalar: Type) -> bool { matches!(scalar, Type::Time | Type::Timetz | Type::Timestamp | Type::Timestamptz) }
 
@@ -836,6 +844,13 @@ impl<'a> Binder<'a> {
                 self.like(a, p, escape.as_deref(), *negated, *case_insensitive, at, pos)
             }
             ExprKind::Cast { operand, type_name } => {
+                // A NULL of a pseudo-type: clients see that type, and no value is of it.
+                if let (ExprKind::Null,Some(oid)) = (&operand.kind,pseudo_type(&type_name.name)) {
+                    let null = Bound::new(Kind::Const(Value::Null),Type::Text,pos);
+                    // PostgreSQL returns a NULL of anyelement or "any" as text.
+                    if matches!(oid,2283|2276) { return Ok(null); }
+                    return Ok(Bound::new(Kind::Call(format!("#pseudo{}",oid),vec![null]),Type::Text,pos));
+                }
                 if let (ExprKind::Param(n), Some(engine)) = (&operand.kind, self.engine) {
                     let declared = engine.declared_oid(*n);
                     if let Some(oid) = crate::params::wire_alias(&type_name.name).filter(|&oid| matches!(declared,0|705) || declared == oid) {
@@ -862,8 +877,10 @@ impl<'a> Binder<'a> {
                     Some(db) => db.cast_type(type_name)?,
                     None => crate::named::stored_type(type_name)?,
                 };
+                if let Some(db) = self.engine { db.warn_precision(ty,type_name); }
                 if domain != 0 {
-                    let b = self.bind(operand)?;
+                    let mut b = self.bind(operand)?;
+                    self.infer_domain(&mut b,domain,ty)?;
                     let value = self.cast(b,ty,max_length,at,pos)?;
                     return Ok(Bound::new(Kind::Call(format!("#domain{}",domain),vec![value]),ty,pos));
                 }
@@ -901,6 +918,10 @@ impl<'a> Binder<'a> {
             ExprKind::Function { name, args, .. } if name == "#collation_for" || name == "pg_collation_for" && args.len() == 1 => self.collation_for(args, pos),
             ExprKind::Function { name, args, builtin, .. } if !*builtin && now_precision(name, args).is_some() => {
                 let (ty, n) = now_precision(name, args).unwrap_or((Type::Timestamptz, 6));
+                if let (Some(db),Some(Expr { kind: ExprKind::Number(raw), .. })) = (self.engine,args.first()) {
+                    let written = TypeName { name: String::new(), modifiers: raw.parse().into_iter().collect(), dimensions: 0, position: 0 };
+                    db.warn_precision(ty,&written);
+                }
                 let b = self.function(name, &[], false, false, false, at, pos, &sql::Options::default())?;
                 self.cast(b, ty, Some(n), at, pos)
             }
@@ -1213,7 +1234,8 @@ impl<'a> Binder<'a> {
         if matches!(to.element().unwrap_or(to),Type::Named(_)) && b.ty != to {
             if let Some(db) = self.engine {
                 if let Kind::Const(v) = &b.kind {
-                    let value = db.named_value(to,v).map_err(|e| e.or_at(b.pos))?;
+                    let value = if coercion == Coercion::Explicit { db.named_cast(to,v) } else { db.named_value(to,v) }
+                        .map_err(|e| e.or_at(b.pos))?;
                     if b.ty == Type::Unknown { db.note_literal_type(to); }
                     return Ok(Some(Bound::new(Kind::Const(value),to,pos)));
                 }
@@ -1221,7 +1243,10 @@ impl<'a> Binder<'a> {
                     if b.ty == Type::Unknown { db.infer(n,to.oid(),b.pos)?; }
                 }
             }
-            return Ok(Some(Bound::new(Kind::Call("#named".to_string(),vec![b]),to,pos)));
+            let mut args = vec![b];
+            // A written cast cuts strings that an assignment refuses.
+            if coercion == Coercion::Explicit { args.push(Bound::new(Kind::Const(Value::Bool(true)),Type::Bool,pos)); }
+            return Ok(Some(Bound::new(Kind::Call("#named".to_string(),args),to,pos)));
         }
         let typmod = typmod_of(to, max_length);
         // An integer becomes the rightmost bits, not the first ones.
@@ -1332,6 +1357,11 @@ impl<'a> Binder<'a> {
 
     /// An explicit cast, `x::type` or `CAST(x AS type)`.
     fn cast(&mut self, b: Bound, to: Type, max_length: Option<usize>, at: usize, pos: usize) -> Result<Bound, SqlError> {
+        // A cast of a pseudo-type's NULL leaves the pseudo-type.
+        let b = match &b.kind {
+            Kind::Call(name,args) if name.starts_with("#pseudo") => args.first().cloned().unwrap_or(b),
+            _ => b,
+        };
         let b = match to {
             Type::Text => named(b),
             Type::Int4 | Type::Int8 => crate::builtin_domains::numbered(b),
@@ -1367,8 +1397,24 @@ impl<'a> Binder<'a> {
         }
     }
 
+    /// A parameter of no type yet that goes into the domain `domain` is of the
+    /// domain, as PostgreSQL reports it; its values have the base type `ty`.
+    fn infer_domain(&self, b: &mut Bound, domain: u32, ty: Type) -> Result<(), SqlError> {
+        if domain == 0 || b.ty != Type::Unknown || crate::builtin_domains::is(domain) { return Ok(()); }
+        let (Some(db),Kind::Param(n)) = (self.engine,&b.kind) else { return Ok(()); };
+        let Some((own,_)) = db.user_parameter(domain) else { return Ok(()); };
+        // An array column of a domain over a single value takes the domain's array.
+        let array = ty.element().is_some() && own.element().is_none();
+        let oid = if array { domain.saturating_add(1) } else { domain };
+        db.infer(*n,oid,b.pos)?;
+        b.ty = ty;
+        Ok(())
+    }
+
     /// Converts a value for a column in `INSERT` or `UPDATE`.
     pub fn assign(&mut self, b: Bound, column: &ColumnDef) -> Result<Bound, SqlError> {
+        let mut b = b;
+        self.infer_domain(&mut b,column.domain,column.ty)?;
         let (from, pos) = (b.ty, b.pos);
         let coerced = if crate::builtin_domains::is(column.domain) {
             self.builtin_coerce(b, column.domain, column.ty.element().is_some(), false)?

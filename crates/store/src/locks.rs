@@ -127,19 +127,65 @@ struct State {
 }
 
 impl State {
-    fn cycle(&self,start:u32) -> bool {
+    /// A cycle of waits through `start`, as (waiter, whom it waits for).
+    fn cycle(&self,start:u32) -> Option<Vec<(u32,u32)>> {
         let mut seen = BTreeSet::new();
+        let mut from = BTreeMap::new();
         let mut pending = vec![start];
         while let Some(p) = pending.pop() {
             if !seen.insert(p) { continue; }
-            if let Some((r,m,_)) = self.waiting.get(&p) {
-                if let Some(q) = self.queues.get(r) {
-                    for other in q.blockers(p,*m) {
-                        if other == start { return true; }
-                        pending.push(other);
+            let Some((r,m,_)) = self.waiting.get(&p) else { continue };
+            let Some(q) = self.queues.get(r) else { continue };
+            for other in q.blockers(p,*m) {
+                if other == start {
+                    let mut path = vec![(p,start)];
+                    let mut at = p;
+                    while at != start && path.len() <= seen.len() {
+                        let Some(&before) = from.get(&at) else { break };
+                        path.push((before,at));
+                        at = before;
                     }
+                    return Some(path);
+                }
+                if !seen.contains(&other) {
+                    from.entry(other).or_insert(p);
+                    pending.push(other);
                 }
             }
+        }
+        None
+    }
+
+    /// Whether `waiter` waits for `other` only because of the order of the
+    /// line: nothing that `other` holds conflicts with the request.
+    fn only_queued_behind(&self,waiter:u32,other:u32) -> bool {
+        let Some((r,m,_)) = self.waiting.get(&waiter) else { return false };
+        let Some(q) = self.queues.get(r) else { return false };
+        !q.held.iter().any(|&(p,h)| p == other && conflicts(h,*m))
+    }
+
+    /// Move `waiter` in its line to just before `other`.
+    fn pass(&mut self,waiter:u32,other:u32) {
+        let Some((r,m,bell)) = self.waiting.get(&waiter) else { return };
+        let Some(q) = self.queues.get_mut(r) else { return };
+        let mode = *m;
+        q.line.retain(|&(p,_)| p != waiter);
+        let at = q.line.iter().position(|&(p,_)| p == other).unwrap_or(0);
+        q.line.insert(at,(waiter,mode));
+        if q.blockers(waiter,mode).is_empty() { bell.notify_one(); }
+    }
+
+    /// Whether `start` is deadlocked. As PostgreSQL's detector does, a cycle
+    /// that exists only because of the order of a line is broken by letting a
+    /// waiter on it pass the one ahead. One made of held locks stays.
+    fn deadlocked(&mut self,start:u32) -> bool {
+        let mut left = self.waiting.len();
+        while let Some(path) = self.cycle(start) {
+            if left == 0 { return true; }
+            left = left.saturating_sub(1);
+            let Some(&(waiter,other)) = path.iter().find(|&&(w,o)| self.only_queued_behind(w,o))
+                else { return true };
+            self.pass(waiter,other);
         }
         false
     }
@@ -524,13 +570,14 @@ impl Client {
                 // Two writers that both need the serialized path can only
                 // wait for each other: say so at once.
                 let soon = r == Resource::Writers && elapsed < Duration::from_millis(50);
-                if (soon || elapsed >= Duration::from_millis(self.deadlock)) && state.cycle(self.pid) {
+                if (soon || elapsed >= Duration::from_millis(self.deadlock)) && state.deadlocked(self.pid) {
                     return Err(SqlError::new("40P01","deadlock detected".to_string()).with_detail(
                         format!("Process {} waits for {} on {} {}; blocked by process {}.",
                             self.pid,name(mode),if advisory {"advisory lock"} else {"relation"},table,
                             others.first().copied().unwrap_or(0))));
                 }
-                Ok(false)
+                // Passing others in the line may have made this one eligible.
+                Ok(state.queues.get(&r).map_or(false,|q| q.blockers(self.pid,mode).is_empty()))
             });
             if matches!(result,Ok(false)) { continue; }
             state.waiting.remove(&self.pid);
@@ -596,6 +643,52 @@ mod tests {
         assert!(seen && !m.blocks(2));
         m.end(1);
         assert!(matches!(waiter.map(|w| w.join()),Ok(Ok(true))));
+    }
+
+    #[test]
+    fn a_cycle_through_the_line_is_reordered() {
+        let m = Arc::new(Manager::default());
+        let s = Client { manager:m.clone(),pid:1,timeout:4000,deadlock:10,repeatable:false,check:None };
+        let r = Client { pid:2,..s.clone() };
+        let t = Client { pid:3,..s.clone() };
+        let advisory = Resource::Advisory(0,7,1);
+        assert!(s.acquire(advisory.clone(),EXCLUSIVE,WAIT,"").is_ok());
+        assert!(r.acquire(Resource::Writers,ACCESS,WAIT,"t").is_ok());
+        let queued = |pid| {
+            for _ in 0..500 {
+                if !m.blocking(pid).is_empty() { return true; }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            false
+        };
+        let first = std::thread::Builder::new().spawn(move || r.acquire(advisory,EXCLUSIVE,WAIT,"").is_ok());
+        assert!(queued(2));
+        let second = std::thread::Builder::new().spawn(move || t.acquire(Resource::Writers,EXCLUSIVE,WAIT,"t").is_ok());
+        assert!(queued(3));
+        // Only the line puts the exclusive request between them.
+        assert!(matches!(s.acquire(Resource::Writers,ACCESS,WAIT,"t"),Ok(true)));
+        m.end(1);
+        assert!(matches!(first.map(|w| w.join()),Ok(Ok(true))));
+        m.end(2);
+        assert!(matches!(second.map(|w| w.join()),Ok(Ok(true))));
+    }
+
+    #[test]
+    fn a_cycle_of_held_locks_stays() {
+        let m = Arc::new(Manager::default());
+        let a = Client { manager:m.clone(),pid:1,timeout:4000,deadlock:10,repeatable:false,check:None };
+        let b = Client { pid:2,..a.clone() };
+        assert!(a.acquire(Resource::Table(1),EXCLUSIVE,WAIT,"t").is_ok());
+        assert!(b.acquire(Resource::Table(2),EXCLUSIVE,WAIT,"u").is_ok());
+        let ending = m.clone();
+        let other = std::thread::Builder::new().spawn(move || {
+            let got = b.acquire(Resource::Table(1),EXCLUSIVE,WAIT,"t").is_ok();
+            ending.end(2);
+            got
+        });
+        let got = a.acquire(Resource::Table(2),EXCLUSIVE,WAIT,"u").is_ok();
+        m.end(1);
+        assert!(matches!(other.map(|w| w.join()),Ok(Ok(theirs)) if theirs != got));
     }
 
     #[test]

@@ -96,7 +96,7 @@ impl Engine {
 
     fn range_bound(&self,r: &RangeType,s: &str,depth: u32) -> Result<Value,SqlError> {
         let value = match r.subtype {
-            Type::Named(_) => self.value_at(r.subtype,&Value::Text(s.to_string()),depth.saturating_add(1))?,
+            Type::Named(_) => self.value_at(r.subtype,&Value::Text(s.to_string()),false,depth.saturating_add(1))?,
             _ => types::parse_in(r.subtype,s,self.clock()?)?,
         };
         self.check_typed(r.domain,r.subtype,&value)?;
@@ -120,7 +120,7 @@ impl Engine {
             let value = match r.subtype {
                 Type::Named(_) => {
                     let s = std::str::from_utf8(data).map_err(|_| no_type())?;
-                    self.value_at(r.subtype,&Value::Text(s.to_string()),1)?
+                    self.value_at(r.subtype,&Value::Text(s.to_string()),false,1)?
                 }
                 _ => types::receive(r.subtype,data)?,
             };

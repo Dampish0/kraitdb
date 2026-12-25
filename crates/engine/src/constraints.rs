@@ -304,8 +304,19 @@ impl Engine {
         }
         let parent = if f.parent == t.key() { t } else { self.tables.get(&f.parent).ok_or_else(no_transaction)? };
         if self.matches_key(parent,&f.keys,&key,true)?.is_empty() {
+            self.parent_still_seen(parent,&f.keys,&key)?;
             if !self.visibility(t,&[]).key(&slots(t,&f.columns)?) { return Err(violation()); }
             return Err(violation().with_detail(format!("{} is not present in table \"{}\".",self.key_text(&f.columns,&key),parent.name)));
+        }
+        Ok(())
+    }
+
+    /// Under repeatable read, a parent that the latest commits no longer have
+    /// but the snapshot still shows was taken away by a concurrent
+    /// transaction: PostgreSQL's serialization failure, not a violation.
+    fn parent_still_seen(&self, parent: &Table, keys: &[String], key: &[Value]) -> Result<(),SqlError> {
+        if self.settings.isolation() != "read committed" && !self.matches_from(parent,keys,key,false,false)?.is_empty() {
+            return Err(locks::stale());
         }
         Ok(())
     }

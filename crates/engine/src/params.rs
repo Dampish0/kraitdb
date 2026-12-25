@@ -229,6 +229,8 @@ impl Engine {
             }
             Value::Text(_) if matches!(ty.element().unwrap_or(ty),Type::Named(_)) => self.named_value(ty,value)?,
             Value::Text(s) if ty != Type::Text => types::parse_in(ty,s,self.clock()?)?,
+            // A client's binary value of a domain is one of its base type.
+            Value::Bytea(bytes) if domain != 0 && ty != Type::Bytea => types::receive(ty,bytes)?,
             _ => value.clone(),
         };
         self.check_typed(domain,ty,&value)?;

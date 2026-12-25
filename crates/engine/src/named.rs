@@ -445,7 +445,23 @@ impl Engine {
     pub(super) fn declared_column(&self,t:&sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
         let column = self.resolve_column(t)?;
         self.type_usage(column.0,column.2)?;
+        self.warn_precision(column.0,t);
         Ok(column)
+    }
+
+    /// Seconds keep six digits at most, and PostgreSQL says so.
+    pub(super) fn warn_precision(&self,ty: Type,t: &sql::TypeName) {
+        let (name,zone) = match ty.element().unwrap_or(ty) {
+            Type::Time => ("TIME",""), Type::Timetz => ("TIME"," WITH TIME ZONE"),
+            Type::Timestamp => ("TIMESTAMP",""), Type::Timestamptz => ("TIMESTAMP"," WITH TIME ZONE"),
+            Type::Interval => ("INTERVAL",""),
+            _ => return,
+        };
+        let Some(&p) = t.modifiers.first().filter(|&&p| p > 6) else { return; };
+        let message = format!("{}({}){} precision reduced to maximum allowed, 6",name,p,zone);
+        let mut warning = SqlError::new("22023",message);
+        if t.position > 0 { warning = warning.or_at(t.position); }
+        self.warn(warning);
     }
 
     pub(super) fn type_usage(&self,ty:Type,domain:u32) -> Result<(),SqlError> {
@@ -600,6 +616,10 @@ impl Engine {
                 .map(|t| (t.oid,t.name.clone())).collect(),
             _ => Vec::new(),
         };
+        let before = match self.objects.types.get(&id).map(|t| &t.kind) {
+            Some(Data::Composite(fields)) => fields.clone(),
+            _ => Vec::new(),
+        };
         ranges_user::register(&mut self.objects.types,id,ty.clone());
         for (oid,view) in users {
             if let Some(v) = self.tables.of(oid).and_then(|t| t.view.as_ref()) {
@@ -612,7 +632,7 @@ impl Engine {
             for e in d.checks.values() { bind_check(d,e,None)?; }
         }
         if create { self.initial_acl(id,"type",ty.schema,self.uid())?; }
-        else { self.revalidate(id,a)?; }
+        else { self.revalidate(id,a,&before)?; }
         ty.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,id)?;
         if !create { self.alter_typed_tables(id,&ty.name,a)?; }
         Ok(QueryResult::command(format!("{} {}",if create {"CREATE"} else {"ALTER"},if domain {"DOMAIN"} else {"TYPE"})))
@@ -744,11 +764,15 @@ impl Engine {
         }
     }
 
-    /// The attributes of a composite type can change while no table stores
-    /// its values.
+    /// An attribute's type can change while no table stores the composite
+    /// type's values. Adding and dropping rewrite them, renaming needs nothing.
     fn attributes_free(&self,id: u32,a: &TypeAction) -> Result<(),SqlError> {
-        if matches!(a,TypeAction::RenameAttribute(..)) { return Ok(()); }
-        // A list holds at least one action that changes what a value holds.
+        let retypes = match a {
+            TypeAction::AlterAttribute(..) => true,
+            TypeAction::Attributes(changes) => changes.iter().any(|c| matches!(c,TypeAction::AlterAttribute(..))),
+            _ => false,
+        };
+        if !retypes { return Ok(()); }
         for table in self.tables.values().filter(|t| t.kind() != "view") {
             if let Some(c) = table.columns.iter().find(|c| self.holds(c.ty,c.domain,id,0)) {
                 return Err(SqlError::new("0A000",format!("cannot alter type \"{}\" because column \"{}.{}\" uses it",
@@ -815,14 +839,18 @@ impl Engine {
 
     fn domain_name(&self,id: u32) -> String { self.type_name(Type::Named(id)) }
 
-    pub(super) fn named_value(&self,ty: Type,v: &Value) -> Result<Value,SqlError> { self.value_at(ty,v,0) }
+    pub(super) fn named_value(&self,ty: Type,v: &Value) -> Result<Value,SqlError> { self.value_at(ty,v,false,0) }
 
-    pub(super) fn value_at(&self,ty: Type,v: &Value,depth: u32) -> Result<Value,SqlError> {
+    /// `named_value` for a written cast, which cuts a record's strings to the
+    /// modifiers of the fields.
+    pub(super) fn named_cast(&self,ty: Type,v: &Value) -> Result<Value,SqlError> { self.value_at(ty,v,true,0) }
+
+    pub(super) fn value_at(&self,ty: Type,v: &Value,explicit: bool,depth: u32) -> Result<Value,SqlError> {
         if v.is_null() { return Ok(Value::Null); }
         if depth > DEPTH { return Err(SqlError::new("54001","stack depth limit exceeded".to_string())); }
         let elem = ty.element().unwrap_or(ty);
         if ty.element().is_some() {
-            let each = |x: &Value| self.value_at(elem,x,depth.saturating_add(1));
+            let each = |x: &Value| self.value_at(elem,x,explicit,depth.saturating_add(1));
             if let Value::Array(_,a) = v { return types::arrays::map(a,elem,each); }
             let raw = types::parse_text(Type::Text.array(),&display(v))?;
             let Value::Array(_,a) = raw else { return Err(invalid()); };
@@ -835,19 +863,20 @@ impl Engine {
         // A composite type or a row type.
         let fields = self.row_columns(id).ok_or_else(invalid)?;
         match v {
-            Value::Record(_,parts,_) => self.record_as(id,&fields,parts,depth),
+            Value::Record(_,parts,_) => self.record_as(id,&fields,parts,explicit,depth),
             _ => {
                 let text = display(v);
                 let parts = parse_record(&text)?;
                 if fields.len() != parts.len() { return Err(malformed(&text)); }
                 let mut values = Vec::new();
                 for (f,s) in fields.iter().zip(parts) {
-                    let value = match s {
+                    let mut value = match s {
                         None => Value::Null,
                         Some(s) if matches!(f.ty.element().unwrap_or(f.ty),Type::Named(_)) =>
-                            self.value_at(f.ty,&Value::Text(s),depth.saturating_add(1))?,
+                            self.value_at(f.ty,&Value::Text(s),false,depth.saturating_add(1))?,
                         Some(s) => types::parse_text(f.ty,&s)?,
                     };
+                    apply_modifier(&mut value,f.modifier)?;
                     self.check_typed(f.domain,f.ty,&value)?;
                     values.push((f.ty,value));
                 }
@@ -857,25 +886,33 @@ impl Engine {
     }
 
     /// A record converted field by field to the composite type `id`.
-    fn record_as(&self,id: u32,fields: &[rows::Field],parts: &[(Type,Value)],depth: u32) -> Result<Value,SqlError> {
+    fn record_as(&self,id: u32,fields: &[rows::Field],parts: &[(Type,Value)],explicit: bool,depth: u32) -> Result<Value,SqlError> {
         if parts.len() != fields.len() {
             let detail = if parts.len() < fields.len() { "Input has too few columns." } else { "Input has too many columns." };
             return Err(SqlError::new("42846",format!("cannot cast type record to {}",self.type_name(Type::Named(id)))).with_detail(detail.to_string()));
         }
         let mut out = Vec::new();
         for ((from,value),f) in parts.iter().zip(fields) {
-            let value = if matches!(f.ty.element().unwrap_or(f.ty),Type::Named(_)) {
-                self.value_at(f.ty,value,depth.saturating_add(1))?
+            let mut value = if matches!(f.ty.element().unwrap_or(f.ty),Type::Named(_)) {
+                self.value_at(f.ty,value,explicit,depth.saturating_add(1))?
             } else { types::cast_in(value,*from,f.ty,self.clock()?)? };
+            fit_modifier(&mut value,f.modifier,explicit)?;
             self.check_typed(f.domain,f.ty,&value)?;
             out.push((f.ty,value));
         }
         Ok(Value::Record(id,out,None))
     }
 
-    /// Rebuild ranks, labels and index keys in one transaction on enum ALTER.
-    fn revalidate(&mut self,id: u32,a: &TypeAction) -> Result<(),SqlError> {
-        if !matches!(a,TypeAction::AddValue(..) | TypeAction::RenameValue(..) | TypeAction::AlterDomain(_)) { return Ok(()); }
+    /// Rebuild ranks, labels and index keys in one transaction on enum ALTER,
+    /// and stored records when a composite type gains or loses attributes.
+    /// `before` holds the attributes that the composite type had.
+    pub(super) fn revalidate(&mut self,id: u32,a: &TypeAction,before: &[(String,Type)]) -> Result<(),SqlError> {
+        let shape = reshaped(before,a);
+        if shape.is_none() && !matches!(a,TypeAction::AddValue(..) | TypeAction::RenameValue(..) | TypeAction::AlterDomain(_)) { return Ok(()); }
+        let after = match self.objects.types.get(&id).map(|t| &t.kind) {
+            Some(Data::Composite(fields)) => fields.clone(),
+            _ => Vec::new(),
+        };
         let tables: Vec<_> = self.tables.values().filter(|t| t.kind() != "view" && t.columns.iter().any(|c| self.holds(c.ty,c.domain,id,0))).cloned().collect();
         let constrains = matches!(a,TypeAction::AlterDomain(_));
         for table in tables {
@@ -893,6 +930,11 @@ impl Engine {
                         continue;
                     }
                     let adjust = |x: &Value| -> Result<Value,SqlError> {
+                        if let (Some(shape),Value::Record(oid,parts,_)) = (&shape,x) {
+                            let out = shape.iter().zip(&after).map(|(from,(_,ty))| (*ty,
+                                from.and_then(|i| parts.get(i)).map_or(Value::Null,|p| p.1.clone()))).collect();
+                            return Ok(Value::Record(*oid,out,None));
+                        }
                         let mut text = display(x);
                         if let TypeAction::RenameValue(before,after) = a { if text == *before { text = after.clone(); } }
                         self.objects.types.get(&id).ok_or_else(invalid)?.scalar(id,&text)
@@ -901,7 +943,8 @@ impl Engine {
                 }
                 // Array equality uses enum ranks. A rename changes only the
                 // stored label, so compare the representation on that path.
-                if old != row || (matches!(a,TypeAction::RenameValue(..)) && old.iter().zip(&row).any(|(x,y)| display(x) != display(y))) {
+                if shape.is_some() && table.columns.iter().any(|c| self.holds(c.ty,c.domain,id,0))
+                    || old != row || (matches!(a,TypeAction::RenameValue(..)) && old.iter().zip(&row).any(|(x,y)| display(x) != display(y))) {
                     let old = table.keyed(self,&old)?;
                     table.delete(self.batch.try_borrow_mut().map_err(|_|no_transaction())?.as_mut().ok_or_else(no_transaction)?,self,tid,&old)?;
                     replacements.push(row);
@@ -916,11 +959,30 @@ impl Engine {
     }
 }
 
-/// Apply `adjust` to each value of the enum `id` in `v`.
+/// Where each attribute of a composite type comes from once `a` is applied to
+/// `before`: its old place, or none for a new one. `None` if values don't change.
+fn reshaped(before: &[(String,Type)],a: &TypeAction) -> Option<Vec<Option<usize>>> {
+    let mut fields: Vec<(&str,Option<usize>)> = before.iter().enumerate().map(|(i,f)| (f.0.as_str(),Some(i))).collect();
+    let changes = match a { TypeAction::Attributes(changes) => changes.as_slice(), one => std::slice::from_ref(one) };
+    for change in changes {
+        match change {
+            TypeAction::AddAttribute(name,..) => fields.push((name,None)),
+            TypeAction::DropAttribute(name,..) => fields.retain(|f| f.0 != name.as_str()),
+            TypeAction::RenameAttribute(from,to,_) => {
+                for f in fields.iter_mut().filter(|f| f.0 == from.as_str()) { f.0 = to; }
+            }
+            _ => {}
+        }
+    }
+    let same = fields.len() == before.len() && fields.iter().enumerate().all(|(i,f)| f.1 == Some(i));
+    (!same).then(|| fields.into_iter().map(|f| f.1).collect())
+}
+
+/// Apply `adjust` to each value of the enum or composite type `id` in `v`.
 fn rewrite(v: &Value,id: u32,adjust: &dyn Fn(&Value) -> Result<Value,SqlError>,depth: u32) -> Result<Value,SqlError> {
     if depth > DEPTH { return Err(invalid()); }
     Ok(match v {
-        Value::Enum(oid,..) if *oid == id => adjust(v)?,
+        Value::Enum(oid,..) | Value::Record(oid,..) if *oid == id => adjust(v)?,
         Value::Range(..) => types::spans::user_map(v,&|x| rewrite(x,id,adjust,depth.saturating_add(1)))?,
         Value::Array(t,a) => types::arrays::map(a,*t,|x| rewrite(x,id,adjust,depth.saturating_add(1)))?,
         Value::Record(oid,parts,names) => {

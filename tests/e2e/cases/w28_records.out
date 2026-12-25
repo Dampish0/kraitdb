@@ -1,0 +1,97 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+drop table if exists w28_dt;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+drop domain if exists w28_dp;
+--
+notice: NOTICE 00000 type "w28_dp" does not exist, skipping
+tag: DROP DOMAIN
+
+=== #3 (line 5)
+create domain w28_dp as int check (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #4 (line 6)
+create table w28_dt (a w28_dp, b w28_dp[]);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+prepare w28_ins as insert into w28_dt values ($1, $2);
+--
+tag: PREPARE
+
+=== #6 (line 8)
+prepare w28_cast as select $1::w28_dp;
+--
+tag: PREPARE
+
+=== #7 (line 9)
+prepare w28_upd as update w28_dt set a = $1 where a = $2;
+--
+tag: PREPARE
+
+=== #8 (line 10)
+select name::text, parameter_types::text from pg_prepared_statements where name like 'w28\_%' order by 1;
+--
+columns: name (text 25) | parameter_types (text 25)
+row: w28_cast | {w28_dp}
+row: w28_ins | {w28_dp,w28_dp[]}
+row: w28_upd | {w28_dp,integer}
+tag: SELECT 3
+
+=== #9 (line 11)
+execute w28_ins(1, '{2}');
+--
+tag: INSERT 0 1
+
+=== #10 (line 12)
+execute w28_ins(-1, null);
+--
+ERROR 23514 value for domain w28_dp violates check constraint "w28_dp_check"
+
+=== #11 (line 13)
+execute w28_cast(-5);
+--
+ERROR 23514 value for domain w28_dp violates check constraint "w28_dp_check"
+
+=== #12 (line 14)
+execute w28_cast(5);
+--
+columns: w28_dp (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #13 (line 15)
+execute w28_upd(3, 1);
+--
+tag: UPDATE 1
+
+=== #14 (line 16)
+select a::int, b::int[] from w28_dt;
+--
+columns: a (int4 23) | b (? 1007)
+row: 3 | {2}
+tag: SELECT 1
+
+=== #15 (line 18)
+deallocate all;
+--
+tag: DEALLOCATE ALL
+
+=== #16 (line 19)
+drop table w28_dt;
+--
+tag: DROP TABLE
+
+=== #17 (line 20)
+drop domain w28_dp;
+--
+tag: DROP DOMAIN

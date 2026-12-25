@@ -264,8 +264,8 @@ pub(crate) fn information(db: &Engine,rows: &mut Rows,t: &Table) {
             fields.extend([("table_type",text(if t.view.is_some() { "VIEW" } else if t.schema == temporary::TEMP { "LOCAL TEMPORARY" } else { "BASE TABLE" })),("is_insertable_into",yn(t.view.is_none() || db.updatable(t,false,16).0 & 8 == 8)),("is_typed",yn(false))]);
             rows.push(&fields);
         }
-        "columns" => columns(db,rows,t,&base),
-        "role_table_grants"|"column_privileges"|"table_privileges" => {
+        "columns" if t.kind() != "materialized view" => columns(db,rows,t,&base),
+        "role_table_grants"|"column_privileges"|"table_privileges" if t.kind() != "materialized view" => {
             let a=db.acl(t.oid,"table");
             let mut seen=BTreeSet::new();
             for g in &a.items {

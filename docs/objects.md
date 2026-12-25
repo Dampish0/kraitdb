@@ -109,12 +109,16 @@ text quoting and length-framed binary fields. A stored composite value with a
 field of a user type has its own row encoding (tag 36); older rows read as
 before. Field access and expansion work on named results, including
 functions, and on table row types ([whole rows](query.md#qualified-names)).
-Attribute typmods and composite indexes are incomplete.
+A field's type modifier applies when a value is converted to the type: a written
+cast cuts a string that is too long, an assignment or text input refuses it.
+Composite indexes are incomplete.
 
 `ALTER TYPE` and `ALTER DOMAIN` rename and move types (`RENAME TO`,
 `SET SCHEMA`). `ALTER TYPE ... ADD | DROP | ALTER | RENAME ATTRIBUTE` changes
-a composite type; all but RENAME are refused (0A000) while a table column
-holds its values. Type definitions refer to other types by OID.
+a composite type. While a table column holds its values, `ADD` and `DROP` rewrite
+those tables, `RENAME` changes nothing stored and is refused (0A000) if a view
+uses the name, and `ALTER ATTRIBUTE ... TYPE` is refused (0A000), as in
+PostgreSQL. Type definitions refer to other types by OID.
 
 Dropping a type, domain or table follows the
 [dependency rules](dml.md#sequences) of sequences and functions: routines,
