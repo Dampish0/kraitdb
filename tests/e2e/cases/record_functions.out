@@ -1,0 +1,992 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop schema if exists record_functions cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+create schema record_functions;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+set search_path to record_functions;
+--
+tag: SET
+
+=== #4 (line 6)
+create function f(n int) returns record language sql as $$ select n, 'x'::text $$;
+--
+tag: CREATE FUNCTION
+
+=== #5 (line 7)
+create function fs(n int) returns setof record language sql as $$ select i, 'x'||i from generate_series(1,n) i $$;
+--
+tag: CREATE FUNCTION
+
+=== #6 (line 8)
+select f(1);
+--
+columns: f (? 2249)
+row: "(1,x)"
+tag: SELECT 1
+
+=== #7 (line 9)
+select f(3), (f(3)) is null, pg_typeof(f(3)), row_to_json(f(3));
+--
+columns: f (? 2249) | ?column? (bool 16) | pg_typeof (? 2206) | row_to_json (? 114)
+row: "(3,x)" | f | record | "{\"n\":3,\"text\":\"x\"}"
+tag: SELECT 1
+
+=== #8 (line 10)
+select * from f(1);
+--
+ERROR 42601 a column definition list is required for functions returning "record" [position 15]
+
+=== #9 (line 11)
+select * from f(1) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #10 (line 12)
+select * from f(1) t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #11 (line 13)
+select * from f(1) as (a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #12 (line 14)
+select * from f(1) as t(a, b);
+--
+ERROR 42601 a column definition list is required for functions returning "record" [position 15]
+
+=== #13 (line 15)
+select * from f(1) z;
+--
+ERROR 42601 a column definition list is required for functions returning "record" [position 15]
+
+=== #14 (line 16)
+select * from f(1) as t(a int);
+--
+ERROR 42P13 return type mismatch in function declared to return record
+
+=== #15 (line 17)
+select * from f(1) as t(a int, b text, c int);
+--
+ERROR 42P13 return type mismatch in function declared to return record
+
+=== #16 (line 18)
+select * from f(1) as t(a text, b text);
+--
+columns: a (text 25) | b (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #17 (line 19)
+select * from f(1) as t(a bigint, b varchar);
+--
+columns: a (int8 20) | b (varchar 1043)
+row: 1 | x
+tag: SELECT 1
+
+=== #18 (line 20)
+select * from f(1) as t(a int, b int);
+--
+ERROR 42P13 return type mismatch in function declared to return record
+
+=== #19 (line 21)
+select * from f(1) as t(a date, b text);
+--
+ERROR 42P13 return type mismatch in function declared to return record
+
+=== #20 (line 22)
+select * from f(NULL) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: NULL | x
+tag: SELECT 1
+
+=== #21 (line 23)
+select * from fs(3) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | x1
+row: 2 | x2
+row: 3 | x3
+tag: SELECT 3
+
+=== #22 (line 24)
+select * from fs(0) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+tag: SELECT 0
+
+=== #23 (line 25)
+select count(*) from fs(5) as t(a int, b text);
+--
+columns: count (int8 20)
+row: 5
+tag: SELECT 1
+
+=== #24 (line 26)
+select a from fs(3) as t(a int, b text) where b = 'x2';
+--
+columns: a (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #25 (line 27)
+select t from fs(2) as t(a int, b text);
+--
+columns: t (? 2249)
+row: "(1,x1)"
+row: "(2,x2)"
+tag: SELECT 2
+
+=== #26 (line 28)
+select row_to_json(t) from fs(1) as t(a int, b text);
+--
+columns: row_to_json (? 114)
+row: "{\"a\":1,\"b\":\"x1\"}"
+tag: SELECT 1
+
+=== #27 (line 29)
+select * from fs(3) with ordinality as t(a int, b text);
+--
+ERROR 42601 WITH ORDINALITY cannot be used with a column definition list [position 42]
+
+=== #28 (line 30)
+select * from rows from (f(1) as (a int, b text), fs(2) as (c int, d text));
+--
+columns: a (int4 23) | b (text 25) | c (int4 23) | d (text 25)
+row: 1 | x | 1 | x1
+row: NULL | NULL | 2 | x2
+tag: SELECT 2
+
+=== #29 (line 31)
+select * from rows from (f(1) as (a int, b text)) with ordinality as z;
+--
+columns: a (int4 23) | b (text 25) | ordinality (int8 20)
+row: 1 | x | 1
+tag: SELECT 1
+
+=== #30 (line 32)
+select * from rows from (f(1) as (a int, b text)) as z(q, r);
+--
+columns: q (int4 23) | r (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #31 (line 33)
+select * from rows from (f(1)) as z(q int, r text);
+--
+columns: q (int4 23) | r (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #32 (line 34)
+select * from rows from (f(1), f(2)) as z(q int, r text);
+--
+ERROR 42601 ROWS FROM() with multiple functions cannot have a column definition list [position 43]
+
+=== #33 (line 35)
+select * from rows from (f(1) as (a int, b text)) as z(q int, r text);
+--
+ERROR 42601 multiple column definition lists are not allowed for the same function [position 56]
+
+=== #34 (line 36)
+select * from rows from (f(1), generate_series(1,2));
+--
+ERROR 42601 a column definition list is required for functions returning "record" [position 26]
+
+=== #35 (line 37)
+select * from rows from (generate_series(1,2) as (a int));
+--
+ERROR 42601 a column definition list is only allowed for functions returning "record" [position 51]
+
+=== #36 (line 38)
+select * from generate_series(1,2) as t(a int);
+--
+ERROR 42601 a column definition list is only allowed for functions returning "record" [position 41]
+
+=== #37 (line 39)
+select * from (values (2)) v(n), lateral fs(v.n) as t(a int, b text);
+--
+columns: n (int4 23) | a (int4 23) | b (text 25)
+row: 2 | 1 | x1
+row: 2 | 2 | x2
+tag: SELECT 2
+
+=== #38 (line 40)
+select * from fs(2) as t(a int, b text) join fs(2) as u(a int, c text) using (a);
+--
+columns: a (int4 23) | b (text 25) | c (text 25)
+row: 1 | x1 | x1
+row: 2 | x2 | x2
+tag: SELECT 2
+
+=== #39 (line 42)
+create function c1() returns int language sql as 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #40 (line 43)
+select * from c1() as t(a int);
+--
+ERROR 42601 a column definition list is only allowed for functions returning "record" [position 25]
+
+=== #41 (line 44)
+create function o(out x int, out y int) returns record language sql as 'select 1,2';
+--
+tag: CREATE FUNCTION
+
+=== #42 (line 45)
+select * from o() as t(a int, b int);
+--
+ERROR 42601 a column definition list is redundant for a function with OUT parameters [position 24]
+
+=== #43 (line 46)
+select * from o();
+--
+columns: x (int4 23) | y (int4 23)
+row: 1 | 2
+tag: SELECT 1
+
+=== #44 (line 47)
+create type ct as (a int, b text);
+--
+tag: CREATE TYPE
+
+=== #45 (line 48)
+create function rc() returns ct language sql as $$ select 1, 'a' $$;
+--
+tag: CREATE FUNCTION
+
+=== #46 (line 49)
+select * from rc() as t(a int, b text);
+--
+ERROR 42601 a column definition list is redundant for a function returning a named composite type [position 25]
+
+=== #47 (line 50)
+create table tb(a int);
+--
+tag: CREATE TABLE
+
+=== #48 (line 51)
+create function rtb() returns setof tb language sql as $$ select 1 $$;
+--
+tag: CREATE FUNCTION
+
+=== #49 (line 52)
+select * from rtb() as t(a int);
+--
+ERROR 42601 a column definition list is redundant for a function returning a named composite type [position 26]
+
+=== #50 (line 53)
+create function tt() returns table(x int, y text) language sql as $$ select 1,'a' $$;
+--
+tag: CREATE FUNCTION
+
+=== #51 (line 54)
+select * from tt() as t(a int, b text);
+--
+ERROR 42601 a column definition list is redundant for a function with OUT parameters [position 25]
+
+=== #52 (line 55)
+select * from f(1) as t(a int, a text);
+--
+ERROR 42701 column name "a" specified more than once
+
+=== #53 (line 56)
+select * from f(1) as t(a nosuch, b text);
+--
+ERROR 42704 type "nosuch" does not exist [position 27]
+
+=== #54 (line 57)
+select * from f(1) as t(a int, b anyelement);
+--
+ERROR 42P16 column "b" has pseudo-type anyelement
+
+=== #55 (line 59)
+create function sr() returns record language sql as $$ select row(1,'a'::text) $$;
+--
+tag: CREATE FUNCTION
+
+=== #56 (line 60)
+select * from sr() as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+tag: SELECT 1
+
+=== #57 (line 61)
+select * from sr() as t(a bigint, b text);
+--
+ERROR 42804 function return row and query-specified return row do not match
+
+=== #58 (line 62)
+select * from sr() as t(a int);
+--
+ERROR 42804 function return row and query-specified return row do not match
+
+=== #59 (line 63)
+select * from sr() as t(a int, b text, c int);
+--
+ERROR 42804 function return row and query-specified return row do not match
+
+=== #60 (line 64)
+create function rw() returns record language sql as $$ select (1,2) $$;
+--
+tag: CREATE FUNCTION
+
+=== #61 (line 65)
+select * from rw() as t(a int, b int);
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+tag: SELECT 1
+
+=== #62 (line 66)
+select * from rw() as t(a int);
+--
+ERROR 42804 function return row and query-specified return row do not match
+
+=== #63 (line 67)
+create function sc() returns record language sql as $$ select row(1,'a')::record_functions.ct $$;
+--
+tag: CREATE FUNCTION
+
+=== #64 (line 68)
+select * from sc() as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+tag: SELECT 1
+
+=== #65 (line 69)
+create function se() returns record language sql as $$ select 1 where false $$;
+--
+tag: CREATE FUNCTION
+
+=== #66 (line 70)
+select * from se() as t(a int);
+--
+columns: a (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #67 (line 71)
+select * from se() as t(a int, b int);
+--
+ERROR 42P13 return type mismatch in function declared to return record
+
+=== #68 (line 72)
+create function two() returns record language sql as $$ select i, i from generate_series(1,3) i $$;
+--
+tag: CREATE FUNCTION
+
+=== #69 (line 73)
+select * from two() as t(a int, b int);
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+tag: SELECT 1
+
+=== #70 (line 74)
+create function st(a int) returns record language sql strict as $$ select 1, a $$;
+--
+tag: CREATE FUNCTION
+
+=== #71 (line 75)
+create function sts(a int) returns setof record language sql strict as $$ select 1, a $$;
+--
+tag: CREATE FUNCTION
+
+=== #72 (line 76)
+select * from st(null) as t(a int, b int);
+--
+columns: a (int4 23) | b (int4 23)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #73 (line 77)
+select * from sts(null) as t(a int, b int);
+--
+columns: a (int4 23) | b (int4 23)
+tag: SELECT 0
+
+=== #74 (line 78)
+create function lg() returns record language sql as $$ select 1, 'abcdefgh'::text $$;
+--
+tag: CREATE FUNCTION
+
+=== #75 (line 79)
+select * from lg() as t(a numeric(5,2), b varchar(3));
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #76 (line 80)
+select * from lg() as t(a numeric(5,2), b text);
+--
+columns: a (numeric 1700) | b (text 25)
+row: 1.00 | abcdefgh
+tag: SELECT 1
+
+=== #77 (line 81)
+create domain pos as int check (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #78 (line 82)
+create function neg() returns record language sql as $$ select -1 $$;
+--
+tag: CREATE FUNCTION
+
+=== #79 (line 83)
+select * from neg() as t(a pos);
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #80 (line 84)
+create function ins() returns record language sql as $$ insert into record_functions.tb values (7) returning a, a+1 $$;
+--
+tag: CREATE FUNCTION
+
+=== #81 (line 85)
+select * from ins() as t(a int, b int);
+--
+columns: a (int4 23) | b (int4 23)
+row: 7 | 8
+tag: SELECT 1
+
+=== #82 (line 86)
+create function sec() returns record language sql security definer set search_path = record_functions as $$ select 1, count(*) from tb $$;
+--
+tag: CREATE FUNCTION
+
+=== #83 (line 87)
+select * from sec() as t(a int, b bigint);
+--
+columns: a (int4 23) | b (int8 20)
+row: 1 | 1
+tag: SELECT 1
+
+=== #84 (line 89)
+create function p(k int) returns record language plpgsql as $$ declare r record; begin
+ if k=1 then select 1 as x, 'a'::text as y into r; return r; elsif k=2 then return row(2,'b'::text); elsif k=3 then return null; elsif k=4 then return (4,'d'::varchar); elsif k=5 then return row(5); elsif k=6 then return 6; end if; return r; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #85 (line 91)
+select * from p(1) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+tag: SELECT 1
+
+=== #86 (line 92)
+select * from p(2) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 2 | b
+tag: SELECT 1
+
+=== #87 (line 93)
+select * from p(3) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #88 (line 94)
+select * from p(4) as t(a int, b text);
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #89 (line 95)
+select * from p(5) as t(a int, b text);
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #90 (line 96)
+select * from p(6) as t(a int, b text);
+--
+ERROR 42804 cannot return non-composite value from function returning composite type
+
+=== #91 (line 97)
+select * from p(7) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #92 (line 98)
+select * from p(1) as t(a bigint, b text);
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #93 (line 99)
+select * from p(1) as t(a int, b varchar);
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #94 (line 100)
+select * from p(1) as t(a int);
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #95 (line 101)
+select p(1), p(3) is null, row_to_json(p(1));
+--
+columns: p (? 2249) | ?column? (bool 16) | row_to_json (? 114)
+row: "(1,a)" | t | "{\"x\":1,\"y\":\"a\"}"
+tag: SELECT 1
+
+=== #96 (line 102)
+select * from p(1);
+--
+ERROR 42601 a column definition list is required for functions returning "record" [position 15]
+
+=== #97 (line 103)
+create function lg2() returns record language plpgsql as $$ begin return row(1.2345::numeric, 'abcdefgh'::varchar); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #98 (line 104)
+select * from lg2() as t(a numeric(5,2), b varchar(3));
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #99 (line 105)
+select * from lg2() as t(a numeric, b varchar);
+--
+columns: a (numeric 1700) | b (varchar 1043)
+row: 1.2345 | abcdefgh
+tag: SELECT 1
+
+=== #100 (line 106)
+create function rc2() returns record language plpgsql as $$ declare x record_functions.ct; begin x := row(1,'z'); return x; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #101 (line 107)
+select * from rc2() as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | z
+tag: SELECT 1
+
+=== #102 (line 108)
+select * from rc2() as t(a int);
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #103 (line 109)
+create function ps(k int) returns setof record language plpgsql as $$ declare r record; begin if k=1 then return next row(1,'a'::text); r := row(2,'b'::text); return next r; elsif k=2 then return query select i, 'q'::text from generate_series(1,2) i; return query execute 'select 9, ''z''::text'; elsif k=4 then return next null; elsif k=5 then return next 5; elsif k=6 then return query select 1; elsif k=7 then return query select 1::bigint, 'a'::varchar; elsif k=8 then for r in select 3 a, 'c'::text b loop return next r; end loop; elsif k=9 then return query values (1,'lit'); end if; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #104 (line 110)
+select * from ps(1) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | a
+row: 2 | b
+tag: SELECT 2
+
+=== #105 (line 111)
+select * from ps(2) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | q
+row: 2 | q
+row: 9 | z
+tag: SELECT 3
+
+=== #106 (line 112)
+select * from ps(3) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+tag: SELECT 0
+
+=== #107 (line 113)
+select * from ps(4) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #108 (line 114)
+select * from ps(5) as t(a int, b text);
+--
+ERROR 42804 cannot return non-composite value from function returning composite type
+
+=== #109 (line 115)
+select * from ps(6) as t(a int, b text);
+--
+ERROR 42804 structure of query does not match function result type
+
+=== #110 (line 116)
+select * from ps(7) as t(a int, b text);
+--
+ERROR 42804 structure of query does not match function result type
+
+=== #111 (line 117)
+select * from ps(8) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 3 | c
+tag: SELECT 1
+
+=== #112 (line 118)
+select * from ps(9) as t(a int, b text);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | lit
+tag: SELECT 1
+
+=== #113 (line 119)
+select * from ps(9) as t(a int, b varchar(2));
+--
+ERROR 42804 structure of query does not match function result type
+
+=== #114 (line 120)
+create function m(k int) returns setof record language plpgsql as $$ declare r record; begin if k=1 then return next row(1::bigint,'a'::text); elsif k=2 then select 1 a, 'x'::varchar b into r; return next r; elsif k=3 then return next (1,'lit'::varchar); elsif k=4 then return next row(1); elsif k=5 then return next r; end if; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #115 (line 121)
+select * from m(1) as t(a int, b text);
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #116 (line 122)
+select * from m(2) as t(a int, b text);
+--
+ERROR 42804 wrong record type supplied in RETURN NEXT
+
+=== #117 (line 123)
+select * from m(3) as t(a int, b text);
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #118 (line 124)
+select * from m(4) as t(a int, b text);
+--
+ERROR 42804 returned record type does not match expected record type
+
+=== #119 (line 125)
+select * from m(5) as t(a int, b text);
+--
+ERROR 55000 record "r" is not assigned yet
+
+=== #120 (line 126)
+create function o2(out x int, out y text) returns setof record language plpgsql as $$ begin x:=1; y:='a'; return next; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #121 (line 127)
+select * from o2();
+--
+columns: x (int4 23) | y (text 25)
+row: 1 | a
+tag: SELECT 1
+
+=== #122 (line 129)
+select proname, prorettype::regtype, proretset, proargmodes, proallargtypes from pg_proc where proname in ('f','fs') and pronamespace = 'record_functions'::regnamespace order by 1;
+--
+columns: proname (name 19) | prorettype (? 2206) | proretset (bool 16) | proargmodes (? 1002) | proallargtypes (? 1028)
+row: f | record | f | NULL | NULL
+row: fs | record | t | NULL | NULL
+tag: SELECT 2
+
+=== #123 (line 130)
+select pg_get_function_result('fs(int)'::regprocedure), pg_get_function_arguments('fs(int)'::regprocedure);
+--
+columns: pg_get_function_result (text 25) | pg_get_function_arguments (text 25)
+row: SETOF record | n integer
+tag: SELECT 1
+
+=== #124 (line 131)
+select pg_get_functiondef('fs(int)'::regprocedure);
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION record_functions.fs(n integer)\n RETURNS SETOF record\n LANGUAGE sql\nAS $function$ select i, 'x'||i from generate_series(1,n) i $function$\n"
+tag: SELECT 1
+
+=== #125 (line 132)
+create view v as select * from fs(2) as t(a int, b text);
+--
+tag: CREATE VIEW
+
+=== #126 (line 133)
+select * from v;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | x1
+row: 2 | x2
+tag: SELECT 2
+
+=== #127 (line 134)
+select pg_get_viewdef('v', true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT a,\n    b\n   FROM fs(2) t(a integer, b text);"
+tag: SELECT 1
+
+=== #128 (line 135)
+create view v2 as select * from rows from (f(1) as (a int, b text), fs(2) as (c int, d text)) with ordinality z;
+--
+tag: CREATE VIEW
+
+=== #129 (line 136)
+select * from v2;
+--
+columns: a (int4 23) | b (text 25) | c (int4 23) | d (text 25) | ordinality (int8 20)
+row: 1 | x | 1 | x1 | 1
+row: NULL | NULL | 2 | x2 | 2
+tag: SELECT 2
+
+=== #130 (line 137)
+select pg_get_viewdef('v2', true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT a,\n    b,\n    c,\n    d,\n    ordinality\n   FROM ROWS FROM(f(1) AS (a integer, b text), fs(2) AS (c integer, d text)) WITH ORDINALITY z(a, b, c, d, ordinality);"
+tag: SELECT 1
+
+=== #131 (line 138)
+create view v4 as select * from rows from (f(1) as (a numeric(5,2), b varchar(3)));
+--
+tag: CREATE VIEW
+
+=== #132 (line 139)
+select pg_get_viewdef('v4'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT a,\n    b\n   FROM f(1) f(a numeric(5,2), b character varying(3));"
+tag: SELECT 1
+
+=== #133 (line 140)
+create view v5 as select t.a from f(2) t(a int, b character varying);
+--
+tag: CREATE VIEW
+
+=== #134 (line 141)
+select pg_get_viewdef('v5'::regclass, true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT a\n   FROM f(2) t(a integer, b character varying);"
+tag: SELECT 1
+
+=== #135 (line 142)
+create table src as select * from fs(2) as s(a int, b text);
+--
+tag: SELECT 2
+
+=== #136 (line 143)
+insert into src select * from fs(2) as s(a int, b text) returning *;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | x1
+row: 2 | x2
+tag: INSERT 0 2
+
+=== #137 (line 144)
+prepare q(int) as select * from fs($1) as s(a int, b text);
+--
+tag: PREPARE
+
+=== #138 (line 145)
+execute q(2);
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | x1
+row: 2 | x2
+tag: SELECT 2
+
+=== #139 (line 146)
+drop function fs(int);
+--
+ERROR 2BP01 cannot drop function fs(integer) because other objects depend on it
+
+=== #140 (line 147)
+create or replace function f(n int) returns int language sql as 'select 1';
+--
+ERROR 42P13 cannot change return type of existing function
+
+=== #141 (line 149)
+create table pe(first text, last text);
+--
+tag: CREATE TABLE
+
+=== #142 (line 150)
+insert into pe values ('ada','byron');
+--
+tag: INSERT 0 1
+
+=== #143 (line 151)
+create function full_name(pe) returns text language sql as $$ select $1.first || ' ' || $1.last $$;
+--
+tag: CREATE FUNCTION
+
+=== #144 (line 152)
+create function last(pe) returns text language sql as $$ select 'function' $$;
+--
+tag: CREATE FUNCTION
+
+=== #145 (line 153)
+select p.full_name from pe p;
+--
+columns: full_name (text 25)
+row: ada byron
+tag: SELECT 1
+
+=== #146 (line 154)
+select pe.full_name, full_name(pe), full_name(pe.*) from pe;
+--
+columns: full_name (text 25) | full_name (text 25) | full_name (text 25)
+row: ada byron | ada byron | ada byron
+tag: SELECT 1
+
+=== #147 (line 155)
+select p.last, last(p), (p).last from pe p;
+--
+columns: last (text 25) | last (text 25) | last (text 25)
+row: byron | function | byron
+tag: SELECT 1
+
+=== #148 (line 156)
+select p.first, first(p), (p).full_name from pe p;
+--
+columns: first (text 25) | first (text 25) | full_name (text 25)
+row: ada | ada | ada byron
+tag: SELECT 1
+
+=== #149 (line 157)
+select p.nope from pe p;
+--
+ERROR 42703 column p.nope does not exist [position 8]
+
+=== #150 (line 158)
+select nope(p) from pe p;
+--
+ERROR 42883 function nope(pe) does not exist [position 8]
+
+=== #151 (line 159)
+select (p).nope from pe p;
+--
+ERROR 42703 column p.nope does not exist [position 9]
+
+=== #152 (line 160)
+select p.to_json, p.row_to_json from pe p;
+--
+columns: to_json (? 114) | row_to_json (? 114)
+row: "{\"first\":\"ada\",\"last\":\"byron\"}" | "{\"first\":\"ada\",\"last\":\"byron\"}"
+tag: SELECT 1
+
+=== #153 (line 161)
+select p.count from pe p;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #154 (line 162)
+select full_name(p) from pe p where p.full_name like 'ada%';
+--
+columns: full_name (text 25)
+row: ada byron
+tag: SELECT 1
+
+=== #155 (line 163)
+select s.a, a(s) from (select 1 as a) s;
+--
+columns: a (int4 23) | a (int4 23)
+row: 1 | 1
+tag: SELECT 1
+
+=== #156 (line 164)
+select (f(1)).*;
+--
+ERROR 42809 record type has not been registered
+
+=== #157 (line 165)
+select x(o(1)), (o()).y from (select 1) z;
+--
+ERROR 42883 function o(integer) does not exist [position 10]
+
+=== #158 (line 166)
+create view fv as select p.full_name, first(p) from pe p;
+--
+tag: CREATE VIEW
+
+=== #159 (line 167)
+select * from fv;
+--
+columns: full_name (text 25) | first (text 25)
+row: ada byron | ada
+tag: SELECT 1
+
+=== #160 (line 168)
+select pg_get_viewdef('fv', true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT full_name(p.*) AS full_name,\n    first\n   FROM pe p;"
+tag: SELECT 1
+
+=== #161 (line 170)
+select nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(1))))))))))))))))))))))))))))))))))))))));
+--
+ERROR 42883 function nofn(integer) does not exist [position 203]
+
+=== #162 (line 171)
+select nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(p)))))))))))))))))))))))))))))))))))))))) from pe p;
+--
+ERROR 42883 function nofn(pe) does not exist [position 203]
+
+=== #163 (line 172)
+select make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => nofn(1)))))))))))));
+--
+ERROR 42883 function nofn(integer) does not exist [position 272]
+
+=== #164 (line 173)
+create function same(pe) returns pe language sql as $$ select $1 $$;
+--
+tag: CREATE FUNCTION
+
+=== #165 (line 174)
+select ((((((((((((((((((((((((p).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).first from pe p;
+--
+columns: first (text 25)
+row: ada
+tag: SELECT 1
+
+=== #166 (line 175)
+select same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(p)))))))))))))))))))))))) from pe p;
+--
+columns: same (? 45080)
+row: "(ada,byron)"
+tag: SELECT 1
+
+=== #167 (line 176)
+select ((((((((((((((((((((((((p).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).nope from pe p;
+--
+ERROR 42703 column "nope" not found in data type pe [position 32]
+
+=== #168 (line 178)
+-- setup
+drop schema record_functions cascade;
+--
+(setup: output not checked)

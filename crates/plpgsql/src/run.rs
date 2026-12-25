@@ -16,6 +16,8 @@ pub(super) struct Frame<'a, S: Spi> {
     signature: &'a str,
     set: bool,
     trigger: bool,
+    /// The column definition list of the call, for a `record` result.
+    columns: &'a [crate::Expected],
     /// Declarations of bound cursors, by their variable's index.
     bound: Vec<(usize, Arc<parser::Bound>)>,
     /// The line of the statement in progress.
@@ -26,7 +28,7 @@ pub fn execute<S: Spi>(spi: &mut S, program: &Program, mut vars: Vec<Var>, routi
                        signature: &str) -> Result<Vec<Vec<Value>>> {
     vars.push(Var::new("found", Type::Bool, Value::Bool(false)));
     let mut f = Frame { spi, vars, output: &routine.outputs, rows: Vec::new(), count: 0,
-        stacked: None, signature, set: routine.set, trigger: routine.trigger,
+        stacked: None, signature, set: routine.set, trigger: routine.trigger, columns: &routine.columns,
         bound: Vec::new(), line: 0 };
     if !matches!(f.step(&program.0)?, Flow::Return) && !routine.set {
         if routine.trigger || routine.outputs.iter().any(|o| o.0.is_empty()) {
@@ -176,6 +178,94 @@ impl<S: Spi> Frame<'_, S> {
         Some((*ty, self.spi.fields(*ty)?))
     }
 
+    /// Whether the function returns `record`, whose columns the caller gives.
+    fn record_output(&self) -> bool {
+        matches!(self.output, [(name, ty)] if name.is_empty() && ty.oid() == 2249)
+    }
+
+    /// `RETURN` and `RETURN NEXT` of a function that returns `record`.
+    fn emit_record(&mut self, name: &str, text: &str) -> Result<()> {
+        let variable = self.vars.iter().rev().find(|v| v.name == name).filter(|v| v.fields.is_some());
+        let named = variable.is_some();
+        let value = match variable {
+            Some(v) => {
+                if self.set && v.ty.oid() == 2249 && v.fields.as_ref().map_or(false, Vec::is_empty) {
+                    return Err(err("55000", &format!("record \"{}\" is not assigned yet", name))
+                        .with_detail("The tuple structure of a not-yet-assigned record is indeterminate.".to_string()));
+                }
+                if v.fields.as_ref().map_or(false, Vec::is_empty) { Value::Null } else { v.whole() }
+            }
+            None => self.expr(text)?.value,
+        };
+        let row = match value {
+            Value::Null => Value::Null,
+            Value::Record(oid, parts, names) if self.columns.is_empty() => Value::Record(oid, parts, names),
+            Value::Record(_, parts, _) => {
+                let message = if self.set && named { "wrong record type supplied in RETURN NEXT" }
+                    else { "returned record type does not match expected record type" };
+                let parts: Vec<(Type, Value)> = parts.into_iter().collect();
+                match self.shaped(parts) {
+                    Ok(row) => row,
+                    Err(detail) => {
+                        let mut error = err("42804", message).with_detail(detail);
+                        if !self.set {
+                            error.context = Some(format!("PL/pgSQL function {} while casting return value to function's return type",
+                                self.signature));
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            _ => return Err(err("42804", "cannot return non-composite value from function returning composite type")),
+        };
+        self.rows.push(vec![row]);
+        Ok(())
+    }
+
+    /// `RETURN QUERY` of a function that returns `record`.
+    fn return_records(&mut self, result: Rows) -> Result<()> {
+        let mismatch = |detail: String| err("42804", "structure of query does not match function result type").with_detail(detail);
+        if !self.columns.is_empty() {
+            let types: Vec<(Type, Value)> = result.columns.iter().map(|c| (c.1, Value::Null)).collect();
+            self.shaped(types).map_err(mismatch)?;
+        }
+        let names: std::sync::Arc<[String]> = result.columns.iter().map(|c| c.0.clone()).collect::<Vec<_>>().into();
+        for values in result.rows {
+            let parts: Vec<(Type, Value)> = result.columns.iter().map(|c| c.1).zip(values).collect();
+            let row = if self.columns.is_empty() {
+                Value::Record(2249, parts.into_iter().collect(), Some(names.clone()))
+            } else {
+                self.shaped(parts).map_err(mismatch)?
+            };
+            self.rows.push(vec![row]);
+        }
+        Ok(())
+    }
+
+    /// The row that the caller's column definition list takes, or the DETAIL
+    /// that says why `parts` is not one. Only a type of the very same kind
+    /// passes: PL/pgSQL converts nothing here.
+    fn shaped(&self, parts: Vec<(Type, Value)>) -> std::result::Result<Value, String> {
+        if parts.len() != self.columns.len() {
+            return Err(format!("Number of returned columns ({}) does not match expected column count ({}).",
+                parts.len(), self.columns.len()));
+        }
+        let mut out = Vec::new();
+        for (i, ((ty, value), want)) in parts.into_iter().zip(self.columns).enumerate() {
+            let refused = || format!("Returned type {} does not match expected type {} in column {}.",
+                ty.name(), want.shown, i.saturating_add(1));
+            if ty != want.ty { return Err(refused()); }
+            // A value that the modifier would change is not of that type.
+            if want.modifier.is_some() && !value.is_null() {
+                if self.spi.coerce(&value, ty, ty, want.modifier).ok().as_ref() != Some(&value) { return Err(refused()); }
+            }
+            if want.domain != 0 && self.spi.domain(want.domain, &value).is_err() { return Err(refused()); }
+            out.push((want.ty, value));
+        }
+        let names: Vec<String> = self.columns.iter().map(|c| c.name.clone()).collect();
+        Ok(Value::Record(2249, out.into_iter().collect(), Some(names.into())))
+    }
+
     fn emit(&mut self, text: &str) -> Result<()> {
         if text.is_empty() {
             if self.set && self.output.iter().any(|o| o.0.is_empty()) { return Ok(()); }
@@ -192,6 +282,7 @@ impl<S: Spi> Frame<'_, S> {
             return Ok(());
         }
         let name = text.to_ascii_lowercase();
+        if self.record_output() { return self.emit_record(&name, text); }
         let record = self.vars.iter().rev().find(|v| v.name == name).filter(|v| v.fields.is_some());
         if self.trigger {
             // The row that the trigger passes on, field by field.
@@ -224,6 +315,7 @@ impl<S: Spi> Frame<'_, S> {
     /// `RETURN QUERY`: the columns are the outputs, or the fields of the one
     /// composite output.
     fn return_query(&mut self, result: Rows) -> Result<()> {
+        if self.record_output() { return self.return_records(result); }
         let row = self.row_result();
         let expected: Vec<(String, Type)> = match &row {
             Some((_, fields)) => fields.iter().map(|f| (f.name.clone(), f.ty)).collect(),

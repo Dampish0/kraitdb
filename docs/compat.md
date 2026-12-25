@@ -81,11 +81,10 @@ Known differences, kept out of those files:
 |---|---|---|
 | Whole row of a table in an error message (`upper(t)`, `max(t)`, `t + 1`) | names the row type | says `record` |
 | `pg_typeof` of a `record` variable, or of a domain variable | the row type, the domain | `record`, the base type |
-| `t.f` for `f(t)` | accepted | 42703 |
+| `t.f` for a built-in function `f` other than `count`, `to_json`, `to_jsonb` and `row_to_json` | accepted | 42703 |
 | `ADD` or `DROP ATTRIBUTE` of a composite type that a column holds | changes the type | 0A000 |
 | `RENAME ATTRIBUTE` that a view uses | the view follows | 0A000 |
-| `RETURNS SETOF record` with a column definition list | accepted | refused |
-| Named notation for a built-in function (`make_interval(secs => 5)`) | accepted | 42883 |
+| A SQL function returning `record` whose columns don't match the call | 42P13 or 22001 with a `during startup` context, before its statements run | the same error without the context, after they ran (and are rolled back) |
 | `COMMENT ON` a language | accepted | 0A000 |
 | `lo_import`, `lo_export` of server files ([large objects](large_objects.md)) | accepted for a superuser | 0A000 |
 | Collations that don't compare bytes (`en_US`, ICU, nondeterministic) | accepted | 42704, or 0A000 for `CREATE COLLATION` ([settings](settings.md#collations)) |
@@ -112,7 +111,7 @@ Known differences, kept out of those files:
 | Columns and result types of a quoted SQL body | checked at CREATE | at the call |
 | `(SELECT ... FROM (SELECT ... WHERE a = outer.b) s)` | correlates | 42P01 |
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
-| `pg_get_viewdef` of a view with SQL/JSON aggregates, `row(t.*)`, a SEARCH or CYCLE clause, a VARIADIC argument or `make_interval(days => 1)` | prints the parsed query | prints the source text |
+| `pg_get_viewdef` of a view with SQL/JSON aggregates, `row(t.*)`, a SEARCH or CYCLE clause or a VARIADIC argument | prints the parsed query | prints the source text |
 | `AT TIME ZONE`, `TRIM` and `SUBSTRING ... FROM` in a stored CHECK, default or index expression, printed back | SQL syntax | the plain function call |
 | `'z'::"char"` | type `"char"` | bpchar |
 | `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |

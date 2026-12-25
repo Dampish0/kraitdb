@@ -248,7 +248,7 @@ pub(crate) fn implicit_cast(from: Type, to: Type) -> bool {
     )
 }
 
-fn assignment_cast(from: Type, to: Type) -> bool {
+pub(crate) fn assignment_cast(from: Type, to: Type) -> bool {
     use Type::*;
     if from.is_numeric() && to.is_numeric() || from == Inet && to == Cidr { return true; }
     // Any type converts to a string type in an assignment, through its text form.
@@ -511,6 +511,12 @@ pub(crate) struct Binder<'a> {
     pub grouping: Vec<Bound>,
     /// The type of the column that INSERT writes a subscript's element of.
     pub(super) target: Option<Type>,
+    /// The one argument of the last call bound, if it is a row, and where the
+    /// call is: `column(row)` is only tried once no function takes the row.
+    pub(crate) row_argument: Option<(usize, Bound)>,
+    /// Expressions that a call made from bound parts refers to. Binding them
+    /// again would double the work at every level of nesting.
+    pub(crate) ready: Vec<Bound>,
 }
 
 fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) -> SqlError {
@@ -612,6 +618,7 @@ impl<'a> Binder<'a> {
             aggregates: Vec::new(), lifted: Vec::new(),
             named: Vec::new(), windows: Vec::new(), srfs: Vec::new(),
             extra: 0, in_window: false, grouping: Vec::new(), target: None,
+            row_argument: None, ready: Vec::new(),
         }
     }
 
@@ -884,8 +891,15 @@ impl<'a> Binder<'a> {
                 let b = self.function(name, &[], false, false, false, at, pos, &sql::Options::default())?;
                 self.cast(b, ty, Some(n), at, pos)
             }
+            ExprKind::Function { name, .. } if name.starts_with(crate::record_call::READY) => self.ready_part(name),
             ExprKind::Function { name, args, star, distinct, builtin } =>
-                self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()),
+                self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()).or_else(|e| {
+                    match args.as_slice() {
+                        // Not for an error of a call inside the argument.
+                        [arg] if e.code == "42883" && e.position == Some(at) && !*star && !*distinct => self.call_field(name,arg,at,e),
+                        _ => Err(e),
+                    }
+                }),
             ExprKind::Case { operand, whens, else_result } => {
                 let old = self.srfs.len();
                 let subject = match operand {
@@ -1003,6 +1017,16 @@ impl<'a> Binder<'a> {
                             format!("system column \"{}\" reference in check constraint is invalid", name), at));
                     }
                 }
+                // A column wins over a function of the same name.
+                if let Some(t) = table {
+                    if self.callable_as_field(name) {
+                        let row = sql::Expr { kind: ExprKind::Column { table: Some(t.to_string()),
+                            name: sql::WHOLE_ROW.to_string() },position: at,height: 1 };
+                        if let Ok(row) = self.bind(&row) {
+                            if let Some(b) = self.field_call(row,name,at)? { return Ok(b); }
+                        }
+                    }
+                }
                 // Columns of any level win over relations of any level.
                 if table.is_none() {
                     if let Some(b) = self.whole(None, name, at)? { return Ok(b); }
@@ -1070,6 +1094,9 @@ impl<'a> Binder<'a> {
         match declared.or_else(|| self.engine.and_then(|db| db.row_fields(row.ty.oid()))) {
             Some(fields) => Ok(fields.into_iter().enumerate().map(|(i, (name, ty))|
                 (name, Bound::new(Kind::Call(format!("#attr{}", i), vec![row.clone()]), ty, row.pos))).collect()),
+            // A `record` that a function returns has no fields outside FROM.
+            None if matches!(row.kind,Kind::User(..)) && row.ty.oid() == 2249 =>
+                Err(SqlError::new("42809", "record type has not been registered".to_string())),
             None => Err(SqlError::at("42809", format!("type {} is not composite", row.ty.name()), row.pos)),
         }
     }
@@ -1676,6 +1703,17 @@ impl<'a> Binder<'a> {
             let args = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
             return self.pinned_call(&pin,args,at);
         }
+        if args.iter().any(|a| crate::call_names::label(a).is_some()) && !name.contains('\0')
+            && (builtin || !self.engine.map_or(false,|db| db.has_user_function(name))) {
+            if let Some(positional) = crate::builtin_names::positional(name,args,at)? {
+                return self.function(name,&positional,star,distinct,builtin,at,pos,opts).or_else(|e| {
+                    if e.code != "42883" || e.position != Some(at) { return Err(e); }
+                    let mut types = Vec::new();
+                    for a in args { types.push(self.bind(a)?.ty.name().to_string()); }
+                    Err(crate::call_names::no_match(name,args,&types,at))
+                });
+            }
+        }
         if let (Some(place), [Expr { kind: ExprKind::Scalar(q), .. }]) = (name.strip_prefix("#item"), args) {
             return self.assigned_cell(place, q, at);
         }
@@ -1727,7 +1765,11 @@ impl<'a> Binder<'a> {
         if let (Some(field), [arg]) = (name.strip_prefix("#field"), args) {
             let mut row = self.bind(arg)?;
             row.pos = arg.position;
-            return self.field(row, field);
+            let again = if self.callable_as_field(field) { Some(row.clone()) } else { None };
+            return match (self.field(row, field), again) {
+                (Err(missing), Some(row)) => self.field_call(row,field,at)?.ok_or(missing),
+                (found, _) => found,
+            };
         }
         if matches!(name,"enum_first"|"enum_last"|"enum_range") {
             let values = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
@@ -1781,6 +1823,10 @@ impl<'a> Binder<'a> {
                 }
             }
         }
+        self.row_argument = match bound.as_slice() {
+            [b] if self.composite(b.ty) => Some((at,b.clone())),
+            _ => None,
+        };
         let mut order = Vec::new();
         for key in &opts.order {
             let b = self.bind(&key.expr)?;
@@ -1876,7 +1922,11 @@ impl<'a> Binder<'a> {
         }
         // Only user functions have parameter names.
         if args.iter().any(|a| crate::call_names::label(a).is_some()) {
-            return Err(crate::call_names::no_match(name, args, &bound.iter().map(|b| b.ty.name().to_string()).collect::<Vec<_>>(), at));
+            let types: Vec<String> = bound.iter().map(|b| match (b.ty,self.engine) {
+                (Type::Named(_),Some(db)) => db.type_name(b.ty),
+                _ => b.ty.name().to_string(),
+            }).collect();
+            return Err(crate::call_names::no_match(name, args, &types, at));
         }
         if !star && !aggregate && !over {
             if let Some(call) = crate::extensions::call(self,name,&mut bound,at)? { return Ok(call); }

@@ -138,7 +138,7 @@ pub(crate) enum From {
 }
 
 #[derive(Clone, PartialEq)]
-pub(crate) enum Source { Name(String), Sample(String,Box<Sample>), Query(Box<Tree>), Calls { calls: Vec<Node>, together: bool, ordinality: bool } }
+pub(crate) enum Source { Name(String), Sample(String,Box<Sample>), Query(Box<Tree>), Calls { calls: Vec<Node>, lists: Vec<String>, together: bool, ordinality: bool } }
 
 /// `TABLESAMPLE`: the method, its arguments and the seed.
 #[derive(Clone, PartialEq)]
@@ -327,6 +327,16 @@ impl<'a> Reader<'a> {
         Some((nodes,ty,typmod))
     }
 
+    /// A column definition list as a stored query shows it.
+    fn definitions(&self, list: &[(sql::Ident,sql::TypeName)]) -> Option<String> {
+        let mut parts = Vec::new();
+        for (c,t) in list {
+            let (ty,typmod) = self.target(t)?;
+            parts.push(format!("{} {}",quote(&c.name),label(self.db,ty,typmod)?));
+        }
+        Some(format!("({})",parts.join(", ")))
+    }
+
     fn target(&self, t: &sql::TypeName) -> Option<(u32,i32)> {
         let name = t.name.trim_end_matches("[]");
         let array = t.dimensions > 0 || name.len() < t.name.len();
@@ -363,6 +373,14 @@ impl<'a> Reader<'a> {
         let c = found.next()?;
         if found.next().is_some() { return None; }
         Some(var(r,Some(c),level))
+    }
+
+    /// `table.name` that no column answers to: the function `name` of the row.
+    fn field_call(&mut self, table: &str, name: &str, at: usize) -> Option<Node> {
+        if !self.db.has_user_function(name) { return None; }
+        let row = sql::Expr { kind: ExprKind::Column { table: Some(table.to_string()),name: sql::WHOLE_ROW.to_string() },
+            position: at,height: 1 };
+        self.function(name,&[row],false,false,at,None)
     }
 
     fn entry(&self, table: &str) -> Option<(usize,&Known)> {
@@ -505,7 +523,10 @@ impl<'a> Reader<'a> {
                 let ty = if s.parse::<i32>().is_ok() { 23 } else if s.parse::<i64>().is_ok() { 20 } else { 1700 };
                 self.literal(s,ty,false)?
             }
-            ExprKind::Column { table,name } => self.column(table.as_deref(),name)?,
+            ExprKind::Column { table,name } => match self.column(table.as_deref(),name) {
+                Some(node) => node,
+                None => self.field_call(table.as_deref()?,name,e.position)?,
+            },
             ExprKind::Unary { op: UnaryOp::Not,operand } => make(Form::Not(Box::new(self.condition(operand)?)),16),
             ExprKind::Unary { op,operand } => {
                 let right = self.expr(operand)?;
@@ -621,7 +642,14 @@ impl<'a> Reader<'a> {
                 let found = make(Form::Query { link,test,row,query },16);
                 if not { make(Form::Not(Box::new(found)),16) } else { found }
             }
-            ExprKind::Function { name,args,star,distinct,.. } => self.function(name,args,*star,*distinct,at,None)?,
+            ExprKind::Function { name,args,star,distinct,.. } => match self.function(name,args,*star,*distinct,at,None) {
+                Some(node) => node,
+                // `column(row)` for `row.column`.
+                None => match args.as_slice() {
+                    [sql::Expr { kind: ExprKind::Column { table: None,name: row },.. }] => self.column(Some(row),name)?,
+                    _ => return None,
+                },
+            },
             ExprKind::Modified(f,options) => {
                 let ExprKind::Function { name,args,star,distinct,.. } = &f.kind else { return None; };
                 self.function(name,args,*star,*distinct,f.position,Some(options))?
@@ -1238,16 +1266,19 @@ impl<'a> Reader<'a> {
             let cols: Vec<Col> = self.facts.function(expr.position)?.iter().map(|(name,ty,typmod)|
                 Col { bound: name.clone(),shown: name.clone(),ty: *ty,typmod: *typmod }).collect();
             if let [c] = cols.as_slice() { row = (c.ty,String::new()); }
-            let columns = if r.column_types.is_empty() { list(&cols) } else {
-                let mut parts = Vec::new();
-                for (c,t) in r.columns.iter().zip(&r.column_types) {
-                    let (ty,typmod) = self.target(t)?;
-                    parts.push(format!("{} {}",quote(&c.name),label(self.db,ty,typmod)?));
-                }
-                format!("({})",parts.join(", "))
+            let mut lists = Vec::new();
+            for own in &r.item_columns { lists.push(if own.is_empty() { String::new() } else { self.definitions(own)? }); }
+            let mut together = !r.rows_from.is_empty();
+            let mut columns = if r.column_types.is_empty() { list(&cols) } else {
+                let own: Vec<_> = r.columns.iter().cloned().zip(r.column_types.iter().cloned()).collect();
+                self.definitions(&own)?
             };
-            let together = !r.rows_from.is_empty();
-            (From::Rel { source: Source::Calls { calls,together,ordinality: *ordinality },lateral: r.lateral,alias,columns },cols)
+            // The list of a function that stands alone follows the alias.
+            if !together && lists.first().map_or(false,|l| !l.is_empty()) {
+                columns = lists.pop()?;
+                together = false;
+            }
+            (From::Rel { source: Source::Calls { calls,lists,together,ordinality: *ordinality },lateral: r.lateral,alias,columns },cols)
         } else if let Some(cols) = self.cte(r) {
             let mut cols = cols;
             for (c,a) in cols.iter_mut().zip(&r.columns) { *c = Col { bound: a.name.clone(),shown: a.name.clone(),..c.clone() }; }
