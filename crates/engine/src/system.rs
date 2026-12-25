@@ -609,10 +609,10 @@ impl Engine {
             rows.push(&[("oid",id(oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),("typowner",id(self.owner_id(oid))),
                 ("typacl",self.acl_value(oid,"type","").unwrap_or(N)),("typlen",I(len)),("typbyval",B(len==4)),("typtype",text(kind)),("typcategory",text(category)),("typisdefined",B(true)),
                 ("typdelim",text(",")),("typrelid",id(if kind=="c" { oid } else { 0 })),("typelem",id(0)),
-                ("typarray",id(oid.saturating_add(1))),("typalign",text("i")),("typstorage",text(if len>0 {"p"} else {"x"})),
+                ("typarray",id(types::array_oid(oid))),("typalign",text("i")),("typstorage",text(if len>0 {"p"} else {"x"})),
                 ("typcollation",id(self.type_collation(&t.kind))),("typbasetype",id(base)),("typnotnull",B(required)),("typdefault",default),
                 ("typtypmod",I(-1)),("typndims",I(0))]);
-            rows.push(&[("oid",id(oid.saturating_add(1))),("typname",text(&format!("_{}",t.name))),("typnamespace",id(t.schema)),
+            rows.push(&[("oid",id(types::array_oid(oid))),("typname",text(&format!("_{}",t.name))),("typnamespace",id(t.schema)),
                 ("typowner",id(self.owner_id(oid))),("typlen",I(-1)),("typtype",text("b")),("typcategory",text("A")),("typisdefined",B(true)),
                 ("typdelim",text(",")),("typrelid",id(0)),("typelem",id(oid)),("typarray",id(0)),("typalign",text("i")),
                 ("typstorage",text("x")),("typcollation",id(0)),("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]);

@@ -121,6 +121,17 @@ pub enum Type {
 // catalog, parameters, COPY and result descriptors cannot drift apart.
 type Meta = (u32, u32, i16, &'static str, &'static str, &'static str, &'static str);
 
+/// The OID of the array type of the named type `oid`: the next one, except for
+/// the row types of tablefunc, whose fixed OIDs follow each other.
+pub fn array_oid(oid: u32) -> u32 {
+    match oid { 16231..=16233 => oid.saturating_add(10), _ => oid.saturating_add(1) }
+}
+
+/// The named type whose array type would have this OID.
+pub fn element_oid(oid: u32) -> u32 {
+    match oid { 16241..=16243 => oid.saturating_sub(10), 16232..=16234 => 0, _ => oid.saturating_sub(1) }
+}
+
 impl Type {
     fn meta(self) -> Meta {
         match self {
@@ -183,7 +194,7 @@ impl Type {
             Type::TstzMulti => (4534, 6153, -1, "tstzmultirange", "tstzmultirange", "_tstzmultirange", "tstzmultirange[]"),
             Type::DateMulti => (4535, 6155, -1, "datemultirange", "datemultirange", "_datemultirange", "datemultirange[]"),
             Type::Int8Multi => (4536, 6157, -1, "int8multirange", "int8multirange", "_int8multirange", "int8multirange[]"),
-            Type::Named(oid) => (oid,oid.saturating_add(1),-1,"record","record","_record","record[]"),
+            Type::Named(oid) => (oid,array_oid(oid),-1,"record","record","_record","record[]"),
             Type::Array(oid) => {
                 if let Some(t) = Self::scalar(oid) {
                     let m = t.meta();
@@ -268,6 +279,8 @@ impl Type {
             4534 => Type::TstzMulti,
             4535 => Type::DateMulti,
             4536 => Type::Int8Multi,
+            // The row types of tablefunc, which have fixed OIDs.
+            16231..=16233 => Type::Named(oid),
             n if n >= 16384 => Type::Named(n),
             _ => return None,
         })
@@ -335,6 +348,7 @@ impl Type {
             16331 => Some(Type::Array(16330)),
             16333 => Some(Type::Array(16332)),
             16335 => Some(Type::Array(16334)),
+            16241..=16243 => Some(Type::Array(element_oid(oid))),
             3907 => Some(Type::Array(3906)),
             3909 => Some(Type::Array(3908)),
             3911 => Some(Type::Array(3910)),

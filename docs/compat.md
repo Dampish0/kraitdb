@@ -196,6 +196,10 @@ Known differences, kept out of those files:
 | `ALTER TABLE ... SET ACCESS METHOD` | rewrites | not supported |
 | Column default of an interval type, printed back | `'...'::interval day to second` | the text as written, `::interval` |
 | `oid`, `name` and `reg*` values ([how they are stored](objects.md#object-identifier-types)): arithmetic and `sum` on `oid`; a composite field of these types; a domain over them; `RAISE` of a `reg*` variable | `42883`; own type; own type and input rules; prints the name | accepted; `bigint` or `text`; `bigint` or `text`; prints the number |
+| A `CHECK`, default, generated column or index expression with a prefix operator other than `+`, `-` and `NOT`, as in `CHECK (@ x < 5)` or `CHECK (~i < 0)` | accepted | the statement is refused with `XX001` |
+| `CREATE CAST` from `oid`, `name` or a `reg*` type | makes the cast | warns that the source is a domain and ignores the cast |
+| `CALL p(x)` in PL/pgSQL with an `oid`, `name` or `reg*` variable for an `INOUT` parameter | sets the variable | `42601`, not writable |
+| `DROP EXTENSION pg_trgm` while a table definition uses `<->` on geometric or text search types | drops it | `2BP01`; with `CASCADE` it drops that constraint or index too |
 | Row type of a relation as an array column (`orm_mv[]`) | accepted | 42704; the array type is only listed in `pg_type` |
 | A stored `pg_catalog.f(...)` call when a user function shadows `f` | stays built in | resolved by name again |
 | `char(n) ~ 'x$'` | matches against the padded value | strips the padding first (`LIKE` keeps it) |
@@ -228,7 +232,8 @@ operation has no `Subquery Scan` nodes.
 | Case | PostgreSQL 17 | rattleDB |
 |---|---|---|
 | `PREPARE TRANSACTION` after DDL | accepted | 0A000, and rolls back |
-| A prepared transaction that ran `DO`, `CALL`, `TRUNCATE` or a `COPY FROM` or `MERGE` on the serialized path | blocks the rows it wrote | holds writer admission, so every other writer of the database waits |
+| `PREPARE TRANSACTION` after a `DO` | prepares it | `0A000` |
+| A prepared transaction that ran `CALL`, `TRUNCATE` or another statement on the serialized path | blocks the rows it wrote | holds writer admission, so every other writer of the database waits |
 | Such a transaction's `xmin` after COMMIT PREPARED | `pg_prepared_xacts.transaction` | a newer ID |
 | A prepared transaction that wrote rows, then DDL, VACUUM FULL or a serialized write of the database | waits only on the tables it uses | waits for any table |
 | SSI conflicts of a prepared serializable transaction after a restart | still checked | forgotten; its row locks remain |

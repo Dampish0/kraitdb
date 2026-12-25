@@ -242,7 +242,7 @@ impl Edges<'_> {
         for (&oid, t) in &db.objects.types {
             let ty = (TYPE, oid, 0);
             self.add(ty, (NAMESPACE, t.schema, 0), NORMAL);
-            self.add((TYPE, oid.saturating_add(1), 0), ty, INTERNAL);
+            self.add((TYPE, types::array_oid(oid), 0), ty, INTERNAL);
             match &t.kind {
                 named::Data::Enum(_) => {}
                 named::Data::Multirange(range) => self.add(ty, (TYPE, *range, 0), INTERNAL),

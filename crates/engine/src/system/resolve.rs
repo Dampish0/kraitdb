@@ -85,13 +85,14 @@ impl Engine {
         match field(oid,4) {
             Some("A") => field(oid,5).map_or(0,number),
             Some(_) => 0,
+            None if self.objects.types.contains_key(&types::element_oid(oid)) => types::element_oid(oid),
             None => added().into_iter().find(|t| t.array().oid() == oid).map_or(0,Type::oid),
         }
     }
 
     /// The array type over a type, or 0.
     pub(super) fn array_over(&self, oid: u32) -> u32 {
-        if self.objects.types.contains_key(&oid) { return oid.saturating_add(1); }
+        if self.objects.types.contains_key(&oid) { return types::array_oid(oid); }
         field(oid,6).map(number).or_else(|| added().into_iter().find(|t| t.oid() == oid).map(|t| t.array().oid())).unwrap_or(0)
     }
 

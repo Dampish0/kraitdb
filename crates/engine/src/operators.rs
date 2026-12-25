@@ -95,7 +95,10 @@ pub(super) fn load(objects: &mut functions_user::Catalog, oid: u32, bytes: &[u8]
 fn parsed(statement: &str) -> Result<OperatorDef, SqlError> {
     let parsed = parse_utility(statement).map_err(|_| functions_user::invalid())?;
     let Utility::Object(ObjectCommand::CreateOperator(def)) = parsed else { return Err(functions_user::invalid()); };
-    Ok(*def)
+    let mut def = *def;
+    signature::restore_all(def.left.iter_mut())?;
+    signature::restore_all(def.right.iter_mut())?;
+    Ok(def)
 }
 
 /// Give each operator the result type of its function.

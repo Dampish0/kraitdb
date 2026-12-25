@@ -173,7 +173,7 @@ fn added(ty: Type) -> bool { matches!(ty,Type::Citext | Type::Hstore) || crate::
 fn own_type(db: &Engine,c: &ColumnDef) -> Option<(String,String)> {
     let oid = declared_type(db,c);
     let array = c.ty.element().is_some();
-    let mut found = if array { db.objects.types.get(&oid.wrapping_sub(1)).or_else(|| db.objects.types.get(&oid)) }
+    let mut found = if array { db.objects.types.get(&types::element_oid(oid)).or_else(|| db.objects.types.get(&oid)) }
         else { db.objects.types.get(&oid) }?;
     // A domain reports its base type, an array of domains the domain.
     if let (false,named::Data::Domain(d)) = (array,&found.kind) {

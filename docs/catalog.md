@@ -95,7 +95,8 @@ definition has the length 0xffff followed by its length as u32.
 
 `tests/crash/definitions.py` kills the server while four sessions replace
 small and large definitions, and checks that each transaction is there
-whole or not at all.
+whole or not at all. `tests/crash/reopen.py` checks that every definition
+the server accepts can be read again, after a reload and after a crash.
 
 Catalog rows live in partitions: one per database plus the shared
 partition (database 0), which holds tags 140, 141, 200, 201 and the 142

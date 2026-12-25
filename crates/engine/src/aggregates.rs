@@ -130,12 +130,22 @@ pub(super) fn load(objects: &mut functions_user::Catalog, oid: u32, bytes: &[u8]
     let (name, statement) = rest.split_at_checked(length).ok_or_else(functions_user::invalid)?;
     let name = String::from_utf8(name.to_vec()).map_err(|_| functions_user::invalid())?;
     let statement = String::from_utf8(statement.to_vec()).map_err(|_| functions_user::invalid())?;
-    let parsed = parse_utility(&statement).map_err(|_| functions_user::invalid())?;
-    let Utility::Object(ObjectCommand::CreateAggregate(def)) = parsed else { return Err(functions_user::invalid()); };
+    let def = parsed(&statement)?;
     let f = routine(schema, name, &def);
     objects.functions.insert(oid, Arc::new(f));
-    objects.aggregates.insert(oid, Arc::new(Aggregate { support, def: *def, statement }));
+    objects.aggregates.insert(oid, Arc::new(Aggregate { support, def, statement }));
     Ok(true)
+}
+
+/// The definition in a stored statement.
+fn parsed(statement: &str) -> Result<AggregateDef, SqlError> {
+    let parsed = parse_utility(statement).map_err(|_| functions_user::invalid())?;
+    let Utility::Object(ObjectCommand::CreateAggregate(def)) = parsed else { return Err(functions_user::invalid()); };
+    let mut def = *def;
+    signature::restore_all(def.args.iter_mut())?;
+    signature::restore_all(def.stype.iter_mut())?;
+    signature::restore_all(def.mstype.iter_mut())?;
+    Ok(def)
 }
 
 /// The function catalog's entry for an aggregate, without its result.
@@ -209,6 +219,9 @@ impl Engine {
         let suffix = if a.declared.array || a.ty.element().is_some() { "[]" } else { "" };
         match self.type_pin(a.ty, a.declared.domain) {
             Some(pin) => format!("{}{}", pin.write(), suffix),
+            // `oid`, `name` and the like, whose values are of another type.
+            None if builtin_domains::is(a.declared.domain) =>
+                format!("{}{}", builtin_domains::label(a.declared.domain).unwrap_or("text"), suffix),
             None => format!("{}{}", a.ty.element().unwrap_or(a.ty).name(), suffix),
         }
     }
@@ -399,9 +412,7 @@ impl Engine {
     /// Store the aggregate `id` under the name and schema that `f` has now.
     pub(super) fn move_aggregate(&mut self, id: u32, f: Routine) -> Result<(), SqlError> {
         let a = self.objects.aggregates.get(&id).ok_or_else(functions_user::invalid)?;
-        let Utility::Object(ObjectCommand::CreateAggregate(def)) = parse_utility(&a.statement)?
-            else { return Err(functions_user::invalid()); };
-        let a = Aggregate { support: a.support, def: *def, statement: a.statement.clone() };
+        let a = Aggregate { support: a.support, def: parsed(&a.statement)?, statement: a.statement.clone() };
         self.save_aggregate(Some(id), f, a)?;
         Ok(())
     }
@@ -496,9 +507,7 @@ impl Engine {
             id = Some(oid);
         }
         let statement = self.aggregate_statement(&d);
-        let Utility::Object(ObjectCommand::CreateAggregate(def)) = parse_utility(&statement)?
-            else { return Err(functions_user::invalid()); };
-        let oid = self.save_aggregate(id, f, Aggregate { support, def: *def, statement })?;
+        let oid = self.save_aggregate(id, f, Aggregate { support, def: parsed(&statement)?, statement })?;
         if id.is_none() { self.initial_acl(oid, "function", schema, self.uid())?; }
         Ok(result)
     }

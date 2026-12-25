@@ -80,6 +80,16 @@ pub(super) fn stored_type(t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),
     }.map(|(ty,m)| (ty,m,0))
 }
 
+/// The type of a field, domain, argument or result in a stored definition.
+/// Besides what [`stored_type`] reads, a definition names `oid`, `name` and the
+/// `reg*` types, which `resolve_column` keeps as domains over other values.
+pub(super) fn stored_field(t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
+    match builtin_domains::lookup(&t.name) {
+        Some((id,array)) => Ok((builtin_domains::base(id,array || t.dimensions > 0),None,id)),
+        None => stored_type(t),
+    }
+}
+
 /// Deeper nesting of types in one value or definition is refused.
 const DEPTH: u32 = 32;
 

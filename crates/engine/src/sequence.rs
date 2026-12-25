@@ -759,7 +759,7 @@ impl Engine {
                     let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };
                     let change = sql::TypeAction::DropAttribute(name.clone(),true,true);
                     let before = match &ty.kind { named::Data::Composite(fields) => fields.clone(), _ => Vec::new() };
-                    ty.alter(&change,&named::stored_type)?;
+                    ty.alter(&change,&named::stored_field)?;
                     ty.history.push(format!("ALTER TYPE {}.{} DROP ATTRIBUTE {}",
                         system::quote(self.space_name(ty.schema)),system::quote(&ty.name),system::quote(&name)));
                     ty.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,id)?;
@@ -768,7 +768,7 @@ impl Engine {
                 }
                 Dependent::DomainCheck { id,rule } => {
                     let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };
-                    ty.alter(&sql::TypeAction::AlterDomain(sql::DomainAction::Drop(rule.clone(),true)),&named::stored_type)?;
+                    ty.alter(&sql::TypeAction::AlterDomain(sql::DomainAction::Drop(rule.clone(),true)),&named::stored_field)?;
                     // The type is rebuilt from its statements when it's loaded.
                     ty.history.push(format!("ALTER DOMAIN {}.{} DROP CONSTRAINT {}",
                         system::quote(self.space_name(ty.schema)),system::quote(&ty.name),system::quote(&rule)));

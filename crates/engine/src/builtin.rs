@@ -332,7 +332,7 @@ impl Engine {
         }
         let (id,ty,suffix) = match self.objects.types.get(&oid) {
             Some(t) => (oid,t,""),
-            None => { let id = oid.checked_sub(1)?; (id,self.objects.types.get(&id)?,"[]") }
+            None => { let id = types::element_oid(oid); (id,self.objects.types.get(&id)?,"[]") }
         };
         let prefix = if self.type_visible(id,&ty.name) { String::new() }
             else { format!("{}.",quote(self.space_name(ty.schema))) };
@@ -509,8 +509,8 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "brin_summarize_new_values"|"brin_summarize_range"|"brin_desummarize_range" => db.brin_call(name,a)?,
         "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.objects.types.get(&oid).is_some_and(|t| db.type_visible(oid,&t.name))),
         // The array types of named and relation row types.
-        "pg_type_is_visible" if db.objects.types.contains_key(&oid.wrapping_sub(1)) => B(db.objects.types.get(&oid.wrapping_sub(1))
-            .is_some_and(|t| db.type_visible(oid.wrapping_sub(1),&t.name))),
+        "pg_type_is_visible" if db.objects.types.contains_key(&types::element_oid(oid)) => B(db.objects.types.get(&types::element_oid(oid))
+            .is_some_and(|t| db.type_visible(types::element_oid(oid),&t.name))),
         // The row type of a table or view, and its array type.
         "pg_type_is_visible" if db.tables.of(oid).is_some() && oid >= 16384 => B(db.visible(oid)),
         "pg_type_is_visible" if oid & 0x4000_0000 != 0 && db.tables.of(oid & !0x4000_0000).is_some() =>

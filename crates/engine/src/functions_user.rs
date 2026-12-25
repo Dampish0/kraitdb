@@ -208,7 +208,8 @@ impl Catalog {
                     *ty = Type::Named(function);
                     d.name.clear();
                 }
-                if f.args.iter().map(|a| &a.declared).chain(&f.results).any(|d| !d.name.is_empty()) { return Err(invalid()); }
+                signature::restore_all(f.args.iter_mut())?;
+                for ((_, ty), d) in f.outputs.iter_mut().zip(&mut f.results) { signature::restore(ty, d)?; }
                 if !bindings.is_empty() {
                     let mut parts=bindings.iter().skip(1);
                     for arg in &mut f.args {
