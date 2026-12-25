@@ -10,6 +10,7 @@ impl Engine {
         self.stmt_start = micros()?;
         self.patterns = std::sync::Mutex::new(regex::Cache::new(32));
         self.zone_memo = std::sync::Mutex::new(None);
+        self.memory.clear();
         let standalone = self.batch.get_mut().is_none();
         self.begin_batch()?;
         // A successful rollback invalidates the statement-start mark.
@@ -52,6 +53,7 @@ impl Engine {
             result = Err(SqlError::new("25006", "cannot execute a write in a snapshot reader".to_string()));
         }
         self.absorb();
+        self.memory.clear();
         if self.runtime.changed() {
             self.dirty = true;
             if result.is_ok() {
@@ -109,6 +111,9 @@ impl Engine {
     pub fn error_notices(&self) -> Vec<Notice> { self.runtime.take_notices() }
 
     pub(crate) fn run(&mut self, statement: &Statement) -> Result<QueryResult, SqlError> {
+        // What a nested statement held is given back; a caller that keeps its
+        // rows counts them again.
+        let _memory = memory::scope(&self.memory);
         if let Statement::Existing(inner) = statement {
             return match self.absent(inner) {
                 Some(result) => { self.fire_start(inner)?; Ok(result) }

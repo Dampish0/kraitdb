@@ -103,6 +103,7 @@ impl Engine {
         self.timing.rewind_queue(queued);
         self.temporary.signals.rewind(session.0);
         self.temporary.large.rewind(session.1);
+        self.memory.clear();
         Ok(())
     }
 
@@ -136,6 +137,7 @@ impl Engine {
     pub fn copy_finish(&mut self, target: &mut CopyTarget) -> Result<(),SqlError> {
         target.events.fire(self)?;
         if self.snapshot_denied() { return Err(refused()); }
+        self.memory.clear();
         Ok(())
     }
 

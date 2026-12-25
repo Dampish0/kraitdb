@@ -287,7 +287,13 @@ impl Function {
             ("pg_event_trigger_dropped_objects",_) => db.event_dropped_rows()?,
             ("pg_prepared_xact",_) => db.prepared_rows()?,
             ("pg_listening_channels",_) => db.temporary.signals.channels().into_iter().map(|c| vec![Text(c)]).collect(),
-            ("generate_series",_) => series(db,&args)?,
+            ("generate_series",_) => {
+                // The caller counts the rows that it keeps.
+                let mark = db.memory.mark();
+                let rows = series(db,&args)?;
+                db.memory.release(mark);
+                rows
+            }
             ("unnest",[TsVector(_)]) => crate::search::rows(db,name,&args)?,
             (_,_) if crate::search::supported(name) => crate::search::rows(db,name,&args)?,
             ("unnest",_) => crate::arrays::unnest(&args)?,
@@ -355,7 +361,9 @@ fn series(db: &Engine,args: &[Value]) -> Result<Vec<Row>,SqlError> {
         if out.len() >= 1_000_000 {
             return Err(SqlError::new("54000","too many rows in generate_series".to_string()));
         }
-        out.push(vec![x.clone()]);
+        let row = vec![x.clone()];
+        db.memory.add(crate::memory::row_bytes(&row))?;
+        out.push(row);
         if &x == end { break; }
         let next = match (&x,&step) {
             (Temporal(t),Temporal(d)) => Temporal(t.add(*d,db.settings.zone)?),

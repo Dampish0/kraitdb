@@ -235,6 +235,7 @@ impl Engine {
         self.stmt_start = micros()?;
         self.patterns = std::sync::Mutex::new(regex::Cache::new(32));
         self.zone_memo = std::sync::Mutex::new(None);
+        self.memory.clear();
         self.begin_batch()?;
         self.dirty = true;
         self.params = params.map(|(oids, values)| params::Parameters::new(oids.to_vec(), values));
@@ -245,6 +246,7 @@ impl Engine {
             Ok(result)
         });
         self.params = None;
+        self.memory.clear();
         if result.is_ok() { self.settings.settle(); } else {
             self.settings.discard_live();
             self.stale = true;
@@ -321,6 +323,8 @@ impl Spi for Session<'_> {
         *depth = if enter { depth.saturating_add(1) } else { depth.saturating_sub(1) };
     }
 
+    fn hold(&mut self, rows: &[Vec<Value>]) -> Result<usize, SqlError> { Spi::hold(self.db, rows) }
+    fn release(&mut self, bytes: usize) { Spi::release(self.db, bytes) }
     fn pin(&mut self, name: &str, on: bool) { self.db.pin_cursor(name, on); }
     fn portal(&mut self) { Spi::portal(self.db); }
 

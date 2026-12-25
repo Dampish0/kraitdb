@@ -2,6 +2,8 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "engine",
+    # The static that counts the memory of all statements needs it.
+    const_eval = True,
     visibility = ["//visibility:public"],
     deps = [
         "//crates/btree", "//crates/auth", "//crates/am",

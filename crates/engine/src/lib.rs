@@ -19,6 +19,8 @@ mod statistics_show;
 mod lifecycle;
 mod like;
 mod like_range;
+#[doc(hidden)]
+pub mod memory;
 mod builtin_domains;
 mod large_objects;
 mod lo_catalog;
@@ -274,6 +276,8 @@ pub struct Engine {
     dirty: bool,
     params: Option<params::Parameters>,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// What the statement in progress holds in memory.
+    memory: std::sync::Arc<memory::Meter>,
 }
 
 fn no_transaction() -> SqlError {

@@ -58,6 +58,21 @@ enum Value {
 }
 use Value::*;
 
+fn held(j: &Jsonb, depth: usize) -> usize {
+    // Parsing bounds how deep a value nests.
+    if depth > 128 { return 0; }
+    let below = depth.saturating_add(1);
+    match &j.v {
+        Null | Bool(_) => 0,
+        Num(n) => n.digit_count().saturating_mul(2).saturating_add(80),
+        Str(s) => s.len().saturating_add(32),
+        Arr(items) => items.iter().fold(32,|n,v| n.saturating_add(std::mem::size_of::<Jsonb>())
+            .saturating_add(held(v,below))),
+        Obj(pairs) => pairs.iter().fold(32,|n,(k,v)| n.saturating_add(std::mem::size_of::<(String,Jsonb)>())
+            .saturating_add(k.len()).saturating_add(32).saturating_add(held(v,below))),
+    }
+}
+
 fn node(v: Value) -> Jsonb {
     Jsonb { v, span: (0, 0) }
 }
@@ -111,6 +126,9 @@ impl Json {
 }
 
 impl Jsonb {
+    /// An estimate of the memory that the value holds besides itself.
+    pub fn heap_bytes(&self) -> usize { held(self,0) }
+
     /// jsonb_typeof.
     pub fn kind(&self) -> &'static str {
         match &self.v {

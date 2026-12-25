@@ -194,6 +194,7 @@ impl Call {
             db.engine.check_cancel()?;
             r.keys.clear();
             for key in &self.keys { r.keys.push(r.value(contexts,&key.bound)?); }
+            if !r.keys.is_empty() { db.hold(crate::memory::row_bytes(&r.keys))?; }
         }
         if !self.keys.is_empty() {
             rows.sort_by(|a,b| compare_keys(&a.keys,&b.keys,&self.keys));
@@ -235,6 +236,8 @@ impl Call {
                 let b = self.args.get(k).ok_or_else(scalar::bad)?;
                 rows.get(pos).ok_or_else(scalar::bad)?.value(contexts,b)
             };
+            // Of what a frame's aggregate collects, only the value stays.
+            let mark = db.engine.memory.mark();
             let value = match self.name.as_str() {
                 "row_number" => Value::Int8(i.saturating_add(1) as i64),
                 "rank" => Value::Int8(lo.saturating_add(1) as i64),
@@ -314,6 +317,8 @@ impl Call {
                     }
                 }
             };
+            db.engine.memory.release(mark);
+            db.hold(crate::memory::value_bytes(&value,0))?;
             put(&mut rows.get_mut(i).ok_or_else(scalar::bad)?.finished,self.slot,value)?;
         }
         Ok(())

@@ -147,11 +147,18 @@ impl Plan {
                 found => found.map(Some),
             },
             None => if self.steady(e) { Seen::Once } else { Seen::Plain },
-            Some(Seen::Once) => match Matches::collect(self, e, outer.len()) {
-                Ok(Some(m)) => Seen::Kept(Arc::new(m)),
-                Err(error) if final_error(&error) => return Err(error),
-                _ => Seen::Plain,
-            },
+            Some(Seen::Once) => {
+                let meter = &e.engine.memory;
+                let mark = meter.mark();
+                let found = Matches::collect(self, e, outer.len());
+                let held = meter.mark().saturating_sub(mark);
+                meter.release(mark);
+                match found {
+                    Ok(Some(m)) if meter.keep(held).is_ok() => Seen::Kept(Arc::new(m)),
+                    Err(error) if final_error(&error) => return Err(error),
+                    _ => Seen::Plain,
+                }
+            }
         };
         let kept = matches!(next, Seen::Kept(_));
         e.memo()?.matches.insert(id, next);

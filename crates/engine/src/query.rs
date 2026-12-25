@@ -3,6 +3,7 @@
 use super::*;
 use bind::AggSpec;
 use std::sync::{Arc, Mutex};
+use std::collections::btree_map::Entry;
 
 /// A CTE is evaluated at first use, once per invocation of its enclosing
 /// query. The defining name's offset identifies it even under shadowing.
@@ -111,26 +112,41 @@ impl<'a> Execution<'a> {
         self.memo.lock().map_err(|_| no_transaction())
     }
 
-    /// A branching recursive join can exhaust memory in one iteration,
-    /// before the UNION node sees its first row. Charge producers too.
+    /// Count a row that the statement keeps. A branching recursive join can
+    /// exhaust memory in one iteration, before the UNION node sees its first
+    /// row, so producers are charged against its own budget too.
+    #[inline]
     pub fn charge(&self,row: &[Value]) -> Result<(),SqlError> {
         if let Some(budget) = &self.work_budget {
+            // The measure that recursion's limit was chosen for.
             let bytes = row.iter().fold(64usize,|size,v| {
-                let extra = match v {
-                    Value::Int4(_) | Value::Int8(_) | Value::Bool(_) | Value::Null => 0,
-                    Value::Text(t) => t.len(),
-                    _ => display(v).len(),
-                };
+                let extra = match v { Value::Text(t) => t.len(), _ => memory::value_bytes(v,0) };
                 size.saturating_add(96).saturating_add(extra)
             });
             let mut left = budget.lock().map_err(|_| recursion_limit())?;
             *left = left.checked_sub(bytes).ok_or_else(recursion_limit)?;
         }
-        Ok(())
+        self.engine.memory.add(memory::row_bytes(row))
+    }
+
+    /// Count `bytes` of something other than a row that a statement keeps.
+    #[inline]
+    pub fn hold(&self, bytes: usize) -> Result<(),SqlError> { self.engine.memory.add(bytes) }
+
+    /// Run `plan` and count its result as kept to the end of the statement.
+    fn cached(&self, plan: &Plan, outer: &[Value]) -> Result<Vec<Row>,SqlError> {
+        let mark = self.engine.memory.mark();
+        let rows = plan.execute(self,outer)?;
+        self.engine.memory.release(mark);
+        self.engine.memory.keep(memory::rows_bytes(&rows))?;
+        Ok(rows)
     }
 
     pub fn cte(&self, id: usize) -> Result<Vec<Row>, SqlError> {
-        if let Some(rows) = self.working.get(&id) { return Ok(rows.as_ref().clone()); }
+        if let Some(rows) = self.working.get(&id) {
+            self.hold(memory::rows_bytes(rows))?;
+            return Ok(rows.as_ref().clone());
+        }
         let error = || SqlError::new(codes::INTERNAL_ERROR, String::from("CTE unavailable"));
         let (plan, outer, cache, lifted) = self.ctes.get(&id).ok_or_else(error)?;
         let mut there = None;
@@ -142,9 +158,11 @@ impl<'a> Execution<'a> {
         let e = there.as_ref().unwrap_or(self);
         if plan.inline { return plan.execute(e,outer); }
         if let Some(rows) = &*cache.lock().map_err(|_| error())? {
+            self.hold(memory::rows_bytes(rows))?;
             return Ok(rows.clone());
         }
-        let rows = plan.execute(e, outer)?;
+        let rows = e.cached(plan,outer)?;
+        self.hold(memory::rows_bytes(&rows))?;
         *cache.lock().map_err(|_| error())? = Some(rows.clone());
         Ok(rows)
     }
@@ -344,6 +362,9 @@ impl Group {
         Group { extras:Vec::new(),row: row.to_vec(), states: specs.iter().map(AggState::new).collect() }
     }
 }
+
+/// The bytes of a key's place in a tree, besides the key.
+pub(crate) const KEY: usize = 48;
 
 /// Why a view that only DELETE can write is refused.
 pub(super) const NO_COLUMNS: &str = "Views that have no updatable columns are not automatically updatable.";
@@ -589,11 +610,15 @@ impl Plan {
         let Some(id) = self.fixed.0 else { return Ok(None); };
         if let Some(found) = engine.memo()?.members.get(&id) { return Ok(Some(found.clone())); }
         let mut members = Members { keys: BTreeSet::new(), null: false };
-        for r in self.execute(engine,&[])? {
+        let mark = engine.engine.memory.mark();
+        let rows = self.execute(engine,&[])?;
+        engine.engine.memory.release(mark);
+        for r in rows {
             let v = types::cast_in(r.first().unwrap_or(&Value::Null), from, ty, engine.engine.clock()?)?;
             if v.is_null() { members.null = true; continue; }
             let mut key = Vec::new();
             catalog::encode_key_part(&v, &mut key);
+            engine.engine.memory.keep(key.len().saturating_add(KEY))?;
             members.keys.insert(key);
         }
         let members = Arc::new(members);
@@ -615,6 +640,7 @@ impl Plan {
                     input.extend(r.iter().cloned());
                     let key = tuple_key(engine, keys.iter().map(|k| &k.1), &input)?;
                     let (Some(all), Some(key)) = (&mut found, key) else { found = None; break; };
+                    engine.engine.memory.keep(key.len().saturating_add(KEY))?;
                     all.insert(key);
                 }
                 let known = Arc::new(found);
@@ -629,12 +655,17 @@ impl Plan {
     pub fn subquery(&self,engine:&Execution,row:&[Value],aggregates:&[Value]) -> Result<Arc<Vec<Row>>,SqlError> {
         if let Some(id) = self.fixed.0 {
             if let Some(rows) = engine.memo()?.rows.get(&id) { return Ok(rows.clone()); }
-            let rows = Arc::new(self.execute(engine,&[])?);
+            let rows = Arc::new(engine.cached(self,&[])?);
             engine.memo()?.rows.insert(id,rows.clone());
             return Ok(rows);
         }
-        if self.outer_slots.is_empty() { return self.execute(engine,row).map(Arc::new); }
-        self.execute(&self.beneath(engine,aggregates)?,row).map(Arc::new)
+        // The caller reads the rows of a correlated subquery and drops them,
+        // once for each row around it.
+        let mark = engine.engine.memory.mark();
+        let rows = if self.outer_slots.is_empty() { self.execute(engine,row)? }
+            else { self.execute(&self.beneath(engine,aggregates)?,row)? };
+        engine.engine.memory.release(mark);
+        Ok(Arc::new(rows))
     }
 
     /// An execution for this subquery, with the outer aggregates it reads.
@@ -823,7 +854,28 @@ impl Plan {
     /// Whether each result row is one row of each table that is scanned.
     pub fn scans_only(&self) -> bool { self.windows.is_empty() && self.srfs.is_empty() && self.aggregates.is_empty() }
 
+    /// Run the plan. Of what it held while it ran, only the result stays
+    /// counted.
     pub fn execute(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
+        let mark = engine.engine.memory.mark();
+        let rows = self.produce(engine,outer)?;
+        // The rows of one table are counted as they are, and nothing else is.
+        if !self.plain() {
+            engine.engine.memory.release(mark);
+            engine.engine.memory.add(memory::rows_bytes(&rows))?;
+        }
+        Ok(rows)
+    }
+
+    /// Whether it only filters and projects the rows of one table.
+    fn plain(&self) -> bool {
+        self.inputs.len() == 1 && self.inputs.first().map_or(false,join::Input::stored) && self.ctes.is_empty()
+            && self.recursive.is_none() && self.set.is_none() && self.marks.is_empty() && self.sets.is_empty()
+            && self.windows.is_empty() && self.srfs.is_empty() && self.sort.is_empty() && self.distinct.is_none()
+            && self.offset.is_none()
+    }
+
+    fn produce(&self, engine: &Execution, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         engine.engine.stack.check()?;
         let mut nested;
         let engine = if self.ctes.is_empty() && engine.missing.is_empty() {
@@ -893,7 +945,15 @@ impl Plan {
                     for i in set {
                         catalog::encode_key_part(values.get(*i).ok_or_else(scalar::bad)?,&mut key);
                     }
-                    let g = groups.entry((id,key)).or_insert_with(|| Group::new(row, &self.aggregates));
+                    let g = match groups.entry((id,key)) {
+                        Entry::Occupied(found) => found.into_mut(),
+                        Entry::Vacant(free) => {
+                            let states = self.aggregates.len().saturating_mul(std::mem::size_of::<AggState>());
+                            engine.hold(memory::row_bytes(row).saturating_add(free.key().1.len())
+                                .saturating_add(states).saturating_add(KEY))?;
+                            free.insert(Group::new(row, &self.aggregates))
+                        }
+                    };
                     if !extras.is_empty() { g.extras = extras.to_vec(); }
                     for (spec, state) in self.aggregates.iter().zip(g.states.iter_mut()) {
                         state.step(engine, spec, row,extras)?;
@@ -927,10 +987,12 @@ impl Plan {
                 let mut keys = Vec::new();
                 for k in &self.sort { keys.push(eval(engine,&k.bound,row,&[])?); }
                 engine.charge(row)?;
+                if !keys.is_empty() { engine.hold(memory::row_bytes(&keys))?; }
                 output.push((input,keys));
             } else if self.srfs.is_empty() {
                 let item = self.project(engine,row,&[])?;
                 engine.charge(&item.0)?;
+                if !item.1.is_empty() { engine.hold(memory::row_bytes(&item.1))?; }
                 output.push(item);
             } else {
                 self.emit(engine,row,&mut vec![Value::Null;self.extra],&mut output)?;
@@ -995,6 +1057,7 @@ impl Plan {
             if self.windows.is_empty() {
                 self.emit(context,&g.row,&mut finished,&mut output)?;
             } else {
+                engine.hold(memory::row_bytes(&g.row).saturating_add(memory::row_bytes(&finished)))?;
                 pending.push(window::Input { row:g.row,finished,set:id,keys:Vec::new() });
             }
         }
@@ -1011,6 +1074,7 @@ impl Plan {
         }
         if let Some(indices) = &self.distinct {
             let mut seen = BTreeSet::new();
+            let mut kept = 0usize;
             output.retain(|(row, keys)| {
                 let mut key = Vec::new();
                 if indices.is_empty() {
@@ -1020,8 +1084,12 @@ impl Plan {
                         if let Some(v) = keys.get(i) { catalog::encode_key_part(v, &mut key); }
                     }
                 }
-                seen.insert(key)
+                let bytes = key.len().saturating_add(KEY);
+                let new = seen.insert(key);
+                if new { kept = kept.saturating_add(bytes); }
+                new
             });
+            engine.hold(kept)?;
         }
         // Peers are determined by the complete ORDER BY tuple, including NULLs.
         let mut count = limit;
@@ -1482,10 +1550,13 @@ impl Engine {
     }
 
     pub(super) fn select(&self, s: &Select) -> Result<QueryResult, SqlError> {
+        // COPY reaches here outside of `run`.
+        let _memory = memory::scope(&self.memory);
         let plan = self.plan(s, None, None)?;
         let values = plan.execute(&Execution::new(self), &[])?;
         let columns = self.result_columns(&plan);
         let rows = self.text_rows(&columns, &values);
+        self.memory.add(memory::text_bytes(&rows))?;
         let tag = format!("SELECT {}", rows.len());
         let typed_rows = if self.params.is_some() && columns.iter().any(|c| c.type_oid >= 16384 || c.type_oid == 2249 || Type::extended(c.type_oid).is_some() || builtin_domains::converted_parameter(c.type_oid) == Some(false) || builtin_domains::element_parameter(c.type_oid).is_some()) {
             values
@@ -1585,16 +1656,28 @@ impl SetPlan {
         if self.op == sql::SetOp::Union {
             left.extend(right);
             for row in &self.rows { left.extend(self.rows(engine, row, outer)?); }
-            if !self.all { left.retain(|row| seen.insert(row_key(row))); }
+            if !self.all {
+                let mut kept = Vec::new();
+                for row in left {
+                    let key = row_key(&row);
+                    let bytes = key.len().saturating_add(KEY);
+                    if seen.insert(key) { engine.hold(bytes)?; kept.push(row); }
+                }
+                return Ok(kept);
+            }
             return Ok(left);
         }
         let mut counts = BTreeMap::new();
         for row in right {
-            let n = counts.entry(row_key(&row)).or_insert(0usize);
+            let key = row_key(&row);
+            engine.hold(key.len().saturating_add(KEY))?;
+            let n = counts.entry(key).or_insert(0usize);
             *n = n.saturating_add(1);
         }
+        let mut kept = 0usize;
         left.retain(|row| {
             let key = row_key(row);
+            kept = kept.saturating_add(key.len()).saturating_add(KEY);
             if !self.all && !seen.insert(key.clone()) { return false; }
             let found = match counts.get_mut(&key) {
                 Some(n) if *n > 0 => { *n -= 1; true }
@@ -1602,6 +1685,7 @@ impl SetPlan {
             };
             found == (self.op == sql::SetOp::Intersect)
         });
+        if !self.all { engine.hold(kept)?; }
         Ok(left)
     }
 }
@@ -1644,7 +1728,9 @@ impl Recursive {
         let mut depth = 0usize;
         let track = self.search.is_some() || self.cycle.is_some();
         db.working.insert(self.id,Arc::new(Vec::new()));
+        let mark = engine.engine.memory.mark();
         let seed = set.rows(&db,&set.left,outer)?;
+        engine.engine.memory.release(mark);
         let mut batches = vec![(Ancestry::default(),seed)];
         while !batches.is_empty() {
             db.engine.check_cancel()?;
@@ -1653,7 +1739,12 @@ impl Recursive {
             for (parent,rows) in batches {
                 for mut row in rows {
                     db.engine.check_cancel()?;
-                    if !set.all && !seen.insert(row_key(&row)) { continue; }
+                    if !set.all {
+                        let key = row_key(&row);
+                        let bytes = key.len().saturating_add(KEY);
+                        if !seen.insert(key) { continue; }
+                        db.hold(bytes)?;
+                    }
                     let mut trail = parent.clone();
                     let mut cycle = false;
                     let width = row.len();
@@ -1687,7 +1778,9 @@ impl Recursive {
             batches = Vec::new();
             for (trail,rows) in next {
                 db.working.insert(self.id,Arc::new(rows));
+                let mark = db.engine.memory.mark();
                 let children = set.rows(&db,&set.right,outer)?;
+                db.engine.memory.release(mark);
                 if !children.is_empty() { batches.push((trail,children)); }
             }
             depth = depth.saturating_add(1);

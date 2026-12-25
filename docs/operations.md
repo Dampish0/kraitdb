@@ -66,8 +66,11 @@ RATTLEDB_SNAPSHOT_BYTES=8589934592 rattled --data /var/lib/rattledb --buffers 65
 ```
 
 The pools are caps, not reservations, and they don't cover everything:
-sorting, hashing and results of running statements come on top. Leave at
-least half of the machine to those. See [MVCC](mvcc.md#budget-and-reclamation).
+sorting, hashing and results of running statements come on top. Together those
+may take half of the machine, or of the container's limit; a statement that
+needs more [fails with `53200`](query.md#memory) and the others go on.
+`RATTLEDB_QUERY_MEMORY` sets another limit in bytes. See also
+[MVCC](mvcc.md#budget-and-reclamation).
 
 ## Maintenance
 

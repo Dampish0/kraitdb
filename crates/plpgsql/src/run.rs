@@ -530,10 +530,18 @@ impl<S: Spi> Frame<'_, S> {
     /// Run `body` for each of the rows.
     fn rows_loop(&mut self, label: &str, names: &[String], rows: Rows, body: &Body) -> Result<Flow> {
         let Rows { columns, rows, .. } = rows;
+        let bytes = self.spi.hold(&rows)?;
+        let done = self.rows_of(label,names,&columns,rows,body);
+        self.spi.release(bytes);
+        done
+    }
+
+    fn rows_of(&mut self, label: &str, names: &[String], columns: &[(String,Type)], rows: Vec<Vec<Value>>, body: &Body)
+        -> Result<Flow> {
         let mut ran = false;
         for row in rows {
             self.spi.check()?;
-            self.into(names, &columns, &row)?;
+            self.into(names, columns, &row)?;
             ran = true;
             match self.body(body)? {
                 Flow::Next => {}
@@ -597,7 +605,15 @@ impl<S: Spi> Frame<'_, S> {
     fn step(&mut self, s: &Stmt) -> Result<Flow> {
         let n = self.vars.len();
         self.line = s.0;
-        let result = self.op(&s.1);
+        let kept = self.rows.len();
+        let mut result = self.op(&s.1);
+        // `RETURN NEXT` and `RETURN QUERY` add to the result. A statement
+        // around others sees their rows again, which only counts them high.
+        if matches!(s.1,Op::Return(..) | Op::Sql(_,true,_)) {
+            if let Some(added) = self.rows.get(kept..) {
+                if let Err(e) = self.spi.hold(added) { result = Err(e); }
+            }
+        }
         self.vars.truncate(n);
         self.bound.retain(|b| b.0 < n);
         result.map_err(|mut e| {
