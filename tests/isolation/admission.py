@@ -158,7 +158,7 @@ def ddl_waits_apart(connect):
     with connect() as a, connect() as b:
         ok(a, "create table apart(i int)")
         for first in ["insert into apart values (1)", "create table apart_new(i int)"]:
-            for alone, tag in [("create or replace function apart_f() returns int language sql as 'select 1'", "CREATE FUNCTION"),
+            for alone, tag in [("truncate apart_old", "TRUNCATE TABLE"),
                                ("drop table apart_old", "DROP TABLE")]:
                 ok(a, "create table if not exists apart_old(i int)")
                 ok(a, "begin; " + first)
@@ -167,7 +167,7 @@ def ddl_waits_apart(connect):
                 ok(a, "create or replace function apart_g() returns int language sql as 'select 2'; commit")
                 assert drain(b) == [tag]
                 ok(a, "drop table if exists apart_new")
-        ok(a, "drop table if exists apart, apart_old; drop function apart_f(); drop function apart_g()")
+        ok(a, "drop table if exists apart, apart_old; drop function apart_g()")
 
 
 def batch_texts(connect):

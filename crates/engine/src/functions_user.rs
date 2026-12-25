@@ -391,6 +391,9 @@ impl Engine {
             return Err(SqlError::new("42P13","SQL function with unquoted function body cannot have polymorphic arguments".to_string()));
         }
         let args = inputs(&f.args);
+        let old = self.objects.functions.iter().find(|(_,o)| f.replace && o.schema == f.schema && o.name == f.name
+            && inputs(&o.args) == args).map(|(&oid,_)| oid);
+        self.hold_routine(f.schema, &f.name, &args, f.replace, old)?;
         let mut id = None;
         for (&oid, other) in &self.objects.functions {
             if other.schema != f.schema || other.name != f.name || inputs(&other.args) != args { continue; }

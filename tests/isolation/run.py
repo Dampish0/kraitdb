@@ -298,6 +298,7 @@ def schedules():
     yield from advisory()
     yield from notifications()
     yield from definitions()
+    yield from open_definitions()
     yield from serializable()
 
 
@@ -358,6 +359,92 @@ def definitions():
         ("s", there), ("s", "drop table iso_new2")]
     yield "deadlock/names", [("r", patient), ("s", quick), ("r", "begin"), ("s", "begin"), ("r", make), ("s", other),
         ("r", "@wait " + other), ("s", make), ("r", "@drain"), ("s", "rollback"), ("r", "commit"), ("s", there), ("s", drop_both)]
+
+
+def open_definitions():
+    """Functions, triggers, grants, comments and replacements beside other transactions."""
+    quiet = "set client_min_messages=error"
+    def migration(name, tag):
+        body = "begin new.v := new.v + 1; return new; end"
+        return [f"create table {name}(k int primary key, v int)",
+                f"create function {name}_f() returns trigger language plpgsql as $$ {body} $$",
+                f"create trigger {name}_t before insert on {name} for each row execute function {name}_f()",
+                f"grant select on {name} to iso_reader",
+                f"comment on table {name} is '{tag}'",
+                f"create policy {name}_p on {name} using (true)",
+                f"alter table {name} enable row level security",
+                f"insert into {name} values(1,1)"]
+    seen = ("select v, obj_description('iso_new'::regclass), has_table_privilege('iso_reader','iso_new','select') "
+            "from iso_new")
+    seen2 = seen.replace("iso_new", "iso_new2")
+    drop = "drop table iso_new, iso_new2; drop function iso_new_f(); drop function iso_new2_f()"
+    for level in ("begin", RR):
+        for first, second in (("r", "s"), ("s", "r")):
+            steps = [("r", level), ("s", level)]
+            for a, b in zip(migration("iso_new", "r"), migration("iso_new2", "s")):
+                steps += [("r", a), ("s", b)]
+            yield f"open/migrations/{first}_first/{level}", steps + [(first, "commit"), (second, "commit"),
+                ("w", seen), ("w", seen2), ("w", drop)]
+        # Changes of older objects too.
+        yield "open/migrations/older/" + level, [("r", level), ("s", level), ("r", "create table iso_new(k int)"),
+            ("s", "create table iso_new2(k int)"), ("r", "grant select on iso_a to iso_reader"),
+            ("s", "grant select on iso_b to iso_reader"), ("r", "comment on table iso_b is 'r'"),
+            ("s", "comment on table iso_c is 's'"),
+            ("r", "create trigger iso_new_t before update on iso_new for each row execute function iso_bump()"),
+            ("s", "create function iso_new_f() returns int language sql as 'select 1'"),
+            ("r", "commit"), ("s", "commit"),
+            ("w", "select has_table_privilege('iso_reader','iso_a','select'), "
+                  "has_table_privilege('iso_reader','iso_b','select'), obj_description('iso_b'::regclass), "
+                  "obj_description('iso_c'::regclass), iso_new_f()"),
+            ("w", "revoke select on iso_a from iso_reader; revoke select on iso_b from iso_reader; "
+                  "comment on table iso_b is null; comment on table iso_c is null; "
+                  "drop table iso_new, iso_new2; drop function iso_new_f()")]
+    f = "create function iso_new_f(a int) returns int language sql as 'select {}'"
+    g = "create or replace function iso_new_f(a int) returns int language sql as 'select {}'"
+    text = "create function iso_new_f(a text) returns int language sql as 'select 9'"
+    call = "select iso_new_f(1)"
+    for decision in ("commit", "rollback"):
+        for kind, sql in (("create", f), ("replace_new", g)):
+            yield f"open/same_function/{kind}/{decision}", [("w", "begin"), ("w", f.format(1)), ("s", "begin"),
+                ("s", text), ("r", "@wait " + sql.format(2)), ("w", decision), ("r", "@drain"), ("s", "commit"),
+                ("w", call), ("w", "drop function iso_new_f(int); drop function iso_new_f(text)")]
+        yield "open/replace_function/" + decision, [("s", f.format(1)), ("w", "begin"), ("w", g.format(2)),
+            ("s", call), ("w", call), ("r", "begin"), ("r", "create table iso_new(k int)"),
+            ("r", "@wait " + g.format(3)), ("w", decision), ("r", "@drain"), ("r", "commit"), ("s", call),
+            ("s", quiet), ("s", "drop table if exists iso_new; drop function iso_new_f(int)")]
+        yield "open/replace_view/" + decision, [("s", "create view iso_new as select 1 as a"), ("w", "begin"),
+            ("w", "create or replace view iso_new as select 2 as a"),
+            ("r", "@wait create or replace view iso_new as select 3 as a"), ("w", decision), ("r", "@drain"),
+            ("s", "select * from iso_new"), ("s", "drop view iso_new")]
+        yield "open/same_comment/" + decision, [("w", "begin"), ("w", "comment on table iso_a is 'w'"),
+            ("r", "@wait comment on table iso_a is 'r'"), ("w", decision), ("r", "@drain"),
+            ("s", "select obj_description('iso_a'::regclass)"), ("s", "comment on table iso_a is null")]
+        yield "open/same_grant/" + decision, [("w", "begin"), ("w", "grant select on iso_a to iso_reader"),
+            ("s", "grant select on iso_b to iso_reader"),
+            ("r", "@wait grant insert on iso_a to iso_reader"), ("w", decision), ("r", "@drain"),
+            ("s", "select has_table_privilege('iso_reader','iso_a','select'), "
+                  "has_table_privilege('iso_reader','iso_a','insert')"),
+            ("s", "revoke all on iso_a from iso_reader; revoke select on iso_b from iso_reader")]
+    read = "select k from iso_a"
+    yield "open/revoke", [("s", "grant select on iso_a to iso_reader"), ("w", "set role iso_reader"), ("w", "begin"),
+        ("w", read), ("r", "begin"), ("r", "revoke select on iso_a from iso_reader"), ("w", read),
+        ("r", "commit"), ("w", read), ("w", "rollback"), ("w", "reset role")]
+    yield "open/revoke_beside_migration", [("s", "grant select on iso_a to iso_reader"), ("w", "set role iso_reader"),
+        ("r", "begin"), ("r", "create table iso_new(k int)"), ("w", read),
+        ("s", "revoke select on iso_a from iso_reader"), ("w", read), ("r", "commit"), ("w", "reset role"),
+        ("s", "drop table iso_new")]
+    definer = "create or replace function iso_new_f() returns int language sql security definer as 'select {}'"
+    yield "open/replace_definer", [("s", definer.format(1)), ("w", "begin"), ("w", "select iso_new_f() from iso_a"),
+        ("r", "begin"), ("r", definer.format(2)), ("w", "select iso_new_f() from iso_a"), ("r", "commit"),
+        ("w", "select iso_new_f() from iso_a"), ("w", "commit"), ("s", "drop function iso_new_f()")]
+    yield "open/writer_beside_grant", [("w", "begin"), ("w", "update iso_a set v=v+1"),
+        ("s", "grant select on iso_a to iso_reader"), ("s", "comment on table iso_a is 's'"), ("w", "commit"),
+        ("s", "select v, obj_description('iso_a'::regclass) from iso_a"),
+        ("s", "revoke select on iso_a from iso_reader; comment on table iso_a is null")]
+    yield "open/savepoint", [("r", "begin"), ("r", "savepoint x"), ("r", "grant select on iso_a to iso_reader"),
+        ("r", f.format(1)), ("r", "rollback to x"), ("s", f.format(2)), ("r", "select iso_new_f(1)"),
+        ("r", "commit"), ("s", "select has_table_privilege('iso_reader','iso_a','select')"),
+        ("s", "drop function iso_new_f(int)")]
 
 
 def serializable():
@@ -771,13 +858,14 @@ def run(conn, sql):
     result = conn.query(sql)
     rows = []
     for r in result:
-        if r.error and sql.startswith("create ") and r.error["C"] in ("23505", "42P07", "42710", "42P06") and "unique index" not in sql:
+        if r.error and sql.startswith("create ") and r.error["C"] in ("23505", "42P07", "42710", "42P06", "42723") and "unique index" not in sql:
             # PostgreSQL reports the catalog's unique index when the other
             # definition came while it waited; rattleDB the usual error.
             rows.append("duplicate")
         elif r.error:
             assert r.error["C"] in ("40001", "22012", "55P03", "23505", "23503", "40P01",
-                                    "21000", "55000", "25006", "25P02", "23P01", "57014"), (sql, r.error)
+                                    "21000", "55000", "25006", "25P02", "23P01", "57014",
+                                    "42501", "XX000"), (sql, r.error)
             rows.append(r.error["C"])
         else:
             rows.append(r.rows if r.columns else r.tag)

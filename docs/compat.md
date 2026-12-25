@@ -186,12 +186,15 @@ SKIP LOCKED. Plain INSERT, UPDATE and DELETE, ON CONFLICT upserts,
 sequence calls and serial or identity defaults, locking SELECT and
 LOCK TABLE run privately, with the triggers and referential actions
 they cause, and so does DDL that makes
-[new objects](locks.md#new-objects); COPY, effectful routines and other
+[new objects](locks.md#new-objects), comments, grants, revokes and replaces
+functions and views; COPY, effectful routines and other
 DDL serialize writers (the
 [full list](locks.md#what-runs-privately)). Two transactions that have both
 written or defined something and then both need that serialized path can't
 both go on: one gets `40P01`, also where PostgreSQL has no conflict, as
-between two migrations that each create functions. Two transactions that create the
+between two migrations that each alter or drop older tables. A REPEATABLE
+READ transaction that writes after another committed a private GRANT,
+COMMENT or replacement gets `40001`, where PostgreSQL goes on. Two transactions that create the
 same name get `42P07` or `42710` where PostgreSQL raises `23505`. Upserts wait for
 in-progress conflicting writers and raise `21000` and RR `40001` as
 PostgreSQL does. [MERGE](dml.md#merge) serializes writers; its

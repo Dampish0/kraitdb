@@ -296,7 +296,7 @@ impl<'a> Batch<'a> {
                 }
             }
             root = self.space.lock();
-            if private && self.pinned.is_some() && self.version < root.breaks { return Err(locks::stale()); }
+            if private && self.pinned.is_some() && self.version < root.breaks.max(root.revised) { return Err(locks::stale()); }
             // Definitions changed since this statement was classified.
             if self.pinned.is_none() && version != root.version && root.image.is_some() { continue; }
             read &= (self.pinned.is_some() || version == root.version) && (root.image.is_some() || !private && self.pinned.is_some());
@@ -635,6 +635,8 @@ impl<'a> Batch<'a> {
         let cluster_only = wrote_shared && !db.wrote_local();
         shared.divide(&space);
         let limit = space.budget.limit();
+        // Then what it changed privately is news to a kept snapshot.
+        let revises = own_only && db.revises_definitions();
         let changed = self.ddl || db.catalog_changed();
         let decided = commit && (changed || self.vacuum || self.was_standby || db.wrote());
         let prepared = (|| {
@@ -715,6 +717,7 @@ impl<'a> Batch<'a> {
                 self.version = version;
                 root.version = version;
                 if !own_only { root.breaks = version; }
+                if revises { root.revised = version; }
                 root.schema = schema;
                 root.effects = effects;
                 if wrote_shared {

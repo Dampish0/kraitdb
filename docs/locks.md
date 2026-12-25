@@ -61,27 +61,56 @@ serialized path.
 These stay private to their transaction until COMMIT, while other sessions
 read, write and make their own objects:
 
-- CREATE TABLE, CREATE TABLE AS, CREATE VIEW, CREATE SEQUENCE, CREATE SCHEMA
-  and CREATE TYPE (enum, composite, range or domain);
+- CREATE TABLE, CREATE TABLE AS, CREATE VIEW, CREATE SEQUENCE, CREATE SCHEMA,
+  CREATE TYPE (enum, composite, range or domain), CREATE FUNCTION, PROCEDURE
+  and AGGREGATE;
 - CREATE INDEX, ALTER TABLE, DROP TABLE and DROP INDEX on tables that the same
-  transaction made, and all its writes to them.
+  transaction made, and all its writes to them;
+- CREATE TRIGGER, POLICY and RULE, ENABLE ROW LEVEL SECURITY and ALTER ...
+  OWNER on a table, function, sequence or schema that the same transaction
+  made. A trigger's function may be older;
+- CREATE OR REPLACE FUNCTION and VIEW, COMMENT ON and GRANT or REVOKE on any
+  object, older ones too.
+
+The last group changes what others have. They see it from their next
+statement after the COMMIT, a REVOKE and a replaced function included; a
+running statement ends with what it began with. A REPEATABLE READ
+transaction keeps its definitions, so its next write gets `40001`.
+
+A second change of the same object waits for the first transaction:
+
+- COMMENT and CREATE OR REPLACE VIEW then run on its result (REPEATABLE
+  READ: `40001`);
+- CREATE OR REPLACE FUNCTION, GRANT and REVOKE raise `XX000` "tuple
+  concurrently updated", as PostgreSQL. All grants on one object are one
+  record, so this also holds for different rights or roles. Grants on
+  different objects don't wait.
+
+Two transactions that make two views refer to each other this way both commit,
+as in PostgreSQL. Queries of them raise `54001`, not `42P17`.
 
 They need the serialized path after all when they refer to an older table
 with a foreign key, as a partition's parent, by INHERITS or by OWNED BY,
 when the database has event triggers, in SERIALIZABLE, and for temporary or
-replaced objects.
+replaced objects other than functions and views.
 
-Functions, triggers, grants, comments and changes of older objects always need
-it. Two transactions that have each made objects and then get to such a
-statement cannot both go on, even in different schemas: one gets `40P01`,
+The serialized path is still needed for foreign keys to older tables,
+triggers, policies and rules on older tables, ALTER and DROP of older
+objects, ALTER ... OWNER of older objects, default privileges, grants on
+databases and large objects, grants of roles, comments on roles, databases,
+extensions, large objects and event triggers, and CREATE OPERATOR, CAST and
+COLLATION. Two transactions that have each made objects and then get to such
+a statement cannot both go on, even in different schemas: one gets `40P01`,
 where PostgreSQL runs both. Run it again, or start with that statement.
 
 A name that another open transaction is defining makes the second one wait,
-in the usual ways (`lock_timeout`, deadlock detection). If the first commits,
-the statement runs again and reports the name as taken: `42P07` or `42710`,
-or with IF NOT EXISTS the notice, where PostgreSQL raises `23505` on a
-catalog index. REPEATABLE READ raises `40001`. Definitions with other names
-that are committed meanwhile don't matter to either.
+in the usual ways (`lock_timeout`, deadlock detection). A function's name
+counts with its argument types, so overloads don't wait for each other. If
+the first commits, the statement runs again and reports the name as taken:
+`42P07`, `42710` or `42723`, or with IF NOT EXISTS the notice, where
+PostgreSQL raises `23505` on a catalog index. REPEATABLE READ raises `40001`.
+Definitions with other names that are committed meanwhile don't matter to
+either.
 
 ## What runs privately
 
@@ -96,7 +125,7 @@ SET DEFAULT) they cause. Every other write runs on the serialized path,
 holding exclusive writer admission through transaction end. That includes
 TRUNCATE, COPY FROM, DO, CALL, effectful functions in a statement of
 their own, row security policies that call them, MERGE (whatever its
-actions) and DDL other than of [new objects](#new-objects). The classifier
+actions) and DDL other than what [New objects](#new-objects) lists. The classifier
 errs toward serializing.
 
 A trigger function may write to any table. In READ COMMITTED each

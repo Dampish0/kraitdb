@@ -1328,6 +1328,9 @@ impl Engine {
     }
 
     pub(super) fn put_acl(&mut self,mut a:Acl) -> Result<(),SqlError> {
+        // One record holds all the grants on an object.
+        let object=a.object;
+        self.hold_object(object,format!("a{}",object),false,&|_,one|one.security.acls.contains_key(&object))?;
         if a.id==0 {
             // Local definitions and their ACLs share the same undo log.
             let tx=self.batch.get_mut().as_mut().ok_or_else(super::no_transaction)?;

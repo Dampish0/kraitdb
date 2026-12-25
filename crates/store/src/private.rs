@@ -35,6 +35,8 @@ pub(crate) struct Writes {
     pub definitions: bool,
     /// Whether any statement so far might have.
     pub redefined: bool,
+    /// Whether it changes a definition that other sessions already have.
+    revised: std::cell::Cell<bool>,
     /// The last OID that was reserved, to log at the install.
     reserved: std::cell::Cell<u32>,
     /// Live counters of sequences created here. As everywhere, rolling back
@@ -100,23 +102,62 @@ impl Txn {
             && self.snapshot.as_ref().map_or(false,|v| v.definitions().contains_key(&key))
     }
 
+    /// Note that the transaction changes catalog entry `key`, or what hangs
+    /// on it, where others may already have it: at COMMIT they have to hear
+    /// of it as of any other change.
+    pub fn revise(&self,key:u32) {
+        if !self.private.definitions || self.temp.contains(key) { return; }
+        let base = self.private.base.as_ref().or(self.snapshot.as_ref());
+        // Built-in objects may have no entry of their own.
+        if key < 16384 || base.map_or(true,|b| b.definitions().contains_key(&key)) { self.private.revised.set(true); }
+    }
+
+    /// Whether `revise` found such a change.
+    pub fn revises(&self) -> bool { self.private.revised.get() }
+
+    /// Whether the transaction wrote catalog entry `key`: a new one or a change.
+    pub fn wrote_definition(&self,key:u32) -> bool {
+        if self.temp.contains(key) { return true; }
+        match (&self.private.base,&self.snapshot) {
+            (Some(base),Some(view)) => view.definitions().get(&key)
+                .map_or(false,|now| base.definitions().get(&key) != Some(now)),
+            _ => false,
+        }
+    }
+
     /// Hold a name that this statement defines until the transaction ends,
     /// so that another definition of it waits. Definitions may have been
     /// committed since this statement's were read. If `takes` says that one
     /// of those entries has the name, the statement has to run again.
     pub fn claim(&self,space:u32,name:&str,takes:&dyn Fn(u32,&[u8]) -> bool) -> Result<(),SqlError> {
-        if !self.private.definitions || self.temp.contains(space) { return Ok(()); }
+        if !self.hold(space,name,takes)? { return Ok(()); }
+        if self.locks.as_ref().map_or(false,|l| l.repeatable) { return Err(locks::stale()); }
+        Err(self.run_again())
+    }
+
+    /// `claim`, for a caller that has its own answer where this statement had
+    /// to wait and the holder then committed what `takes` accepts: true.
+    pub fn hold(&self,space:u32,name:&str,takes:&dyn Fn(u32,&[u8]) -> bool) -> Result<bool,SqlError> {
+        if !self.private.definitions || self.temp.contains(space) { return Ok(false); }
         let l = self.locks.as_ref().ok_or_else(corrupt)?;
         let entry = Resource::Name(space,name.to_string());
         // Whoever had it before is among the definitions this statement read.
-        if l.manager.holds(l.pid,&entry,locks::EXCLUSIVE) { return Ok(()); }
-        l.acquire(entry,locks::EXCLUSIVE,locks::WAIT,name)?;
+        if l.manager.holds(l.pid,&entry,locks::EXCLUSIVE) { return Ok(false); }
+        // The name of an object claim starts with a NUL.
+        let shown = name.trim_start_matches('\0');
+        let waited = !l.acquire(entry.clone(),locks::EXCLUSIVE,locks::SKIP,shown)?;
+        if waited { l.acquire(entry,locks::EXCLUSIVE,locks::WAIT,shown)?; }
         let base = match &self.private.base { Some(b) => b, None => self.view()? };
-        if !self.latest(l)?.newer_definitions(base).any(|(key,bytes)| takes(key,bytes)) { return Ok(()); }
+        if !self.latest(l)?.newer_definitions(base).any(|(key,bytes)| takes(key,bytes)) { return Ok(false); }
+        if waited { return Ok(true); }
         if l.repeatable { return Err(locks::stale()); }
+        Err(self.run_again())
+    }
+
+    fn run_again(&self) -> SqlError {
         self.outdated.set(true);
         self.deny();
-        Err(locks::changed())
+        locks::changed()
     }
 
     /// Whether the statement failed only because definitions have moved on.
