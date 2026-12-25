@@ -41,7 +41,8 @@ PostgreSQL cover conflicting, deleted, moved and deferred exclusion keys.
 
 Known differences: the physical layouts, hash codes, btree_gist OIDs
 (fixed, and fewer classes than PostgreSQL's 26), the absent GIN pending
-list, `0A000` for `brin` and `spgist`, and `bloom`'s hashed pairs in place
+list, [BRIN, SP-GiST](indexes.md#brin) and geometric GiST indexes kept as
+B+trees, and `bloom`'s hashed pairs in place
 of signatures, and [btree_gin](indexes.md#btree_gin)'s missing `name`, `oid`
 and `"char"` classes. `ON
 CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
@@ -96,7 +97,7 @@ Known differences, kept out of those files:
 | Constructors of a range type after `SET SCHEMA` | stay in the old schema | follow the range type |
 | A constructor of a range type made by CREATE TYPE in a generated column, an index expression or predicate, or a domain's default or check | accepted | 42883 |
 | Dropping a `subtype_diff` function that a range type names | refused: 2BP01 | dropped; pg_range keeps no reference |
-| GiST and SP-GiST over the [geometric types](geometry.md), and exclusion constraints over them | index, KNN ordering | 0A000 |
+| GiST and SP-GiST over the [geometric types](geometry.md) | bounding boxes, KNN ordering | read the whole column; `<->` order is a sort |
 | `UPDATE ... SET p[0] = 9`, one coordinate or corner of a geometric value | changes it | 0A000 |
 | `IS DISTINCT FROM`, `GREATEST`, `NULLIF` and array equality over geometric values | 42883 | accepted |
 | Ordered-set and hypothetical-set `CREATE AGGREGATE`, temporary aggregates and operators | accepted | 0A000 |
@@ -255,8 +256,8 @@ SELECT INTO, unlogged tables, index maintenance, CLUSTER and the
 
 - Unlogged tables are fully logged and replicated. Unlogged sequences give 0A000,
   also from `ALTER SEQUENCE .. SET UNLOGGED`.
-- `deduplicate_items` is recorded and changes nothing. GiST over `tsvector` and
-  `gist_trgm_ops` are missing, so no `siglen` is accepted. `WITH (..)`
+- `deduplicate_items` is recorded and changes nothing. `siglen` is checked
+  and reported, and sizes nothing. `WITH (..)`
   on a UNIQUE or PRIMARY KEY constraint takes only what it took before.
 - A built-in type that a user type hides, with `pg_catalog` last on the path,
   is still shown without its schema.

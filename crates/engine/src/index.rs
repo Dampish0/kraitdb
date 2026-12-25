@@ -438,7 +438,7 @@ impl Engine {
             }
             self.user_range_method(&spec,&columns)?;
             let resolved = methods::resolve(&spec,&columns,false,!extra.include.is_empty(),self.class_extensions())?;
-            parameters::class_parameters(&spec)?;
+            if resolved.is_none() { parameters::class_parameters(&spec)?; }
             if let Some(a) = &resolved { methods::check_enums(self,&spec,a,&columns)?; }
             extra.classes = self.btree_classes(&spec,&columns)?;
             if let Some(e) = &spec.predicate {
@@ -601,7 +601,7 @@ impl Engine {
             if let Some(a) = &resolved { methods::check_enums(self,spec,a,&columns)?; }
             extra.access = resolved.map(std::sync::Arc::new);
             extra.classes = self.btree_classes(spec,&columns)?;
-            parameters::class_parameters(spec)?;
+            if extra.access.is_none() { parameters::class_parameters(spec)?; }
         }
         match s.access.as_ref().filter(|a| a.method == "btree") {
             Some(spec) => (extra.fillfactor,extra.deduplicate) = parameters::btree(&spec.options)?,

@@ -178,8 +178,8 @@ pub(super) fn btree_list(extra: &index::Extra) -> Vec<(String,String)> {
     list
 }
 
-/// No operator class that rattleDB has takes parameters, so any that is
-/// written after one is refused as PostgreSQL refuses it.
+/// No btree class takes parameters, so any that is written after one is
+/// refused as PostgreSQL refuses it. `syscat` checks the other methods'.
 pub(super) fn class_parameters(spec: &sql::Access) -> Result<(),SqlError> {
     let written = spec.parameters.iter().zip(&spec.opclasses).find(|(options,_)| !options.is_empty());
     match written {
@@ -232,7 +232,7 @@ pub(super) fn shown(options: &[(String,String)]) -> Value {
 /// `pg_class.reloptions` of a table, or of one of its indexes.
 pub(super) fn relation(t: &Table, index: Option<&index::Index>) -> Value {
     if let Some(x) = index {
-        if let Some(a) = &x.extra.access { return shown(&a.options); }
+        if let Some(a) = &x.extra.access { return shown(&a.storage_options()); }
         return shown(&btree_list(&x.extra));
     }
     let mut all = t.settings.options.clone();

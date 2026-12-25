@@ -20,6 +20,8 @@ pub fn conflicts(access: &Access, a: &[Value], b: &[Value]) -> Result<bool,SqlEr
             ("=",_) => types::compare(x,y)? == Some(std::cmp::Ordering::Equal),
             ("<>",_) => types::compare(x,y)? != Some(std::cmp::Ordering::Equal),
             (_,Value::Range(ty,_)) => types::spans::call(*ty,op,&[x.clone(),y.clone()])? == Value::Bool(true),
+            (_,Value::Geo(_)) => types::geometry::call(op,&[x.clone(),y.clone()])? == Value::Bool(true),
+            ("&&",Value::Inet(x)) => match y { Value::Inet(y) => x.subnet(*y,true) || y.subnet(*x,true), _ => return Err(bad()) },
             _ => return Err(bad()),
         };
         if !hit { return Ok(false); }

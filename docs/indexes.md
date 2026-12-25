@@ -23,7 +23,7 @@ matches PostgreSQL; their page layout does not.
 
 `index.rs` calls through it at five points:
 
-| Operation | btree | hash / GIN / GiST |
+| Operation | btree | hash / GIN / GiST / BRIN / SP-GiST |
 |---|---|---|
 | build | sort logical keys | sort every physical key of every row |
 | insert / delete | one membership edit | one edit per physical key |
@@ -167,6 +167,58 @@ query compares are intersected. `length` (1-4096) and `col1`..`col32`
 - `buffering` (on/off/auto) and `fillfactor` are accepted. INCLUDE columns
   are stored in the definition only.
 
+## BRIN
+
+`USING brin` keeps no block ranges: it is a tree with one entry per row and
+column, in GIN's layout `[int2 key column, bytea entry]`, as
+[btree_gin](#btree_gin)'s. A NULL has no entry.
+
+| Classes | Operators that narrow |
+|---|---|
+| `*_minmax_ops`, `*_minmax_multi_ops` | `=` `<` `<=` `>` `>=`, `BETWEEN`, `IN (...)` |
+| `*_bloom_ops` | `=`, `IN (...)` |
+| `range_inclusion_ops`, `inet_inclusion_ops` (the inet default), `box_inclusion_ops` | none: the operators read the whole column |
+
+- Types: `bit`, `bpchar`, `box`, `bytea`, `date`, `float4`, `float8`, `inet`,
+  `int2`, `int4`, `int8`, `interval`, `macaddr`, `macaddr8`, `numeric`, ranges,
+  `text`, `time`, `timestamp`, `timestamptz`, `timetz`, `uuid`, `varbit`. The
+  classes of `char`, `name`, `oid`, `tid` and `pg_lsn` are missing.
+- Several key columns. No UNIQUE, ordering, INCLUDE, exclusion or CLUSTER.
+- `pages_per_range` (1-131072) and `autosummarize` are checked and reported.
+  `brin_summarize_new_values`, `brin_summarize_range` and
+  `brin_desummarize_range` raise PostgreSQL's errors and do nothing (the
+  first two return 0).
+- EXPLAIN prints a bitmap scan. A btree path wins over BRIN, as does another
+  access method index that serves as many terms.
+- `IS NULL` does not use the index.
+- "Read the whole column", here and below, is slower than a sequential scan.
+  So these operators use the index only with `enable_seqscan = off`.
+
+## SP-GiST
+
+One key column; INCLUDE and `fillfactor`. Classes: `text_ops` (also
+`varchar`), `range_ops`, `inet_ops`, `quad_point_ops`, `kd_point_ops`,
+`box_ops`, `poly_ops`.
+
+- `range_ops` uses GiST's range layout and its operators.
+- `text_ops` and `inet_ops` comparisons read one span; `inet`'s containment
+  operators read every value. `LIKE` and `^@` don't use the index.
+- The point, box and polygon classes read every value: the operator only
+  narrows in the recheck.
+- Exclusion constraints take `=` (`text`), `= && -|-` (ranges), `= <> &&`
+  (`inet`), `~=` (points) and `&& ~=` (boxes, polygons).
+
+## GiST over tsvector, pg_trgm and geometry
+
+`tsvector_ops`, `gist_trgm_ops` ([pg_trgm](extensions.md#pg_trgm)),
+`point_ops`, `box_ops`, `circle_ops` and `poly_ops` use GIN's layout, and so
+does every column of an index that has one of them. `tsvector` and trigram
+columns narrow as their GIN classes do; geometric columns read every value.
+`ORDER BY col <-> x` is a sort: the right order without index support.
+
+An exclusion constraint over geometry (`&&`, `~=`) reads every stored key for
+each new row, so loading N rows costs O(N^2).
+
 ## Exclusion constraints
 
 `EXCLUDE [USING btree|hash|gist] (element [opclass] WITH op, ...)
@@ -218,17 +270,17 @@ expression index stores it.
 ## Catalog display
 
 `pg_indexes.indexdef`, `pg_get_indexdef`, `pg_get_constraintdef` (pretty
-and plain) and psql `\d` print `USING hash|gin|gist`. They print non-default
+and plain) and psql `\d` print `USING hash|gin|gist|brin|spgist`. They print non-default
 opclass names (`(j jsonb_path_ops)`), storage parameters in written order
 (`WITH (fastupdate=off, gin_pending_list_limit='128')`), `EXCLUDE USING
 gist (room WITH =, during WITH &&)` and `WHERE ((pred))`.
 
 The other catalogs show:
 
-- `pg_class.relam`: 405 hash, 2742 gin, 783 gist;
+- `pg_class.relam`: 405 hash, 2742 gin, 783 gist, 3580 brin, 4000 spgist;
 - `pg_index.indclass`, plus an `indoption` of 0 per key;
 - `pg_constraint.conexclop`: pg_operator OIDs such as `{96,3888}`;
-- `pg_am`: heap, btree, hash, gist and gin.
+- `pg_am`: heap, btree, hash, gist, gin, brin and spgist.
 
 ## EXPLAIN
 
@@ -249,9 +301,12 @@ and ignored.
 A btree index takes `WITH (deduplicate_items = .., fillfactor = ..)`. Both are
 checked as PostgreSQL does and shown in `reloptions`; nothing is deduplicated.
 
-Operator class parameters parse, and are refused with `operator class X has
-no options`. The classes that take any in PostgreSQL (GiST `tsvector_ops`,
-`gist_trgm_ops`) are not available here.
+Operator class parameters are checked as PostgreSQL checks them, stored with
+the index and shown by `pg_get_indexdef` and `\d`; none changes what the index
+holds. GiST `tsvector_ops` and `gist_trgm_ops` take `siglen` (1-2024), BRIN's
+`*_minmax_multi_ops` `values_per_range` (8-256) and its `*_bloom_ops`
+`n_distinct_per_range` (-1 to 2147483647) and `false_positive_rate` (0.0001 to
+0.25). Any other class gives `operator class X has no options`.
 
 `TABLESPACE pg_default` and `USING INDEX TABLESPACE pg_default` are accepted
 and not recorded. `pg_global` gives 22023 and any other name 42704.
@@ -265,8 +320,9 @@ contains:
 
 - version byte 1, then a u16 count;
 - per index: the u16 position in the index list, a method byte (1 hash,
-  2 gin, 3 gist, 4 bloom), counted u32 opclass OIDs, counted exclusion operator
-  texts, and counted (name, value) storage parameter texts.
+  2 gin, 3 gist, 4 bloom, 5 brin, 6 spgist), counted u32 opclass OIDs, counted
+  exclusion operator texts, and counted (name, value) storage parameter texts.
+  An operator class parameter is among them as `column:name`.
 
 The index entry itself stores logical key ordinals with order flags of 0.
 The loader rebuilds the physical B+tree spec from the classes and key
@@ -296,8 +352,10 @@ and set `pg_index.indisclustered`; heap order does not change.
 | Physical layout | B+tree of derived keys | hash buckets, GIN posting trees, GiST R-tree-like pages |
 | Hash codes | FNV-1a over the canonical encoding | `hashint4`, `hashtext`, ... |
 | btree_gist | fixed OIDs; 18 scalar classes | OIDs assigned by CREATE EXTENSION; 26 classes |
-| `brin`, `spgist` | `0A000` | supported |
-| GiST on `tsvector`, `tsquery` | `0A000` | supported |
+| BRIN, SP-GiST, GiST over geometry | a B+tree entry per row; many classes read the whole column | block summaries, space partitioning, bounding boxes |
+| `ORDER BY col <-> x` | a sort | KNN index scan |
+| GiST on `tsquery` | `0A000` | supported |
+| `pg_amop`, `pg_amproc` of `gist_trgm_ops` | no rows | present |
 | GIN pending list | none; `fastupdate` ignored | buffered inserts |
 | Planner | fixed preference: btree equality/order, then hash/GIN/GiST, then btree range | cost-based |
 | bloom | a hash pair per column; `length` and `colN` size nothing | signature file |

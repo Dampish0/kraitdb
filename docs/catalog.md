@@ -129,12 +129,16 @@ adds the timing byte before the parent name.
 
 Tag 220 follows the optional view prefix and the optional 123 column
 extension, immediately before the table version byte. It holds version 1, a u16 count and, per non-btree index, the
-u16 index position, a method byte (1 hash, 2 gin, 3 gist, 4 bloom), counted u32
+u16 index position, a method byte (1 hash, 2 gin, 3 gist, 4 bloom, 5 brin, 6 spgist), counted u32
 opclass OIDs, counted exclusion operator texts and counted storage
 parameter (name, value) texts. Those indexes store logical key ordinals
 with zero order flags. The loader derives the physical B+tree spec from the
 opclasses; see [indexes.md](indexes.md). Tables without such an index never
-write tag 220, and servers without it refuse the directory (XX001).
+write tag 220, and servers without it refuse the directory (XX001). A server
+that doesn't know a method byte or an operator class refuses it the same way:
+5, 6 and the classes of GiST over `tsvector`, pg_trgm and geometry are newer
+than 1-4. An operator class parameter is stored among the storage parameters
+as `column:name`.
 
 The loader accepts the older formats unchanged and rebinds expressions
 against the recovered column list before opening each tree. No eager rewrite

@@ -11,7 +11,13 @@ mod search;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class { JsonbOps, JsonbPathOps, ArrayOps, TrgmOps, TsVector, HstoreOps,
     /// btree_gin: one entry per value, ordered as the type's B+tree keys.
-    Scalar }
+    Scalar,
+    /// Like `Scalar`, but only `=` narrows: BRIN's bloom classes.
+    Equal,
+    /// SP-GiST `inet_ops`: `Scalar` whose containment operators read everything.
+    Inet,
+    /// One marker per value: a class that no probe can narrow.
+    Whole }
 
 /// Which rows a qualifying operator can match, before recheck.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +102,8 @@ pub fn entries(class: Class, v: &Value) -> Res<Vec<Vec<u8>>> {
         (Class::HstoreOps, Value::Hstore(h)) => Ok(hstore(h)),
         (Class::JsonbOps | Class::JsonbPathOps, Value::Jsonb(j)) => Ok(j.gin_entries(class == Class::JsonbPathOps)),
         (Class::TsVector, Value::TsVector(v)) => Ok(search::entries(v)),
-        (Class::Scalar, _) => Ok(vec![scalar(v)?]),
+        (Class::Scalar | Class::Equal | Class::Inet, _) => Ok(vec![scalar(v)?]),
+        (Class::Whole, _) => Ok(vec![EMPTY.to_vec()]),
         _ => Err(SqlError::new("42804", "GIN key does not match its operator class".to_string())),
     }
 }

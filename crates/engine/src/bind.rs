@@ -2042,6 +2042,12 @@ impl<'a> Binder<'a> {
         if let Some(ty) = crate::builtin::signature(name,bound.len()) {
             if let Some(db) = db { db.type_arguments(name,&mut bound)?; }
             if name == "pg_partition_root" { bound = crate::builtin::relation_args(self.engine,bound)?; }
+            if name.starts_with("brin_") {
+                // The index is a `regclass`; the block number beside it isn't.
+                let rest = bound.split_off(1.min(bound.len()));
+                bound = crate::builtin::relation_args(self.engine,bound)?;
+                bound.extend(rest);
+            }
             return Ok(Bound::new(Kind::Call(name.to_string(),bound),ty,pos));
         }
         match (name, bound.len()) {

@@ -3,7 +3,7 @@
 //! key, and the pg_am/pg_opclass/pg_opfamily/pg_amop/pg_amproc rows.
 use am::Method;
 use std::collections::BTreeMap;
-use crate::{btree_gin, opclasses};
+use crate::{am_catalog, btree_gin, builtin_objects, class_options, opclasses};
 use types::{SqlError, Type, Value};
 
 type Row = Vec<Value>;
@@ -44,7 +44,8 @@ const GIST_SCALARS: [(u32,&str);18] = [(16,"gist_bool_ops"),(17,"gist_bytea_ops"
 /// name, family, input type, default). citext's are its btree and hash ones.
 const CITEXT_CLASSES: [(u32,u32,&str,u32,u32,bool);2] =
     [(15503,403,"citext_ops",15502,15500,true),(15505,405,"citext_ops",15504,15500,true)];
-const TRGM_CLASSES: [(u32,u32,&str,u32,u32,bool);1] = [(15511,2742,"gin_trgm_ops",15510,25,false)];
+const TRGM_CLASSES: [(u32,u32,&str,u32,u32,bool);2] =
+    [(15511,2742,"gin_trgm_ops",15510,25,false),(16101,783,"gist_trgm_ops",16100,25,false)];
 
 const HSTORE_CLASSES: [(u32,u32,&str,u32,u32,bool);3] = [(15513,403,"btree_hstore_ops",15512,15502,true),
     (15515,405,"hash_hstore_ops",15514,15502,true),(15517,2742,"gin_hstore_ops",15516,15502,true)];
@@ -75,6 +76,11 @@ fn listed(list: &'static [(u32,u32,&'static str,u32,u32,bool)]) -> impl Iterator
 
 fn number(s: &str) -> u32 { s.parse().unwrap_or(0) }
 
+/// The lines of a shipped catalog, from both of its sources.
+fn shipped<const N: usize>(base: &'static str, more: [&'static str; N]) -> impl Iterator<Item=&'static str> {
+    base.lines().chain(more.into_iter().flat_map(str::lines))
+}
+
 fn gist_scalar(k: usize) -> Option<(u32,u32,&'static str,u32)> {
     let (ty,name) = *GIST_SCALARS.get(k)?;
     let family = 15000u32.checked_add(u32::try_from(k).ok()?.checked_mul(2)?)?;
@@ -90,7 +96,7 @@ pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext:
 /// extensions installed in the current database.
 fn available(installed: Installed) -> Vec<Class> {
     let mut out = Vec::new();
-    for line in opclasses::OPCLASSES.lines() {
+    for line in shipped(opclasses::OPCLASSES,am_catalog::OPCLASSES) {
         let f: Vec<_> = line.split('|').collect();
         if let [oid,method,name,family,intype,default,keytype] = f.as_slice() {
             out.push(Class { oid:number(oid),method:number(method),name,family:number(family),
@@ -121,7 +127,7 @@ pub fn extension_class(ext: &str, access: &Access) -> Option<(&'static str, &'st
     match ext {
         "btree_gin" => btree_gin::classes().find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
         "btree_gist" => btree_gist_class(access).map(|c| (c, "gist")),
-        "pg_trgm" => listed(&TRGM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
+        "pg_trgm" => listed(&TRGM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, access.method.name())),
         "hstore" => listed(&HSTORE_CLASSES).find(|c| c.method == 2742 && access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
         "bloom" => listed(&BLOOM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "bloom")),
         _ => None,
@@ -140,7 +146,7 @@ pub fn class_name(oid: u32) -> String { class(oid).map_or_else(String::new,|c| c
 
 fn family_name(oid: u32) -> String {
     if let Some(c) = classes().into_iter().find(|c| c.family == oid && c.oid > 15000) { return c.name.to_string(); }
-    opclasses::OPFAMILIES.lines().find_map(|l| {
+    shipped(opclasses::OPFAMILIES,am_catalog::OPFAMILIES).find_map(|l| {
         let f: Vec<_> = l.split('|').collect();
         match f.as_slice() { [o,_,name] if number(o) == oid => Some(name.to_string()), _ => None }
     }).unwrap_or_default()
@@ -177,7 +183,8 @@ fn method_of(name: &str, installed: Installed) -> Result<Option<Method>,SqlError
         "hash" => Ok(Some(Method::Hash)),
         "gin" => Ok(Some(Method::Gin)),
         "gist" => Ok(Some(Method::Gist)),
-        "brin" | "spgist" => Err(SqlError::new("0A000",format!("access method \"{}\" is not supported",name))),
+        "brin" => Ok(Some(Method::Brin)),
+        "spgist" => Ok(Some(Method::Spgist)),
         _ => Err(SqlError::new("42704",format!("access method \"{}\" does not exist",name))),
     }
 }
@@ -201,13 +208,9 @@ fn default_in(all: Vec<Class>, am: u32, ty: Type) -> Option<Class> {
 }
 
 fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, installed: Installed) -> Result<Class,SqlError> {
-    if method == "gist" && matches!(ty,Type::TsVector | Type::TsQuery) {
-        let message = format!("GiST indexes on type {} are not supported; use GIN on tsvector",ty.name());
-        return Err(SqlError::new("0A000",message));
-    }
-    // These have GiST opclasses in PostgreSQL, but not here.
-    if method == "gist" && matches!(ty,Type::Point | Type::Rect | Type::Polygon | Type::Circle) {
-        let message = format!("GiST indexes on type {} are not supported",ty.name());
+    // PostgreSQL has a GiST class for queries, but not rattleDB.
+    if method == "gist" && ty == Type::TsQuery {
+        let message = "GiST indexes on type tsquery are not supported".to_string();
         return Err(SqlError::new("0A000",message));
     }
     let Some(name) = name else {
@@ -242,7 +245,11 @@ fn bounded(name: &str, v: &str, lo: i64, hi: i64) -> Result<(),SqlError> {
 fn check_options(method: Method, options: &[(String,String)]) -> Result<(),SqlError> {
     for (k,v) in options {
         match (method,k.as_str()) {
-            (Method::Hash | Method::Gist,"fillfactor") => bounded(k,v,10,100)?,
+            (Method::Hash | Method::Gist | Method::Spgist,"fillfactor") => bounded(k,v,10,100)?,
+            (Method::Brin,"pages_per_range") => bounded(k,v,1,131072)?,
+            (Method::Brin,"autosummarize") if !boolean(v) => return Err(SqlError::new("22023",
+                format!("invalid value for boolean option \"{}\": {}",k,v))),
+            (Method::Brin,"autosummarize") => {}
             (Method::Gin,"gin_pending_list_limit") => bounded(k,v,64,2147483647)?,
             (Method::Gin,"fastupdate") if !boolean(v) => return Err(SqlError::new("22023",
                 format!("invalid value for boolean option \"{}\": {}",k,v))),
@@ -263,12 +270,22 @@ fn check_options(method: Method, options: &[(String,String)]) -> Result<(),SqlEr
 /// Operators a class can enforce in an exclusion constraint.
 fn exclusion_operator(c: &Class, ty: Type, op: &str) -> Result<(),SqlError> {
     let range = matches!(c.intype,3831|4537);
-    // PostgreSQL checks commutativity first, then operator family membership.
-    let ok = op == "=" || c.method == 783 && if range { matches!(op,"&&"|"-|-") } else { op == "<>" };
+    let geometry = matches!(c.intype,600|603|604|718);
+    // PostgreSQL finds the operator, then checks commutativity, then membership.
+    let ok = if range { matches!(op,"="|"&&"|"-|-") }
+        else if geometry { op == "~=" || op == "&&" && c.intype != 600 }
+        else if c.method == 4000 { op == "=" || c.intype == 869 && matches!(op,"<>"|"&&") }
+        else { op == "=" && c.intype != 3614 || c.method == 783 && op == "<>" };
     if ok { return Ok(()); }
     let poly = match c.intype { 3831 => "anyrange", 4537 => "anymultirange", _ => ty.name() };
+    if op == "&&" && c.intype == 600 {
+        return Err(SqlError::new("42883",format!("operator does not exist: {} {} {}",poly,op,poly))
+            .with_hint("No operator matches the given name and argument types. You might need to add explicit type casts.".to_string()));
+    }
     let signature = format!("{}({},{})",op,poly,poly);
-    let ordered = if range { matches!(op,"<<"|">>"|"&<"|"&>"|"@>"|"<@") } else { matches!(op,"<"|"<="|">"|">=") };
+    let ordered = if range { matches!(op,"<<"|">>"|"&<"|"&>"|"@>"|"<@") }
+        else if geometry { matches!(op,"<<"|">>"|"&<"|"&>"|"@>"|"<@"|"<<|"|"|>>"|"&<|"|"|&>"|"<^"|">^"|"<"|"<="|">"|">=") }
+        else { matches!(op,"<"|"<="|">"|">="|"<<"|"<<="|">>"|">>=") };
     if ordered {
         return Err(SqlError::new("42809",format!("operator {} is not commutative",signature))
             .with_detail("Only commutative operators can be used in exclusion constraints.".to_string()));
@@ -288,12 +305,13 @@ pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, i
     let am = method.map_or(403,Method::oid);
     if let Some(m) = method {
         if unique { return Err(unsupported(name,"unique indexes")); }
-        if include && m != Method::Gist { return Err(unsupported(name,"included columns")); }
-        if columns.len() > 1 && m == Method::Hash { return Err(unsupported(name,"multicolumn indexes")); }
-        if exclusion && matches!(m,Method::Gin | Method::Bloom) { return Err(unsupported(name,"exclusion constraints")); }
+        if include && !matches!(m,Method::Gist | Method::Spgist) { return Err(unsupported(name,"included columns")); }
+        if columns.len() > 1 && matches!(m,Method::Hash | Method::Spgist) { return Err(unsupported(name,"multicolumn indexes")); }
+        if exclusion && matches!(m,Method::Gin | Method::Bloom | Method::Brin) { return Err(unsupported(name,"exclusion constraints")); }
         check_options(m,&spec.options)?;
     }
     let mut classes = Vec::new();
+    let mut options = spec.options.clone();
     for (n,(ty,desc,first)) in columns.iter().enumerate() {
         let written = spec.opclasses.get(n).and_then(|c| c.as_deref());
         let c = resolve_class(name,am,written,*ty,installed)?;
@@ -303,8 +321,13 @@ pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, i
         if method.is_some() && *desc { return Err(unsupported(name,"ASC/DESC options")); }
         if method.is_some() && *first { return Err(unsupported(name,"NULLS FIRST/LAST options")); }
         classes.push(c.oid);
+        // Btree's classes are checked by the caller.
+        if let (Some(_),Some(params)) = (method,spec.parameters.get(n)) {
+            class_options::check(&c,params)?;
+            options.extend(params.iter().map(|(k,v)| (class_options::stored_name(n,k),v.clone())));
+        }
     }
-    Ok(method.map(|method| Access { method, classes, operators: spec.operators.clone(), options: spec.options.clone() }))
+    Ok(method.map(|method| Access { method, classes, operators: spec.operators.clone(), options }))
 }
 
 /// The btree classes written that are not their column type's default, by
@@ -327,6 +350,22 @@ pub fn check_class(oid: u32, ty: Type) -> Result<(),SqlError> {
     Err(SqlError::new("42804",format!("operator class \"{}\" does not accept data type {}",c.name,ty.name())))
 }
 
+/// The classes after ALTER COLUMN TYPE. PostgreSQL builds the index again from
+/// its definition, so a default class becomes the new type's default, and a
+/// class that was written has to take the new type.
+pub fn retyped(access: &Access, types: &[Type]) -> Result<Access,SqlError> {
+    let mut out = access.clone();
+    for (oid,&ty) in out.classes.iter_mut().zip(types) {
+        let c = class(*oid).ok_or_else(corrupt)?;
+        if fits(&c,ty) { continue; }
+        match default_class(c.method,ty).filter(|_| c.default) {
+            Some(d) => *oid = d.oid,
+            None => check_class(*oid,ty)?,
+        }
+    }
+    Ok(out)
+}
+
 /// Whether the class is one of the `pattern_ops`, whose operators PostgreSQL
 /// prints as `~<~` and friends.
 pub fn pattern_class(oid: u32) -> bool { matches!(oid,4217..=4219) }
@@ -336,12 +375,14 @@ pub fn stored(access: &Access, types: &[Type]) -> bool {
     access.classes.len() == types.len() && (access.operators.is_empty() || access.operators.len() == types.len())
         && !(access.method == Method::Hash && types.len() != 1)
         && access.classes.iter().zip(types).all(|(&oid,&ty)| class(oid).map_or(false,|c| c.method == access.method.oid() && fits(&c,ty)))
-        && check_options(access.method,&access.options).is_ok()
+        && check_options(access.method,&access.storage_options()).is_ok()
+        && access.classes.iter().enumerate().all(|(n,&oid)| class(oid).map_or(false,|c| class_options::check(&c,&access.class_options(n)).is_ok()))
+        && access.options.len() == access.storage_options().len().saturating_add((0..types.len()).map(|n| access.class_options(n).len()).sum())
 }
 
 /// Access method handlers: PostgreSQL's pg_proc OIDs, for `amhandler::regproc`.
-const HANDLERS: [(u32,&str); 6] = [(3,"heap_tableam_handler"),(330,"bthandler"),(331,"hashhandler"),
-    (332,"gisthandler"),(333,"ginhandler"),(15521,"blhandler")];
+const HANDLERS: [(u32,&str); 8] = [(3,"heap_tableam_handler"),(330,"bthandler"),(331,"hashhandler"),
+    (332,"gisthandler"),(333,"ginhandler"),(334,"spghandler"),(335,"brinhandler"),(15521,"blhandler")];
 
 pub fn handler_oid(name: &str) -> Option<u32> {
     HANDLERS.iter().find(|h| h.1 == name).map(|h| h.0)
@@ -360,9 +401,42 @@ pub fn gin_class(oid: u32) -> Option<am::gin::Class> {
         _ => btree_gin::is_class(oid).then_some(am::gin::Class::Scalar) }
 }
 
+/// What key column of an index in GIN's layout holds, by its class.
+pub fn entry_class(oid: u32) -> Option<am::gin::Class> {
+    use am::gin::Class as G;
+    if let Some(c) = gin_class(oid) { return Some(c); }
+    let c = class(oid)?;
+    Some(match (c.method,oid) {
+        (783,10072) => G::TsVector,
+        (783,16101) => G::TrgmOps,
+        (783,_) if register_btree_gist().iter().any(|g| g.oid == oid) => G::Scalar,
+        (4000,10086) => G::Scalar,
+        (4000,10018) => G::Inet,
+        (3580,_) if c.name.ends_with("_bloom_ops") => G::Equal,
+        (3580,_) if c.name.ends_with("_ops") && !c.name.ends_with("_inclusion_ops") => G::Scalar,
+        _ => G::Whole,
+    })
+}
+
+/// GiST's classes that are kept in GIN's layout: tsvector, pg_trgm and the
+/// geometric types.
+fn unranged(oid: u32) -> bool { matches!(oid,10060..=10063 | 10072 | 16101) }
+
 fn corrupt() -> SqlError { SqlError::new("XX001","index does not match its access method".to_string()) }
 
 impl Access {
+    /// Whether the physical keys are `[column, entry]` pairs as GIN's are:
+    /// GIN and BRIN, SP-GiST over anything but ranges, and GiST once a column
+    /// is of a class that its range layout can't hold.
+    pub fn entry_layout(&self) -> bool {
+        match self.method {
+            Method::Gin | Method::Brin => true,
+            Method::Gist => self.classes.iter().any(|&c| unranged(c)),
+            Method::Spgist => self.classes.iter().any(|&c| c != 10079),
+            Method::Hash | Method::Bloom => false,
+        }
+    }
+
     /// GiST: leading scalar columns and the first range column, if any.
     pub fn split(&self, types: &[Type]) -> (usize,Option<usize>) {
         let range = types.iter().position(|t| t.family().is_some());
@@ -370,11 +444,12 @@ impl Access {
     }
 
     pub fn spec(&self, types: &[Type]) -> Vec<btree::Column> {
+        if self.entry_layout() { return am::gin::spec(); }
         match self.method {
             Method::Hash => am::hash_spec(),
-            Method::Gin => am::gin::spec(),
+            Method::Gin | Method::Brin => am::gin::spec(),
             Method::Bloom => am::bloom::spec(),
-            Method::Gist => {
+            Method::Gist | Method::Spgist => {
                 let (n,range) = self.split(types);
                 am::gist::spec(types.get(..n).unwrap_or(&[]),range.and_then(|r| types.get(r).copied()))
             }
@@ -383,25 +458,27 @@ impl Access {
 
     /// Physical keys of one logical key; none for a NULL hash or range key.
     pub fn entries(&self, types: &[Type], key: &[Value]) -> Result<Vec<Row>,SqlError> {
+        if self.entry_layout() {
+            let mut out = Vec::new();
+            for (n,v) in key.iter().enumerate() {
+                let c = self.classes.get(n).and_then(|c| entry_class(*c)).ok_or_else(corrupt)?;
+                out.extend(am::gin::keys(c,n,v)?);
+            }
+            return Ok(out);
+        }
         match self.method {
             Method::Hash => {
                 let (Some(ty),Some(v)) = (types.first(),key.first()) else { return Err(corrupt()); };
                 Ok(am::hash_key(*ty,v)?.into_iter().collect())
             }
-            Method::Gin => {
-                let mut out = Vec::new();
-                for (n,v) in key.iter().enumerate() {
-                    let c = self.classes.get(n).and_then(|c| gin_class(*c)).ok_or_else(corrupt)?;
-                    out.extend(am::gin::keys(c,n,v)?);
-                }
-                Ok(out)
-            }
+            // Always in the layout above.
+            Method::Gin | Method::Brin => Err(corrupt()),
             Method::Bloom => {
                 let mut out = Vec::new();
                 for (n,(ty,v)) in types.iter().zip(key).enumerate() { out.extend(am::bloom::key(n,*ty,v)?); }
                 Ok(out)
             }
-            Method::Gist => {
+            Method::Gist | Method::Spgist => {
                 let (n,range) = self.split(types);
                 let prefix = key.get(..n).ok_or_else(corrupt)?;
                 let r = match range { Some(r) => Some(key.get(r).ok_or_else(corrupt)?), None => None };
@@ -422,7 +499,8 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
         "pg_am" => {
             let bloom = installed.bloom.then_some((15520,"bloom","blhandler","i"));
             for (oid,name,handler,kind) in [(2,"heap","heap_tableam_handler","t"),(403,"btree","bthandler","i"),
-                (405,"hash","hashhandler","i"),(783,"gist","gisthandler","i"),(2742,"gin","ginhandler","i")]
+                (405,"hash","hashhandler","i"),(783,"gist","gisthandler","i"),(2742,"gin","ginhandler","i"),
+                (3580,"brin","brinhandler","i"),(4000,"spgist","spghandler","i")]
                 .into_iter().chain(bloom) {
                 rows.push(vec![("oid",id(oid)),("amname",text(name)),("amhandler",text(handler)),("amtype",text(kind))]);
             }
@@ -433,7 +511,7 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
                 ("opckeytype",id(c.keytype))]);
         }
         "pg_opfamily" => {
-            for l in opclasses::OPFAMILIES.lines() {
+            for l in shipped(opclasses::OPFAMILIES,am_catalog::OPFAMILIES) {
                 if let [oid,method,name] = l.split('|').collect::<Vec<_>>().as_slice() {
                     rows.push(vec![("oid",id(number(oid))),("opfmethod",id(number(method))),("opfname",text(name)),
                         ("opfnamespace",id(11)),("opfowner",id(10))]);
@@ -456,7 +534,7 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
             }
         }
         "pg_amop" => {
-            for l in opclasses::AMOPS.lines() {
+            for l in shipped(opclasses::AMOPS,am_catalog::AMOPS) {
                 if let [oid,family,left,right,strategy,purpose,opr,method,sort] = l.split('|').collect::<Vec<_>>().as_slice() {
                     rows.push(vec![("oid",id(number(oid))),("amopfamily",id(number(family))),("amoplefttype",id(number(left))),
                         ("amoprighttype",id(number(right))),("amopstrategy",Value::Int4(i32::try_from(number(strategy)).unwrap_or(0))),
@@ -476,7 +554,7 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
             }
         }
         "pg_amproc" => {
-            for l in opclasses::AMPROCS.lines() {
+            for l in shipped(opclasses::AMPROCS,am_catalog::AMPROCS) {
                 if let [oid,family,left,right,n,proc] = l.split('|').collect::<Vec<_>>().as_slice() {
                     rows.push(vec![("oid",id(number(oid))),("amprocfamily",id(number(family))),("amproclefttype",id(number(left))),
                         ("amprocrighttype",id(number(right))),("amprocnum",Value::Int4(i32::try_from(number(n)).unwrap_or(0))),
@@ -504,7 +582,10 @@ pub fn operator_oid(op: &str, ty: Type) -> u32 {
     opclasses::OPERATORS.lines().find_map(|l| match l.split('|').collect::<Vec<_>>().as_slice() {
         [oid,name,l,r,_] if *name == op && number(l) == left && number(r) == right => Some(number(oid)),
         _ => None,
-    }).unwrap_or(0)
+    }).or_else(|| builtin_objects::operators().find_map(|l| match l.split(' ').collect::<Vec<_>>().as_slice() {
+        [oid,name,_,_,_,l,r,..] if *name == op && number(l) == left && number(r) == right => Some(number(oid)),
+        _ => None,
+    })).unwrap_or(0)
 }
 
 /// `WITH (...)` as pg_get_indexdef prints storage parameters.

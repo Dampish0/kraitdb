@@ -1,4 +1,4 @@
-//! Index access methods other than btree. Hash, GIN and GiST indexes are
+//! Index access methods other than btree. Their indexes are
 //! ordinary WAL-logged B+trees whose physical keys come from crate `am`.
 //! This module plans bitmap probes from WHERE terms; crate `syscat` resolves
 //! operator classes and maps a logical key to its physical entries.
@@ -7,7 +7,7 @@ use super::*;
 use am::Method;
 use index::Index;
 use store::Tid;
-pub(super) use syscat::methods::{Installed, catalog, extension_class, class, default_class, gin_class, enum_class, handler_name, handler_oid, operator_oid,
+pub(super) use syscat::methods::{Installed, catalog, extension_class, class, default_class, retyped, entry_class, gin_class, enum_class, handler_name, handler_oid, operator_oid,
     reloptions, resolve, stored, Access};
 
 /// A bitmap probe: the intersection of groups, each the union (or, if
@@ -115,13 +115,14 @@ fn bloom_probe(engine: &Execution, index: &Index, types: &[Type], tests: &[&Boun
     Some((probe,used))
 }
 
-/// What a btree_gin column needs for a comparison or an IN list. The entry
-/// is made from the value alone, so the value has to encode as a key of the
-/// column's type.
-fn scalar_need(engine: &Execution, index: &Index, n: usize, ty: Type, b: &Bound) -> Option<am::gin::Need> {
+/// What a column of one entry per value needs for a comparison or an IN list,
+/// or with `equal`, for equality alone. The entry is made from the value
+/// alone, so the value has to encode as a key of the column's type.
+fn scalar_need(engine: &Execution, index: &Index, n: usize, ty: Type, b: &Bound, equal: bool) -> Option<am::gin::Need> {
     use bind::CmpOp::*;
     let ask = |test: &Bound| {
         let (op,v) = access::comparison(engine,test,index,n,ty)?;
+        if equal && op != Eq { return None; }
         if !v.is_null() { btree::encode(&[btree::Column::new(ty,false)],std::slice::from_ref(&v)).ok()?; }
         let op = match op { Eq => "=", Lt => "<", LtEq => "<=", Gt => ">", GtEq => ">=", NotEq => return None };
         am::gin::query(am::gin::Class::Scalar,op,&v).ok().flatten()
@@ -135,6 +136,28 @@ fn scalar_need(engine: &Execution, index: &Index, n: usize, ty: Type, b: &Bound)
         }
     }
     Some(am::gin::Need::Any(any))
+}
+
+/// For a class that no probe can narrow: the whole column, when `b` is a
+/// strict predicate of it and a constant. The operator need not be one that
+/// PostgreSQL's class has, since every row is rechecked.
+fn whole_need(engine: &Execution, index: &Index, n: usize, b: &Bound) -> Option<am::gin::Need> {
+    let (l,r) = match &b.kind {
+        Kind::Cmp(op,l,r) if *op != bind::CmpOp::NotEq => (&**l,&**r),
+        Kind::Call(name,args) => {
+            let op = crate::extensions::symbol(name).or_else(|| crate::search::symbol(name))
+                .unwrap_or_else(|| name.trim_start_matches("#ext").trim_start_matches("#geo"));
+            if !matches!(op,"="|"<"|"<="|">"|">="|"&&"|"@>"|"<@"|"<<"|">>"|"&<"|"&>"|"-|-"|"<<="|">>="|
+                "<<|"|"|>>"|"&<|"|"|&>"|"~="|"<^"|">^") { return None; }
+            match args.as_slice() { [l,r] => (l,r), _ => return None }
+        }
+        _ => return None,
+    };
+    // Reading all entries and then all rows takes longer than the table alone.
+    if engine.engine.settings.value("enable_seqscan") != Some("off") { return None; }
+    let other = if index.matches(n,l) { r } else if index.matches(n,r) { l } else { return None; };
+    access::literal(engine,other,Type::Unknown)?;
+    Some(am::gin::Need::Full)
 }
 
 /// btree_gin's `enum_ops` takes a named type, which `syscat` can't tell from a
@@ -162,9 +185,15 @@ fn gin_probe(engine: &Execution, index: &Index, access: &Access, types: &[Type],
     let mut used = Vec::new();
     for (i,b) in tests.iter().enumerate() {
         for (n,ty) in types.iter().enumerate() {
-            let Some(class) = access.classes.get(n).and_then(|c| gin_class(*c)) else { continue; };
-            let need = if class == am::gin::Class::Scalar { scalar_need(engine,index,n,*ty,b) }
-                else { term(engine,index,n,*ty,b).and_then(|(op,v)| am::gin::query(class,&op,&v).ok().flatten()) };
+            let Some(class) = access.classes.get(n).and_then(|c| entry_class(*c)) else { continue; };
+            use am::gin::Class as G;
+            let need = match class {
+                G::Scalar => scalar_need(engine,index,n,*ty,b,false),
+                G::Equal => scalar_need(engine,index,n,*ty,b,true),
+                G::Inet => scalar_need(engine,index,n,*ty,b,false).or_else(|| whole_need(engine,index,n,b)),
+                G::Whole => whole_need(engine,index,n,b),
+                _ => term(engine,index,n,*ty,b).and_then(|(op,v)| am::gin::query(class,&op,&v).ok().flatten()),
+            };
             let Some(need) = need else { continue; };
             let column = Value::Int2(i16::try_from(n).ok()?);
             let span = |e: Vec<u8>| { let k = vec![column.clone(),Value::Bytea(e)]; (k.clone(),k) };
@@ -235,25 +264,31 @@ pub(super) fn types(table: &Table, index: &Index) -> Vec<Type> {
     }).collect()
 }
 
-/// The non-btree index serving the most WHERE terms.
+/// The non-btree index serving the most WHERE terms; of two that serve as
+/// many, one that is not BRIN.
 pub(super) fn probe<'a>(engine: &Execution, table: &'a Table, tests: &[&Bound]) -> Option<(&'a Index,Probe,Vec<usize>)> {
     let mut best: Option<(&Index,Probe,Vec<usize>)> = None;
     for index in &table.indexes {
         let Some(access) = &index.extra.access else { continue; };
         if !index.implied(tests) { continue; }
         let types = types(table,index);
-        let found = match access.method {
-            Method::Hash => hash_probe(engine,index,*types.first()?,tests),
-            Method::Gin => gin_probe(engine,index,access,&types,tests),
-            Method::Gist => gist_probe(engine,index,access,&types,tests),
-            Method::Bloom => bloom_probe(engine,index,&types,tests),
+        let found = if access.entry_layout() { gin_probe(engine,index,access,&types,tests) } else {
+            match access.method {
+                Method::Hash => hash_probe(engine,index,*types.first()?,tests),
+                Method::Bloom => bloom_probe(engine,index,&types,tests),
+                _ => gist_probe(engine,index,access,&types,tests),
+            }
         };
         if let Some((p,used)) = found {
-            if best.as_ref().map_or(true,|b| used.len() > b.2.len()) { best = Some((index,p,used)); }
+            if best.as_ref().map_or(true,|b| used.len() > b.2.len() || used.len() == b.2.len() && brin(b.0) && !brin(index)) {
+                best = Some((index,p,used));
+            }
         }
     }
     best
 }
+
+pub(super) fn brin(index: &Index) -> bool { index.extra.access.as_ref().map_or(false,|a| a.method == Method::Brin) }
 
 /// A used term as PostgreSQL prints it in Index Cond: column first.
 pub(super) fn index_cond(index: &Index, b: &Bound) -> Bound {
@@ -281,16 +316,61 @@ pub(super) fn index_cond(index: &Index, b: &Bound) -> Bound {
     out
 }
 
-/// The operator class name pg_get_indexdef shows after key column `n`:
-/// only a class that is not the column type's default.
+/// What pg_get_indexdef shows of the operator class after key column `n`: a
+/// class that is not the column type's default, and any with parameters.
 pub(super) fn shown_class(table: &Table, index: &Index, n: usize) -> Option<String> {
     if let Some(&c) = index.extra.classes.get(&n) { return class(c).map(|c| c.name.to_string()); }
     let access = index.extra.access.as_ref()?;
     let oid = *access.classes.get(n)?;
     let c = class(oid)?;
+    let params = access.class_options(n);
+    if !params.is_empty() {
+        let list: Vec<String> = params.iter().map(|(k,v)| format!("{}='{}'",k,v.replace('\'',"''"))).collect();
+        return Some(format!("{} ({})",c.name,list.join(", ")));
+    }
     let ty = *types(table,index).get(n)?;
     if default_class(c.method,ty).map(|d| d.oid) == Some(oid) { return None; }
     Some(c.name.to_string())
+}
+
+impl Engine {
+    /// `brin_summarize_new_values`, `brin_summarize_range` and
+    /// `brin_desummarize_range`. Every row has its entry from the start, so
+    /// there is nothing to summarize: PostgreSQL's errors, then no work.
+    pub(super) fn brin_call(&self, name: &str, args: &[Value]) -> Result<Value,SqlError> {
+        if args.iter().any(Value::is_null) { return Ok(Value::Null); }
+        let whole = |v: Option<&Value>| match v {
+            Some(Value::Int2(n)) => i64::from(*n),
+            Some(Value::Int4(n)) => i64::from(*n),
+            Some(Value::Int8(n)) => *n,
+            _ => -1,
+        };
+        if name != "brin_summarize_new_values" {
+            let block = whole(args.get(1));
+            // The number past the last block asks to summarize every range.
+            let last = if name == "brin_summarize_range" { 4294967295 } else { 4294967294 };
+            if !(0..=last).contains(&block) {
+                return Err(SqlError::new("22003",format!("block number out of range: {}",block)));
+            }
+        }
+        let oid = u32::try_from(whole(args.first())).unwrap_or(0);
+        let mut found = None;
+        for t in self.tables.values() {
+            if t.oid == oid { found = Some(Err(&t.name)); }
+            if let Some(x) = t.indexes.iter().find(|x| x.oid == oid && t.oid != oid) {
+                found = Some(if brin(x) { Ok(()) } else { Err(&x.spec.name) });
+                if !brin(x) {
+                    return Err(SqlError::new("42809",format!("\"{}\" is not a BRIN index",x.spec.name)));
+                }
+                self.require_owner(t.oid,"index",&x.spec.name)?;
+            }
+        }
+        match found {
+            Some(Ok(())) => Ok(if name == "brin_desummarize_range" { Value::Text(String::new()) } else { Value::Int4(0) }),
+            Some(Err(table)) => Err(SqlError::new("42809",format!("\"{}\" is not an index",table))),
+            None => Err(SqlError::new("XX000",format!("could not open relation with OID {}",oid))),
+        }
+    }
 }
 
 /// conexclop of an exclusion constraint as an oid[] literal.
