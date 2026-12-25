@@ -458,7 +458,7 @@ fn stored_names_are_refused() {
         format!("select * from ts_stat('select to_tsvector({}::text)')",f)] {
         assert!(code(&mut db,&text)=="42939");
     }
-    assert!(code(&mut db,&format!("select '{}'::regtype",t))=="42704");
+    assert!(code(&mut db,&format!("select '{}'::regtype",t))=="42939");
     // A body that wasn't checked when it was created is refused when it runs.
     assert!(run(&mut db,&format!("set check_function_bodies = off;
         create function open.a() returns int language sql as $$ select {} $$;
