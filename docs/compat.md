@@ -146,6 +146,8 @@ Known differences, kept out of those files:
 | A select-list sub-query repeated through `GROUP BY`, `ORDER BY` or `WITH RECURSIVE`, nested until its copies hold more than 4,096 queries | accepted | 54001 |
 | `ALTER COLUMN TYPE` of a partitioned table's column that a foreign key references | changes both | 0A000 |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
+| The type of a parameter that is assigned or cast to a domain, in ParameterDescription and `pg_prepared_statements` | the domain | its base type; the domain's checks still run |
+| `select` of a constant that a domain's check refuses | the row description, then the error | the error alone |
 | tzdata | as built | host files under `--timezone-dir` |
 | SQL/JSON in a stored expression's text (`pg_get_constraintdef`, `pg_get_indexdef`, column defaults) | shows the types that literals and the context item are cast to, as in `JSON_VALUE('1'::text, …) = 'x'::mood` | leaves those casts out |
 | SQL/JSON in a view's text (`pg_get_viewdef`) | prints JSON_TABLE, the JSON aggregates and every PASSING path | prints scalar forms only; a view over JSON_TABLE has no definition text |

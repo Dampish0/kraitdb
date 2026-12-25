@@ -26,6 +26,10 @@ impl Engine {
             e
         })?;
         let (name,array) = t.name.strip_suffix("[]").map_or((t.name.as_str(),false),|n| (n,true));
+        // `char` is `character`, but behind its schema the catalog's one-byte type.
+        let written = s.trim().to_ascii_lowercase();
+        let internal = written.strip_prefix("pg_catalog.").map_or(false,|w| w.strip_suffix("[]").unwrap_or(w) == "char");
+        let name = if internal { "char" } else { name };
         // Only a quoted name keeps capitals, and it names no built-in type.
         let plain = !name.bytes().any(|b| b.is_ascii_uppercase());
         let (space,local) = name.split_once('.').map_or((None,name),|(s,n)| (Some(s),n));

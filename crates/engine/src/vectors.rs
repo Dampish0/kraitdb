@@ -63,7 +63,7 @@ impl Binder<'_> {
                 let b = self.bind(operand)?;
                 if b.wire().or_else(|| crate::builtin::wire(&b).map(|w| w.0)) == Some(wire) { return Ok(b); }
                 if b.ty != Type::Unknown && !b.ty.is_text() {
-                    let from = match b.wire().and_then(crate::builtin_domains::of_wire) {
+                    let from = match b.wire().or_else(|| crate::builtin::wire(&b).map(|w| w.0)).and_then(crate::builtin_domains::of_wire) {
                         Some((id,true)) => format!("{}[]",crate::builtin_domains::label(id).unwrap_or_default()),
                         _ => b.ty.name().to_string(),
                     };

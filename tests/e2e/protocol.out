@@ -1459,7 +1459,6 @@ Z 49
 E {'S': 'ERROR', 'C': '23514', 'M': 'new row for relation "p" violates check constraint "cpos"', 'D': 'Failing row contains (2, 1, 1, -1).', 's': 'proto_orm', 't': 'p', 'n': 'cpos'}
 Z 49
 -- error fields domain
-T [('pos', False, 0, 23, 4, -1, 0)]
 E {'S': 'ERROR', 'C': '23514', 'M': 'value for domain proto_orm.pos violates check constraint "pos_check"', 's': 'proto_orm', 'd': 'pos', 'n': 'pos_check'}
 Z 49
 -- error fields foreign key
@@ -1492,14 +1491,16 @@ T [('regtype', False, 0, 2206, 4, -1, 0), ('regtype', False, 0, 2211, -1, -1, 0)
 Z 49
 -- prepared list setup
 1
+1
 Z 49
 -- prepared list
 T [('name', True, 1, 25, -1, -1, 0), ('statement', True, 2, 25, -1, -1, 0), ('parameter_types', True, 4, 2211, -1, -1, 0), ('result_types', True, 5, 2211, -1, -1, 0), ('from_sql', True, 6, 16, 1, -1, 0), ('generic_plans', True, 7, 20, 8, -1, 0), ('custom_plans', True, 8, 20, 8, -1, 0)]
-D 00070000000265660000002c696e7365727420696e746f2070726f746f5f6f726d2e702076616c756573202824312c24322c24332c243429000000277b696e74656765722c696e74656765722c70726f746f5f6f726d2e706f732c696e74656765727dffffffff000000016600000001300000000134
 D 0007000000066c69737465640000000e73656c6563742024313a3a696e74000000097b696e74656765727d000000097b696e74656765727d000000016600000001300000000130
+D 0007000000026c7700000024696e7365727420696e746f2070726f746f5f6f726d2e63682076616c7565732028243129000000097b696e74656765727dffffffff000000016600000001300000000130
 C 53454c454354203200
 Z 49
 -- prepared list closed
+3
 3
 3
 Z 49

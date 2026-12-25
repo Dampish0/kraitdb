@@ -13,7 +13,9 @@ pub(crate) const REDUNDANT: u32 = 1291;
 
 /// The OID of the built-in trigger function that a name stands for.
 pub(crate) fn function(name: &str) -> Option<u32> {
-    match name.strip_prefix("pg_catalog.").unwrap_or(name) {
+    // A trigger's function has its schema before a zero byte.
+    let local = name.strip_prefix("pg_catalog\0").or_else(|| name.strip_prefix("pg_catalog.")).unwrap_or(name);
+    match local {
         "tsvector_update_trigger" => Some(UPDATE),
         "tsvector_update_trigger_column" => Some(UPDATE_COLUMN),
         "suppress_redundant_updates_trigger" => Some(REDUNDANT),

@@ -415,7 +415,7 @@ def orm():
     for label, values in (('unique', [b'1', b'1', b'1', b'1']), ('not null', [b'2', None, b'1', b'1']),
                           ('check', [b'2', b'1', b'1', b'-1'])):
         yield 'error fields ' + label, bind(values, 'ef'), execute(), sync
-    yield 'error fields domain', simple('select (-1)::proto_orm.pos')
+    yield 'error fields domain', simple('insert into proto_orm.p values (9,9,-1,9)')
     yield 'error fields foreign key', simple('insert into proto_orm.ch values (7)')
     for label, sql in (
             ('oid columns', 'select 1 from pg_class c, pg_namespace n where c.oid=$1 and n.nspname=$2 '
@@ -425,11 +425,12 @@ def orm():
             ('reg casts', 'select 1 from pg_attribute where attrelid = $1::regclass and atttypid = $2'),
             ('regtype', 'select $1::regtype, $2::regtype[], $3::oidvector')):
         yield 'parameters ' + label, parse(sql), (b'D', b'S\0'), sync
-    yield 'prepared list setup', parse('select $1::int', 'listed'), sync
+    yield 'prepared list setup', parse('select $1::int', 'listed'), \
+        parse('insert into proto_orm.ch values ($1)', 'lw'), sync
     yield 'prepared list', simple('select name, statement, parameter_types, result_types, from_sql, generic_plans, '
-                                  "custom_plans from pg_prepared_statements where name in ('listed','ef') order by 1")
-    yield 'prepared list closed', (b'C', b'Slisted\0'), (b'C', b'Sef\0'), sync
-    yield 'prepared list after close', simple("select count(*) from pg_prepared_statements where name in ('listed','ef')")
+                                  "custom_plans from pg_prepared_statements where name in ('listed','lw') order by 1")
+    yield 'prepared list closed', (b'C', b'Slisted\0'), (b'C', b'Slw\0'), (b'C', b'Sef\0'), sync
+    yield 'prepared list after close', simple("select count(*) from pg_prepared_statements where name in ('listed','lw')")
     yield 'cached plan setup', simple('create table proto_orm.plan(a int)')
     yield 'cached plan prepare', parse('select * from proto_orm.plan', 'star'), sync
     yield 'cached plan changed', simple('alter table proto_orm.plan add b int; begin')
