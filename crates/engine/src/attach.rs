@@ -598,7 +598,7 @@ impl Engine {
             let c = child.columns.get(slot).ok_or_else(no_transaction)?;
             if !c.not_null {
                 if child.scan(&*self.tx()?,self.cancel.as_deref())?.iter().any(|(_,row)| row.get(slot).map_or(true,Value::is_null)) {
-                    return Err(child.contains_null(&c.name));
+                    return Err(self.contains_null(&child,&c.name));
                 }
                 child.columns.get_mut(slot).ok_or_else(no_transaction)?.not_null = true;
             }

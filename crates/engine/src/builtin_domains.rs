@@ -205,20 +205,6 @@ pub(crate) fn gin_input(domain: u32,ty: Type) -> Option<(u32,&'static str)> {
     Some((if domain == 19 { 19 } else { 26 },name))
 }
 
-fn missing(id: u32,s: &str) -> SqlError {
-    if id == 4191 {
-        let Some(n) = crate::builtin::object(s) else { return SqlError::new("42602","invalid name syntax".to_string()); };
-        let name = match n.schema { Some(schema) => format!("{}.{}",schema,n.name), None => n.name };
-        return SqlError::new("42704",format!("collation \"{}\" for encoding \"UTF8\" does not exist",name));
-    }
-    let (code,what) = match id {
-        4096 => ("42704","role"), 2205 => ("42P01","relation"), 2206 => ("42704","type"),
-        4089 => ("3F000","schema"), 24 | 2202 => ("42883","function"),
-        _ => return SqlError::new("22P02",format!("invalid input syntax for type oid: \"{}\"",s)),
-    };
-    SqlError::new(code,format!("{} \"{}\" does not exist",what,s))
-}
-
 impl Engine {
     fn builtin_scalar(&self,id: u32,v: &Value) -> Result<Value,SqlError> {
         if v.is_null() { return Ok(Value::Null); }
@@ -235,9 +221,9 @@ impl Engine {
                 let s = types::format_text(other).unwrap_or_default();
                 match oid_input(&s) {
                     Some(n) => n?,
-                    None if id == 26 => return Err(missing(id,&s)),
+                    None if id == 26 => return Err(self.unfound(id,&s)),
                     None if s == "-" => 0,
-                    None => self.reg_oid(label(id).unwrap_or_default(),&s).ok_or_else(|| missing(id,&s))?,
+                    None => self.reg_oid(label(id).unwrap_or_default(),&s).ok_or_else(|| self.unfound(id,&s))?,
                 }
             }
         };
@@ -254,7 +240,7 @@ impl Engine {
             other => {
                 let s = types::format_text(other).unwrap_or_default();
                 parsed = types::parse_text(Type::Array(25),&s)?;
-                match &parsed { Value::Array(_,a) => a, _ => return Err(missing(id,&s)) }
+                match &parsed { Value::Array(_,a) => a, _ => return Err(self.unfound(id,&s)) }
             }
         };
         Ok(types::arrays::map(items,base(id,false),|x| self.builtin_scalar(id,x))?)
@@ -298,6 +284,19 @@ impl Engine {
     }
 }
 
+/// `pg_typeof` and some catalog columns hold a `reg*` value as its name: its
+/// number, for a cast to one.
+pub(crate) fn numbered(b: Bound) -> Bound {
+    let reg = b.wire().and_then(of_wire).filter(|&(id,array)| !array && id != 26 && id != 19);
+    match reg.and_then(|(id,_)| call(id,false)) {
+        Some(name) if b.ty == Type::Text => {
+            let pos = b.pos;
+            Bound::new(Kind::Call(name,vec![b]),Type::Int8,pos)
+        }
+        _ => b,
+    }
+}
+
 /// Which types PostgreSQL has a cast from: numbers and text to the OID types,
 /// and anything to `name` when asked for.
 fn castable(from: Type,id: u32,explicit: bool) -> bool {
@@ -321,6 +320,8 @@ impl Binder<'_> {
     /// The literal or parameter `b` as compared with `other`. A `reg*` value
     /// compares by `oid`'s operators, so a literal beside one is a number.
     pub(crate) fn beside(&mut self,other: &Bound,b: Bound) -> Result<Bound,SqlError> {
+        let b = self.beside_vector(other,b);
+        if matches!(b.kind,Kind::Call(..)) { return Ok(b); }
         let Some((id,array)) = other.wire().and_then(of_wire) else { return Ok(b); };
         let id = if id == 19 { 19 } else { 26 };
         let pos = b.pos;
@@ -334,6 +335,26 @@ impl Binder<'_> {
             return Ok(Bound::new(Kind::Param(*n),base(id,array),pos));
         }
         Ok(b)
+    }
+
+    /// `x = ANY($1)` and `$1 = ANY(a)`: the side of unknown type takes what the
+    /// other one's values or elements are.
+    pub(crate) fn beside_any(&mut self,args: &mut [Bound]) -> Result<(),SqlError> {
+        let (Some(db),[left,array]) = (self.engine,args) else { return Ok(()); };
+        let (other,target,many) = if array.ty == Type::Unknown { (left,array,true) } else { (array,left,false) };
+        if target.ty != Type::Unknown { return Ok(()); }
+        let Some((id,elements)) = other.wire().and_then(of_wire) else { return Ok(()); };
+        if elements == many { return Ok(()); }
+        let id = if id == 19 { 19 } else { 26 };
+        let pos = target.pos;
+        if let Kind::Param(n) = target.kind {
+            db.infer(n,wire_oid(id,many),pos)?;
+            *target = Bound::new(Kind::Param(n),base(id,many),pos);
+        } else if let Kind::Const(v) = &target.kind {
+            let value = db.builtin_value(id,many,v).map_err(|e| e.or_at(pos))?;
+            *target = Bound::new(Kind::Const(value),base(id,many),pos);
+        }
+        Ok(())
     }
 
     /// The OID that a `regconfig` or `regdictionary` value stands for.
@@ -380,6 +401,7 @@ impl Binder<'_> {
         let Some(name) = call(id,array) else { return Ok(Some(b)); };
         if b.wire() == Some(wire_oid(id,array)) { return Ok(Some(b)); }
         if id == 19 { b = bind::named(b); }
+        if id == 26 { b = numbered(b); }
         // A `char(n)` loses its padding on the way to a `name`.
         if id == 19 && b.ty == Type::Bpchar { b = self.coerce_implicit(b,Type::Text)?; }
         if !castable(b.ty,id,explicit) || b.ty != Type::Unknown && b.ty.element().is_some() != array {

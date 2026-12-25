@@ -577,7 +577,10 @@ impl Plan {
             if !plain { depth = explain::computed(lines,depth,table,&path); }
             explain::scan(engine, lines, depth, table, &path, self.filter.as_ref(), only);
         } else if self.inputs.is_empty() {
-            explain::node(lines, depth, if self.set.is_some() { "SetOp" } else { "Result" });
+            match &self.set {
+                Some(set) => set.explain(engine, lines, depth)?,
+                None => explain::node(lines, depth, "Result"),
+            }
         } else {
             if self.inputs.len() > 1 { explain::node(lines, depth, "Nested Loop"); depth += 6; }
             for input in &self.inputs { input.explain(engine, lines, depth)?; }
@@ -1636,9 +1639,65 @@ fn row_key(row: &[Value]) -> Vec<u8> {
     key
 }
 
+/// Which arm of a set operation `plan` is: where it starts, and how many set
+/// operations nest in it. It is the same however often the query is planned.
+fn arm_key(plan: &Plan) -> (usize,usize) {
+    fn height(plan: &Plan) -> usize {
+        plan.set.as_ref().map_or(0,|s| [&s.left,&s.right].into_iter().chain(&s.rows).map(height).max().unwrap_or(0).saturating_add(1))
+    }
+    (plan.targets.first().map_or(0,|t| t.bound.pos), height(plan))
+}
+
 impl SetPlan {
+    /// The operation, with the plan of every arm below it.
+    fn explain(&self, engine: &Engine, lines: &mut Vec<String>, mut depth: usize) -> Result<(), SqlError> {
+        let all = if self.all { " All" } else { "" };
+        let above = match self.op {
+            sql::SetOp::Union => (!self.all).then(|| "HashAggregate".to_string()),
+            sql::SetOp::Intersect => Some(format!("HashSetOp Intersect{}",all)),
+            sql::SetOp::Except => Some(format!("HashSetOp Except{}",all)),
+        };
+        if let Some(label) = above { explain::node(lines, depth, &label); depth = depth.saturating_add(6); }
+        explain::node(lines, depth, "Append");
+        let depth = depth.saturating_add(6);
+        for arm in [&self.left,&self.right].into_iter().chain(&self.rows) { self.member(arm, engine, lines, depth)?; }
+        Ok(())
+    }
+
+    /// One arm. A union within a union adds its arms to the same list.
+    fn member(&self, arm: &Plan, engine: &Engine, lines: &mut Vec<String>, depth: usize) -> Result<(), SqlError> {
+        if let Some(set) = &arm.set {
+            if self.op == sql::SetOp::Union && set.op == sql::SetOp::Union && (set.all || !self.all)
+                && arm.sort.is_empty() && arm.limit.is_none() && arm.offset.is_none() {
+                for inner in [&set.left,&set.right].into_iter().chain(&set.rows) { self.member(inner, engine, lines, depth)?; }
+                return Ok(());
+            }
+        }
+        let at = lines.len();
+        arm.explain(engine, lines)?;
+        let mut own: Vec<String> = lines.drain(at..).collect();
+        if let Ok(tallies) = engine.tallies.try_borrow() {
+            if let (Some(counts),Some(top)) = (tallies.as_ref(),own.first_mut()) {
+                let rows = counts.get(&arm_key(arm)).copied().unwrap_or(0);
+                top.push_str(&format!(" (actual rows={} loops=1)",rows));
+            }
+        }
+        // The arm's lines were drawn as a plan of their own.
+        for (n,line) in own.into_iter().enumerate() {
+            let lead = if n == 0 { "->  " } else { "    " };
+            lines.push(format!("{}{}{}"," ".repeat(depth.saturating_sub(4)),lead,line));
+        }
+        Ok(())
+    }
+
     fn rows(&self, engine: &Execution, plan: &Plan, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         let mut rows = plan.execute(engine, outer)?;
+        if let Ok(mut tallies) = engine.engine.tallies.try_borrow_mut() {
+            if let Some(counts) = tallies.as_mut() {
+                let n = counts.entry(arm_key(plan)).or_insert(0);
+                *n = n.saturating_add(rows.len());
+            }
+        }
         for row in &mut rows {
             for ((v, target), &ty) in row.iter_mut().zip(plan.targets.iter()).zip(self.types.iter()) {
                 if target.bound.ty != ty { *v = types::cast_in(v, target.bound.ty, ty, engine.engine.clock()?)?; }

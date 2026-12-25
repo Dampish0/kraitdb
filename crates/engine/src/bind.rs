@@ -881,6 +881,7 @@ impl<'a> Binder<'a> {
                             crate::parameter_type(oid)?, None, at, pos);
                     }
                 }
+                if let Some(wire) = crate::vectors::wire_of(&type_name.name) { return self.vector_cast(operand,wire,at,pos); }
                 if let Some((ty,_)) = crate::builtin::cast_alias(&type_name.name) {
                     let mut arg = self.bind(operand)?;
                     if let Some(db)=self.engine {
@@ -1206,7 +1207,15 @@ impl<'a> Binder<'a> {
                 }
             }
         }
-        let kind = match column.wire { Some(oid) => Kind::WireColumn(index,oid), None => Kind::Column(index) };
+        // A catalog's `oid`, `name` and `reg*` columns compare as a table's do.
+        let wire = column.wire.or_else(|| {
+            let (table,attribute) = column.origin.filter(|o| o.0 < 16384)?;
+            let oid = crate::system::wire(table,attribute)?.0;
+            if crate::vectors::label(oid).is_some() { return Some(oid); }
+            let (id,array) = crate::builtin_domains::of_wire(oid)?;
+            (crate::builtin_domains::base(id,array) == column.ty).then_some(oid)
+        });
+        let kind = match wire { Some(oid) => Kind::WireColumn(index,oid), None => Kind::Column(index) };
         Ok(Bound { kind, ty: column.ty, typmod: column.typmod, pos: at })
     }
 
@@ -1359,11 +1368,17 @@ impl<'a> Binder<'a> {
 
     /// An explicit cast, `x::type` or `CAST(x AS type)`.
     fn cast(&mut self, b: Bound, to: Type, max_length: Option<usize>, at: usize, pos: usize) -> Result<Bound, SqlError> {
-        let b = if to == Type::Text { named(b) } else { b };
+        let b = match to {
+            Type::Text => named(b),
+            Type::Int4 | Type::Int8 => crate::builtin_domains::numbered(b),
+            _ => b,
+        };
         let from = b.ty;
         // `x::oid::int8`: the value stays, but is no `oid` any more.
-        let relabels = b.ty == to && b.wire().or_else(|| crate::builtin::wire(&b).map(|w| w.0))
-            .map_or(false,crate::builtin_domains::is_wire);
+        let seen = b.wire().or_else(|| crate::builtin::wire(&b).map(|w| w.0));
+        let vector = matches!(seen,Some(22|30));
+        if vector && to == Type::Text { return Ok(Bound::new(Kind::Call("vector_text".to_string(),vec![b]),to,pos)); }
+        let relabels = b.ty == to && (vector || seen.map_or(false,crate::builtin_domains::is_wire));
         if relabels || to == Type::Text && b.wire().is_some() {
             return Ok(Bound::new(Kind::Cast { operand: Box::new(b), truncate: None },to,pos));
         }
@@ -1701,7 +1716,7 @@ impl<'a> Binder<'a> {
         Ok(Bound::new(Kind::Cmp(op, Box::new(l), Box::new(r)), Type::Bool, pos))
     }
 
-    fn array_expr(&mut self, args: &[Expr], target: Option<Type>, at: usize) -> Result<Bound,SqlError> {
+    pub(crate) fn array_expr(&mut self, args: &[Expr], target: Option<Type>, at: usize) -> Result<Bound,SqlError> {
         if args.is_empty() && target.is_none() {
             return Err(SqlError::at("42P18","cannot determine type of empty array".to_string(),at));
         }
@@ -1959,6 +1974,7 @@ impl<'a> Binder<'a> {
             return Err(SqlError::at("42804",format!("cannot subscript type {} because it does not support subscripting",self.engine.map_or_else(|| b.ty.name().to_string(),|db| db.type_name(b.ty))),b.pos));
         }
         if let Some(symbol) = name.strip_prefix("#any").or_else(|| name.strip_prefix("#all")) {
+            self.beside_any(&mut bound)?;
             if let [left, array] = bound.as_slice() {
                 if let Some(element) = array.ty.element().filter(|_| !crate::operator_call::is_comparison(symbol) || self.has_operator(symbol)) {
                     let all = name.starts_with("#all");

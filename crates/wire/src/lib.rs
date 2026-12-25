@@ -436,6 +436,20 @@ pub struct Notice<'a> {
     pub hint: Option<&'a str>,
     /// `P`: a 1-based position in the query, in characters.
     pub position: Option<u32>,
+    /// `s`, `t`, `c`, `d` and `n`.
+    pub object: Objects<'a>,
+}
+
+/// The database objects that an error names. An empty one is not sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Objects<'a> {
+    pub schema: &'a str,
+    pub table: &'a str,
+    pub column: &'a str,
+    pub datatype: &'a str,
+    pub constraint: &'a str,
+    /// The server function that reports the error.
+    pub routine: &'a str,
 }
 
 fn put_notice_fields(out: &mut Vec<u8>, tag: u8, notice: &Notice) {
@@ -458,6 +472,10 @@ pub fn diagnostic(out: &mut Vec<u8>, tag: u8, notice: &Notice, context: Option<&
         push_field(out, b'P', &position.to_string());
     }
     if let Some(line) = context { push_field(out, b'W', line); }
+    let o = notice.object;
+    for (tag, value) in [(b's', o.schema), (b't', o.table), (b'c', o.column), (b'd', o.datatype), (b'n', o.constraint), (b'R', o.routine)] {
+        if !value.is_empty() { push_field(out, tag, value); }
+    }
     out.push(0);
     end(out, start);
 }
@@ -477,7 +495,7 @@ pub fn put_notice(out: &mut Vec<u8>, notice: &Notice) {
 /// A zero byte inside a field is left out.
 pub fn error_response(severity: &str, code: &str, message: &str) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
-    let notice = Notice { severity, code, message, detail: None, hint: None, position: None };
+    let notice = Notice { severity, code, message, detail: None, hint: None, position: None, object: Objects::default() };
     put_error(&mut out, &notice);
     out
 }
@@ -989,6 +1007,7 @@ mod tests {
             detail: Some("d"),
             hint: Some("h"),
             position: Some(15),
+            object: Objects::default(),
         };
         let mut out = Vec::new();
         put_error(&mut out, &notice);
@@ -1006,6 +1025,7 @@ mod tests {
             detail: None,
             hint: None,
             position: Some(4294967295),
+            object: Objects::default(),
         };
         let mut out = Vec::new();
         put_error(&mut out, &notice);
@@ -1025,6 +1045,7 @@ mod tests {
             detail: None,
             hint: None,
             position: None,
+            object: Objects::default(),
         };
         let mut out = Vec::new();
         put_notice(&mut out, &notice);
@@ -1043,6 +1064,7 @@ mod tests {
             detail: Some("\0"),
             hint: None,
             position: Some(1),
+            object: Objects::default(),
         };
         let mut out = Vec::new();
         put_notice(&mut out, &notice);
@@ -1053,7 +1075,7 @@ mod tests {
 
     #[test]
     fn error_response_matches_put_error() {
-        let notice = Notice { severity: "FATAL", code: "28000", message: "m", detail: None, hint: None, position: None };
+        let notice = Notice { severity: "FATAL", code: "28000", message: "m", detail: None, hint: None, position: None, object: Objects::default() };
         let mut out = Vec::new();
         put_error(&mut out, &notice);
         assert!(out == error_response("FATAL", "28000", "m"));
@@ -1072,7 +1094,7 @@ mod tests {
         put_data_row(&mut out, &[Some(one)]);
         put_command_complete(&mut out, "SELECT 1");
         put_empty_query_response(&mut out);
-        let notice = Notice { severity: "ERROR", code: "XX000", message: "m", detail: None, hint: None, position: None };
+        let notice = Notice { severity: "ERROR", code: "XX000", message: "m", detail: None, hint: None, position: None, object: Objects::default() };
         put_notice(&mut out, &notice);
         put_error(&mut out, &notice);
         put_ready_for_query(&mut out, b'E');

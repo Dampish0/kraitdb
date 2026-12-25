@@ -167,6 +167,22 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
 /// Whether an extension adds the type.
 fn added(ty: Type) -> bool { matches!(ty,Type::Citext | Type::Hstore) }
 
+/// The schema and name of the user's type that `information_schema` reports
+/// for a column: an enum's, a composite's or a range's, also under a domain,
+/// and for an array the element's.
+fn own_type(db: &Engine,c: &ColumnDef) -> Option<(String,String)> {
+    let oid = declared_type(db,c);
+    let array = c.ty.element().is_some();
+    let mut found = if array { db.objects.types.get(&oid.wrapping_sub(1)).or_else(|| db.objects.types.get(&oid)) }
+        else { db.objects.types.get(&oid) }?;
+    // A domain reports its base type, an array of domains the domain.
+    if let (false,named::Data::Domain(d)) = (array,&found.kind) {
+        let Type::Named(base) = d.ty else { return None; };
+        found = db.objects.types.get(&base)?;
+    }
+    Some((db.space_name(found.schema).to_string(),found.name.clone()))
+}
+
 pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]) {
     let updatable = t.view.as_ref().map(|_| db.updatable(t,false,16).1);
     for (n,c) in t.columns.iter().enumerate() {
@@ -192,6 +208,7 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
             Type::Date => (I(0),N),
             _ => (N,N),
         };
+        let own = own_type(db,c);
         let len = if c.ty.is_text() || c.ty.is_bits() { c.max_length } else { None };
         let mut fields = base.to_vec();
         if let Some(always) = c.identity {
@@ -207,10 +224,11 @@ pub(crate) fn columns(db:&Engine,rows: &mut Rows,t: &Table,base: &[(&str,Value)]
         fields.extend([
             ("column_name",text(&c.name)),("ordinal_position",num(n.saturating_add(1))),
             ("column_default",default_sql(db,t,n,c,false).map(Value::Text).unwrap_or(N)),("is_nullable",yn(!c.not_null)),
-            ("data_type",text(if c.ty.element().is_some() {"ARRAY"} else if added(c.ty) {"USER-DEFINED"} else {builtin_domains::label(c.domain).unwrap_or_else(|| c.ty.name())})),
-            ("udt_name",text(&builtin_domains::label(c.domain).map_or_else(|| c.ty.internal_name().to_string(),
-                |n| if c.ty.element().is_some() { format!("_{}",n) } else { n.to_string() }))),
-            ("udt_schema",text(if added(c.ty.element().unwrap_or(c.ty)) {"public"} else {"pg_catalog"})),
+            ("data_type",text(if c.ty.element().is_some() {"ARRAY"} else if added(c.ty) || own.is_some() {"USER-DEFINED"}
+                else {builtin_domains::label(c.domain).unwrap_or_else(|| c.ty.name())})),
+            ("udt_name",text(&own.as_ref().map(|u| u.1.clone()).or_else(|| builtin_domains::label(c.domain).map(str::to_string))
+                .map_or_else(|| c.ty.internal_name().to_string(),|n| if c.ty.element().is_some() { format!("_{}",n) } else { n }))),
+            ("udt_schema",text(own.as_ref().map_or(if added(c.ty.element().unwrap_or(c.ty)) {"public"} else {"pg_catalog"},|u| u.0.as_str()))),
             ("datetime_precision",seconds),("interval_type",interval_type),
             ("character_maximum_length",len.map(num).unwrap_or(N)),
             ("character_octet_length",len.filter(|_| c.ty.is_text()).and_then(|n| n.checked_mul(4)).map(num).unwrap_or(N)),

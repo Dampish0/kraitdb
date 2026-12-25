@@ -174,7 +174,8 @@ impl Engine {
             match &rule.test {
                 Test::Check(expr) => {
                     if matches!(eval(&Execution::new(self),&self.bound_check(t,expr)?,&row,&[])?,Value::Bool(false)) {
-                        return Err(SqlError::new("23514",format!("check constraint \"{}\" of relation \"{}\" is violated by some row",name,t.name)));
+                        return Err(SqlError::new("23514",format!("check constraint \"{}\" of relation \"{}\" is violated by some row",name,t.name))
+                            .with_constraint(self.space_name(t.schema),&t.name,name));
                     }
                 }
                 Test::Foreign(f) => self.check_foreign(t,&row,f,name)?,

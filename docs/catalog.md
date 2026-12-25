@@ -363,6 +363,11 @@ The text search catalogs hold the built-in objects only, and `regconfig` and
   executor supports. pg_range lists the six supported range families.
   int2vector and oidvector use zero-based arrays and space-separated output.
   OID elements use the engine's widened integer representation.
+  Both are also cast targets, from text and from `ARRAY[...]`; there are no
+  columns of these types.
+- A catalog cannot be written, with one exception: a superuser may `UPDATE
+  pg_constraint SET convalidated = true|false` on foreign keys and checks, as
+  Rails does before VALIDATE CONSTRAINT. Any other write is 42501.
 - Role and membership metadata comes from the current transaction. The
   committed snapshot is published to login at commit and replay boundaries.
   pg_roles and pg_user mask passwords. Only superusers can read pg_authid

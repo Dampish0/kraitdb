@@ -1,0 +1,260 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+drop schema if exists ormc cascade;
+--
+notice: NOTICE 00000 schema "ormc" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 3)
+drop schema if exists ormc_hidden cascade;
+--
+notice: NOTICE 00000 schema "ormc_hidden" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #3 (line 4)
+create schema ormc;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 5)
+create schema ormc_hidden;
+--
+tag: CREATE SCHEMA
+
+=== #5 (line 6)
+set search_path = ormc;
+--
+tag: SET
+
+=== #6 (line 7)
+create table t(a int, b text);
+--
+tag: CREATE TABLE
+
+=== #7 (line 8)
+create table ormc_hidden.h(a int);
+--
+tag: CREATE TABLE
+
+=== #8 (line 9)
+create view v as select a from t;
+--
+tag: CREATE VIEW
+
+=== #9 (line 10)
+create materialized view m as select a from t;
+--
+tag: SELECT 0
+
+=== #10 (line 11)
+select typname, pg_type_is_visible(oid), pg_type_is_visible(typarray) from pg_type where typname in ('t','v','m','h') and typnamespace in ('ormc'::regnamespace, 'ormc_hidden'::regnamespace) order by 1;
+--
+columns: typname (name 19) | pg_type_is_visible (bool 16) | pg_type_is_visible (bool 16)
+row: h | f | f
+row: m | t | t
+row: t | t | t
+row: v | t | t
+tag: SELECT 4
+
+=== #11 (line 12)
+select pg_type_is_visible('int4'::regtype), pg_type_is_visible('pg_class'::regtype);
+--
+columns: pg_type_is_visible (bool 16) | pg_type_is_visible (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #12 (line 13)
+prepare a as select 1;
+--
+tag: PREPARE
+
+=== #13 (line 14)
+prepare b(int, varchar) as select $1, $2, 1.5 as x;
+--
+tag: PREPARE
+
+=== #14 (line 15)
+prepare d as insert into t values ($1);
+--
+tag: PREPARE
+
+=== #15 (line 16)
+execute a;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #16 (line 17)
+execute b(1, 'x');
+--
+columns: ?column? (int4 23) | ?column? (varchar 1043) | x (numeric 1700)
+row: 1 | x | 1.5
+tag: SELECT 1
+
+=== #17 (line 18)
+execute b(2, 'y');
+--
+columns: ?column? (int4 23) | ?column? (varchar 1043) | x (numeric 1700)
+row: 2 | y | 1.5
+tag: SELECT 1
+
+=== #18 (line 19)
+select name, statement, parameter_types, result_types, pg_typeof(parameter_types), from_sql, generic_plans, custom_plans from pg_prepared_statements order by name;
+--
+columns: name (text 25) | statement (text 25) | parameter_types (? 2211) | result_types (? 2211) | pg_typeof (? 2206) | from_sql (bool 16) | generic_plans (int8 20) | custom_plans (int8 20)
+row: a | prepare a as select 1; | {} | {integer} | regtype[] | t | 1 | 0
+row: b | prepare b(int, varchar) as select $1, $2, 1.5 as x; | "{integer,\"character varying\"}" | "{integer,\"character varying\",numeric}" | regtype[] | t | 0 | 2
+row: d | prepare d as insert into t values ($1); | {integer} | NULL | regtype[] | t | 0 | 0
+tag: SELECT 3
+
+=== #19 (line 20)
+select name, result_types is null, prepare_time <= now() from pg_prepared_statement() order by name;
+--
+columns: name (text 25) | ?column? (bool 16) | ?column? (bool 16)
+row: a | f | t
+row: b | f | t
+row: d | t | t
+tag: SELECT 3
+
+=== #20 (line 21)
+deallocate a;
+--
+tag: DEALLOCATE
+
+=== #21 (line 22)
+select name from pg_prepared_statements order by name;
+--
+columns: name (text 25)
+row: b
+row: d
+tag: SELECT 2
+
+=== #22 (line 23)
+deallocate all;
+--
+tag: DEALLOCATE ALL
+
+=== #23 (line 24)
+select count(*) from pg_prepared_statements;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #24 (line 25)
+insert into t values (1, 'x'), (2, 'y'), (2, 'y'), (3, 'z');
+--
+tag: INSERT 0 4
+
+=== #25 (line 26)
+explain (costs off) select a from t union all select 1 union all select 2;
+--
+columns: "QUERY PLAN" (text 25)
+row: Append
+row: "  ->  Seq Scan on t"
+row: "  ->  Result"
+row: "  ->  Result"
+tag: EXPLAIN
+
+=== #26 (line 27)
+explain (analyze, costs off, timing off, summary off) select 1 union all select 2;
+--
+columns: "QUERY PLAN" (text 25)
+row: Append (actual rows=2 loops=1)
+row: "  ->  Result (actual rows=1 loops=1)"
+row: "  ->  Result (actual rows=1 loops=1)"
+tag: EXPLAIN
+
+=== #27 (line 28)
+select a from t union select 9 order by 1;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+row: 3
+row: 9
+tag: SELECT 4
+
+=== #28 (line 29)
+select a from t intersect all select 2 order by 1;
+--
+columns: a (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #29 (line 30)
+select a from t except select 2 order by 1;
+--
+columns: a (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #30 (line 31)
+drop schema ormc cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA
+
+=== #31 (line 32)
+drop schema ormc_hidden cascade;
+--
+notice: NOTICE 00000 drop cascades to table ormc_hidden.h
+tag: DROP SCHEMA
+
+=== #32 (line 33)
+create schema ormc3;
+--
+tag: CREATE SCHEMA
+
+=== #33 (line 34)
+set search_path = ormc3;
+--
+tag: SET
+
+=== #34 (line 35)
+create type mood as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #35 (line 36)
+create type pair as (x int, y int);
+--
+tag: CREATE TYPE
+
+=== #36 (line 37)
+create domain dm as mood;
+--
+tag: CREATE DOMAIN
+
+=== #37 (line 38)
+create domain di as int;
+--
+tag: CREATE DOMAIN
+
+=== #38 (line 39)
+create table t(e mood, c pair, ea mood[], ca pair[], d dm, i di, ia di[]);
+--
+tag: CREATE TABLE
+
+=== #39 (line 40)
+select column_name, data_type, udt_schema, udt_name from information_schema.columns where table_schema = 'ormc3' order by ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | udt_schema (name 19) | udt_name (name 19)
+row: e | USER-DEFINED | ormc3 | mood
+row: c | USER-DEFINED | ormc3 | pair
+row: ea | ARRAY | ormc3 | _mood
+row: ca | ARRAY | ormc3 | _pair
+row: d | USER-DEFINED | ormc3 | mood
+row: i | integer | pg_catalog | int4
+row: ia | ARRAY | ormc3 | _di
+tag: SELECT 7
+
+=== #40 (line 41)
+drop schema ormc3 cascade;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP SCHEMA

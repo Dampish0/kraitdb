@@ -1572,7 +1572,7 @@ impl Engine {
                 let plan = self.bind_insert(&s)?;
                 Prepared::Insert(s,plan)
             }
-            Statement::Update(s) if current_of::named(&s.filter).is_none() => {
+            Statement::Update(s) if current_of::named(&s.filter).is_none() && !crate::sets_convalidated(&s) => {
                 let (filter,values) = self.bind_update(&s)?;
                 Prepared::Update(s,filter,values)
             }

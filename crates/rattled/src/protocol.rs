@@ -139,6 +139,7 @@ struct Prepared {
     text: String,
     statement: Option<Statement>,
     desc: Description,
+    runs: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Prepared {
@@ -150,7 +151,10 @@ impl Prepared {
             _ => false,
         };
         if !same {
-            return Err(SqlError::new("0A000", String::from("cached plan must not change result type")));
+            let mut e = SqlError::new("0A000", String::from("cached plan must not change result type"));
+            // Rails and JDBC drop their statement by this field alone.
+            e.object_mut().routine = "RevalidateCachedQuery".to_string();
+            return Err(e);
         }
         Ok(())
     }
@@ -372,7 +376,7 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    fn prepare(&mut self, name: String, statement: Option<Statement>, types: &[u32]) -> Result<(), SqlError> {
+    fn prepare(&mut self, name: String, statement: Option<Statement>, types: &[u32], from_sql: bool) -> Result<(), SqlError> {
         if !name.is_empty() && self.statements.contains_key(&name) {
             return Err(SqlError::new("42P05", format!("prepared statement \"{}\" already exists", name)));
         }
@@ -388,7 +392,12 @@ impl<'a> Session<'a> {
             }
             None => Description { parameters: types.to_vec(), columns: None },
         };
-        self.statements.insert(name, Arc::new(Prepared { text: self.text.clone(), statement, desc }));
+        let runs: Arc<std::sync::atomic::AtomicU64> = Default::default();
+        self.batch.statements().insert(&name, engine::PreparedRow { statement: self.text.clone(),
+            prepared: engine::micros().unwrap_or(0), parameters: desc.parameters.clone(),
+            results: desc.columns.as_ref().map(|c| c.iter().map(|c| c.type_oid).collect()),
+            from_sql, runs: Arc::clone(&runs) });
+        self.statements.insert(name, Arc::new(Prepared { text: self.text.clone(), statement, desc, runs }));
         Ok(())
     }
 
@@ -554,15 +563,17 @@ impl<'a> Session<'a> {
             }
             Statement::Prepare(name, types, inner) => {
                 let oids = self.batch.parameter_oids(types)?;
-                self.prepare(name.clone(), Some((**inner).clone()), &oids)?;
+                self.prepare(name.clone(), Some((**inner).clone()), &oids, true)?;
                 "PREPARE"
             }
             Statement::Deallocate(name) => {
                 if let Some(id) = name {
                     self.statements.remove(id).ok_or_else(|| absent(id))?;
+                    self.batch.statements().remove(id);
                     "DEALLOCATE"
                 } else {
                     self.statements.retain(|name, _| name.is_empty());
+                    self.batch.statements().clear();
                     "DEALLOCATE ALL"
                 }
             }
@@ -575,6 +586,7 @@ impl<'a> Session<'a> {
                 // part of the session that is already gone. Ends the portals.
                 self.finish(stream,true,out)?;
                 self.statements.retain(|name, _| name.is_empty());
+                self.batch.statements().clear();
                 return Ok(result);
             }
             // Plans of a prepared statement: of its execution with these values.
@@ -592,6 +604,7 @@ impl<'a> Session<'a> {
             }
             Statement::Execute(id, args) => {
                 let (p, sql) = self.executed(id, args, source)?;
+                p.runs.fetch_add(1,Ordering::Relaxed);
                 let oids = &p.desc.parameters;
                 let inner = p.statement.as_ref().ok_or_else(|| absent(id))?;
                 if matches!(inner, Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly | Statement::BeginReadWrite | Statement::Commit | Statement::Rollback | Statement::Chain(_)) {
@@ -809,7 +822,7 @@ impl<'a> Session<'a> {
                 if stmts.len() > 1 {
                     return Err(SqlError::new("42601", String::from("cannot insert multiple commands into a prepared statement")).into());
                 }
-                self.prepare(name, stmts.pop(), &types)?;
+                self.prepare(name, stmts.pop(), &types, false)?;
                 wire::put_empty(out, b'1');
             }
             Frontend::Bind(b) => {
@@ -839,6 +852,7 @@ impl<'a> Session<'a> {
                 if let Some(stmt) = &prepared.statement {
                     if p.result.is_none() {
                         let params = (prepared.desc.parameters.as_slice(), std::mem::take(&mut p.values));
+                        prepared.runs.fetch_add(1,Ordering::Relaxed);
                         self.batch.capture_portal = limit > 0;
                         let result = self.run(stream, out, stmt, &prepared.text, Some(params));
                         self.batch.capture_portal = false;
@@ -859,7 +873,7 @@ impl<'a> Session<'a> {
                 if keep { self.portals.insert(name, p); }
             }
             Frontend::Close(statement, name) => {
-                if statement { self.statements.remove(&name); }
+                if statement { self.statements.remove(&name); self.batch.statements().remove(&name); }
                 else if self.portals.remove(&name).is_none() { self.batch.cursors().close(&name); }
                 wire::put_empty(out, b'3');
             }

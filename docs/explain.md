@@ -33,6 +33,11 @@ them in the conditions.
 statement it runs: in a read-only transaction a change fails with 25006. A
 query under `ANALYZE` stays on the concurrent read path.
 
+A set operation shows `Append` with the plan of every arm below it, under
+`HashAggregate` (UNION) or `HashSetOp Intersect|Except`; EXPLAIN ANALYZE adds
+the rows of each arm. There are no `Subquery Scan` nodes around the arms, and
+arms have no times.
+
 ## Differences from PostgreSQL
 
 - There are no cost estimates. Every plan prints as with `COSTS OFF`.
