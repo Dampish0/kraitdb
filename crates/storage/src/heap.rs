@@ -1,9 +1,9 @@
 //! A single heap relation. Share one Heap between sessions. Writers serialize
 //! on its hints mutex. The buffer pool protects individual pages for readers.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use types::SqlError;
+use crate::free_space::FreeSpace;
 use crate::{heap_page, internal, page, BufferPool, Page, PageOp, WriteGuard};
 
 pub type Tid = (u32, u16);
@@ -31,22 +31,31 @@ pub struct Heap {
     hints: Mutex<Hints>,
 }
 
+/// How many pages one insert that finds no room looks at to learn their
+/// room, before it extends the file.
+const SWEEP: u32 = 64;
+
 struct Hints {
     last: Option<u32>,
-    space: BTreeMap<u32, usize>,
+    free: FreeSpace,
+    /// The pages below this were looked at since the heap was opened. Those
+    /// that an edit changed are known whether below it or not.
+    surveyed: u32,
 }
 
 impl Hints {
     fn remember(&mut self, n: u32, space: Option<usize>) {
-        self.space.remove(&n);
-        if let Some(size) = space {
-            if self.space.len() >= 64 {
-                if let Some(old) = self.space.keys().next().copied() {
-                    self.space.remove(&old);
-                }
-            }
-            self.space.insert(n, size);
-        }
+        let room = space.unwrap_or(0).min(heap_page::MAX_TUPLE_SIZE);
+        self.free.set(n, u16::try_from(room).unwrap_or(0));
+    }
+}
+
+/// What a page can still take.
+fn room(p: &Page) -> Result<Option<usize>, SqlError> {
+    match page::header(p)?.page_type {
+        page::FREE => Ok(Some(heap_page::MAX_TUPLE_SIZE)),
+        page::HEAP => heap_page::capacity(p),
+        _ => Ok(None),
     }
 }
 
@@ -94,7 +103,7 @@ fn absent() -> SqlError {
 impl Heap {
     /// The relation must already have been created or opened in pool.files().
     pub fn new(pool: Arc<BufferPool>, rel: u32) -> Heap {
-        Heap { pool, rel, hints: Mutex::new(Hints { last: None, space: BTreeMap::new() }) }
+        Heap { pool, rel, hints: Mutex::new(Hints { last: None, free: FreeSpace::new(), surveyed: 0 }) }
     }
 
     fn change(&self, n: u32) -> Result<Change<'_>, SqlError> {
@@ -141,26 +150,53 @@ impl Heap {
         Ok(Some((c, slot)))
     }
 
+    /// Read a page and note its room. A page that fails its checksum takes
+    /// nothing: the scan that reads it reports it.
+    fn look(&self, n: u32, hints: &mut Hints) -> Result<usize, SqlError> {
+        let found = self.pool.pin_read(self.rel, n).and_then(|g| room(g.page()?));
+        let space = match found {
+            Ok(space) => space,
+            Err(e) if e.code == "XX001" => None,
+            Err(e) => return Err(e),
+        };
+        hints.remember(n, space);
+        Ok(space.unwrap_or(0))
+    }
+
+    /// The last page used, the last of the file, then the lowest page known
+    /// to have room. After a restart nothing is known, so a few more pages
+    /// are looked at each time before the file grows.
     fn place(&self, bytes: &[u8], hints: &mut Hints, skip: Option<u32>)
         -> Result<(Change<'_>, u16), SqlError> {
         let files = self.pool.files();
-        let tail = files.num_pages(self.rel)?.checked_sub(1);
-        let mut candidates = Vec::new();
-        if let Some(n) = hints.last {
-            candidates.push(n);
-        }
-        if let Some(n) = tail {
-            if Some(n) != hints.last {
-                candidates.push(n);
+        let end = files.num_pages(self.rel)?;
+        let tail = end.checked_sub(1).filter(|&n| Some(n) != hints.last);
+        for n in [hints.last, tail] {
+            if let Some(n) = n.filter(|&n| Some(n) != skip) {
+                if let Some(found) = self.try_insert(n, bytes, hints)? {
+                    return Ok(found);
+                }
             }
         }
-        for (&n, &space) in &hints.space {
-            if space >= bytes.len() && Some(n) != tail && Some(n) != hints.last {
-                candidates.push(n);
-            }
-        }
-        for n in candidates {
+        let need = u16::try_from(bytes.len()).map_err(|_| internal())?;
+        let mut from = 0;
+        while let Some(n) = hints.free.first(need, from) {
+            if n >= end { break; }
             if Some(n) != skip {
+                if let Some(found) = self.try_insert(n, bytes, hints)? {
+                    return Ok(found);
+                }
+            }
+            from = n.saturating_add(1);
+        }
+        let mut left = SWEEP;
+        while left > 0 && hints.surveyed < end {
+            let n = hints.surveyed;
+            hints.surveyed = n.saturating_add(1);
+            // The caller holds the skipped page, and notes its room itself.
+            if Some(n) == skip { continue; }
+            left -= 1;
+            if self.look(n, hints)? >= bytes.len() {
                 if let Some(found) = self.try_insert(n, bytes, hints)? {
                     return Ok(found);
                 }
@@ -168,6 +204,21 @@ impl Heap {
         }
         let n = files.extend(self.rel)?;
         self.try_insert(n, bytes, hints)?.ok_or_else(internal)
+    }
+
+    /// Learn the room of every page, as VACUUM does. Nothing is written.
+    /// `check` runs before each page and may cancel.
+    pub fn survey(&self, check: &mut dyn FnMut() -> Result<(), SqlError>) -> Result<(), SqlError> {
+        let end = self.pool.files().num_pages(self.rel)?;
+        for n in 0..end {
+            check()?;
+            // The hints are locked before a pin, as in an edit.
+            let mut hints = self.hints.lock().map_err(|_| internal())?;
+            self.look(n, &mut hints)?;
+        }
+        let mut hints = self.hints.lock().map_err(|_| internal())?;
+        hints.surveyed = hints.surveyed.max(end);
+        Ok(())
     }
 
     /// Append while pinned and publish the stamped image before returning.
@@ -393,5 +444,37 @@ mod tests {
             Ok(())
         }).unwrap();
         assert!(expected == rows);
+    }
+
+    #[test]
+    fn room_is_found_again() {
+        let path = crate::scratch("room");
+        let wal = Arc::new(TestWal(Mutex::new(0)));
+        let heap = open(&path, true, wal.clone());
+        let mut tids = Vec::new();
+        for i in 0..200u8 {
+            let (tid, _) = heap.insert(&[i; 4000], &mut |_, _, _| wal.append()).unwrap();
+            tids.push(tid);
+        }
+        let pages = heap.pool.files().num_pages(7).unwrap();
+        for &tid in tids.iter().take(150) {
+            heap.delete(tid, &mut |_, _, _| wal.append()).unwrap();
+        }
+        heap.pool.flush_all().unwrap();
+        heap.pool.files().sync(7).unwrap();
+        drop(heap);
+        // Nothing is remembered, and more than one look is needed.
+        let reopened = open(&path, false, wal.clone());
+        for i in 0..150u8 {
+            reopened.insert(&[i; 4000], &mut |_, _, _| wal.append()).unwrap();
+        }
+        assert!(reopened.pool.files().num_pages(7).unwrap() == pages);
+        for &tid in tids.iter().skip(150) {
+            reopened.delete(tid, &mut |_, _, _| wal.append()).unwrap();
+        }
+        drop(reopened);
+        let surveyed = open(&path, false, wal.clone());
+        surveyed.survey(&mut || Ok(())).unwrap();
+        assert!(surveyed.survey(&mut || Err(crate::internal())).is_err());
     }
 }

@@ -13,6 +13,9 @@ pub(super) struct Updatable {
     /// The scanned tables, those that `FOR UPDATE` names if any do.
     pub tables: Vec<u32>,
     pub locked: bool,
+    /// The physical file of each table that a row came from. VACUUM FULL
+    /// replaces it, and the addresses below then mean other rows.
+    pub files: Vec<(u32,Option<u32>)>,
     /// For each row of the cursor, `tableoid` and `ctid` of each table.
     pub rows: Vec<Vec<(Option<String>,Option<String>)>>,
 }
@@ -125,6 +128,10 @@ impl Engine {
                 return Err(state(format!("cursor \"{}\" does not have a FOR UPDATE/SHARE reference to table \"{}\"",name,leaf.name)));
             }
             return Err(not_simple(leaf.name.clone()));
+        }
+        let db = self.tx()?;
+        if found.files.iter().any(|&(rel,file)| matches!((file,db.relation_file(rel)),(Some(a),Some(b)) if a != b)) {
+            return Err(SqlError::new("40001","could not serialize access due to concurrent update".to_string()));
         }
         let mut matched = found.tables.iter().enumerate()
             .filter(|(_,&oid)| leaves.iter().any(|leaf| below(leaf,oid))).map(|(i,_)| i);

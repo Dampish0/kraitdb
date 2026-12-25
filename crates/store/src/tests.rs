@@ -1090,3 +1090,65 @@ fn broken_chains_are_refused() {
     assert!(ok(tx.get(rel, looped)) == None);
     assert!(matches!(tx.delete(rel, looped), Err(e) if e.code == "02000"));
 }
+
+/// A rewrite keeps every row's bytes and its place in the index, and is all
+/// or nothing across an abort and a restart.
+#[test]
+fn rewrite_compacts_or_leaves_all() {
+    let dir = scratch("rewrite");
+    let db = open(&dir);
+    let spec = btree::Spec { name: "idx".to_string(), unique: true,
+        columns: vec![btree::Column { ty: types::Type::Int4, desc: false, nulls_first: false }] };
+    let wide = |n: i32| vec![Value::Int4(n), Value::Text("x".repeat(if n == 7 { 20000 } else { 1000 }))];
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    let index = ok(tx.build_index(spec.clone(), &[]));
+    for n in 0..80 {
+        let tid = ok(tx.insert(rel, &wide(n)));
+        ok(tx.index_edit(index, &[Value::Int4(n)], tid, true));
+    }
+    for (tid, values) in ok(tx.scan(rel)) {
+        if let Some(Value::Int4(n)) = values.first() {
+            if n % 8 != 7 {
+                ok(tx.index_edit(index, &[Value::Int4(*n)], tid, false));
+                ok(tx.delete(rel, tid));
+            }
+        }
+    }
+    ok(tx.commit());
+    let rows = |db: &Store| {
+        let mut tx = ok(db.begin());
+        ok(tx.open_index(index, spec.clone()));
+        ok(tx.check_index(index));
+        let mut found = Vec::new();
+        for (tid, values) in ok(tx.scan(rel)) {
+            let stamp = ok(tx.stamp(rel, tid));
+            found.push((values, stamp));
+        }
+        let size = ok(tx.relation_bytes(rel));
+        ok(tx.abort());
+        (found, size)
+    };
+    let (before, size) = rows(&db);
+    assert!(before.len() == 10);
+    let mut tx = ok(db.begin());
+    ok(tx.rewrite_relation(rel, &[(index, spec.clone())], || Ok(())));
+    ok(tx.abort());
+    assert!(rows(&db) == (before.clone(), size));
+    let mut tx = ok(db.begin());
+    let mut left = 3;
+    assert!(tx.rewrite_relation(rel, &[(index, spec.clone())], || {
+        if left == 0 { return Err(SqlError::new("57014", "cancelled".to_string())); }
+        left -= 1;
+        Ok(())
+    }).is_err());
+    ok(tx.abort());
+    assert!(rows(&db) == (before.clone(), size));
+    let mut tx = ok(db.begin());
+    ok(tx.rewrite_relation(rel, &[(index, spec.clone())], || Ok(())));
+    ok(tx.commit());
+    drop(db);
+    let db = open(&dir);
+    let (after, smaller) = rows(&db);
+    assert!(after == before && smaller < size);
+}

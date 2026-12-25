@@ -357,6 +357,15 @@ def definitions():
          "drop table iso_new.t; drop type iso_new.mood; drop schema iso_new")]
     yield "define/dropped", [("r", "begin"), ("r", make), ("r", row), ("s", other), ("r", drop), ("r", there), ("r", "commit"),
         ("s", there), ("s", "drop table iso_new2")]
+    full = "@wait vacuum full iso_a"
+    for level, begin in [("rc", "begin"), ("rr", RR)]:
+        yield f"vacuum_full/{level}/cursor", [("r", begin), ("r", "declare c cursor for select k,v from iso_a order by k"), ("r", "fetch c"),
+            ("w", full), ("r", "fetch c"), ("r", "commit"), ("w", "@drain"), ("s", "select k,v from iso_a order by k")]
+        yield f"vacuum_full/{level}/write", [("r", begin), ("r", "select k,v from iso_a order by k"), ("w", full),
+            ("r", "update iso_a set v=v+1 where k=1 returning v"), ("r", "rollback"), ("w", "@drain"),
+            ("s", "update iso_a set v=v where k=1 returning v"), ("s", "select k,v from iso_a order by k")]
+    yield "vacuum_full/holds", [("r", "begin"), ("r", "update iso_a set v=v+1 where k=1"), ("w", full), ("r", "commit"), ("w", "@drain"),
+        ("s", "select k,v from iso_a order by k"), ("s", "update iso_a set v=v-1 where k=1")]
     yield "deadlock/names", [("r", patient), ("s", quick), ("r", "begin"), ("s", "begin"), ("r", make), ("s", other),
         ("r", "@wait " + other), ("s", make), ("r", "@drain"), ("s", "rollback"), ("r", "commit"), ("s", there), ("s", drop_both)]
 

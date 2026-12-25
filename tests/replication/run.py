@@ -584,7 +584,7 @@ def longrows():
     def text(i, size):
         return f"(select string_agg(md5(({i}*1000+g)::text), '') from generate_series(1,{size}) g)"
 
-    with cluster() as (a, b, _):
+    with cluster() as (a, b, c):
         a.start()
         with connect(0) as p:
             query(p, "create table t(i int primary key, v text, n int); create index on t(n)")
@@ -601,9 +601,23 @@ def longrows():
                 query(p, (f"update t set v = {text(j + 100, rng.randrange(1, 4000))} where i = {j}",
                           f"update t set v = 'short' where i = {j}", f"update t set n = n + 1 where i = {j}",
                           f"delete from t where i = {j}")[i % 4])
+                if i % 10 == 7:
+                    query(p, "vacuum full t")
                 if i % 8 == 0:
                     b.stop(True)
                     b.start(0)
+            # A backup of a table that moves to new files again and again.
+            with ThreadPoolExecutor(1) as pool:
+                copying = pool.submit(c.backup)
+                moves = 0
+                while not copying.done() or moves < 3:
+                    query(p, "vacuum full t")
+                    moves += 1
+                copying.result()
+            c.start(0)
+            with connect(2) as r:
+                same(p, r)
+            c.stop()
             query(p, f"begin; insert into t values(900, {text(9, 9000)}, 9); rollback")
             query(p, f"insert into t values(901, {text(9, 160000)}, 9)")
             with connect(1) as r:
@@ -632,7 +646,7 @@ def longrows():
         with connect(1) as r:
             assert query(r, "select i, md5(v), n from t order by i").rows == after
         b.stop()
-    print("long rows: base backup, streaming with 5 standby kills, undo, promotion and restart kept every value")
+    print(f"long rows: base backup during {moves} VACUUM FULL, streaming with 5 standby kills, undo, promotion and restart kept every value")
 
 
 def failover():

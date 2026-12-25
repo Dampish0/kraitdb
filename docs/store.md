@@ -105,9 +105,41 @@ A build without long rows opens such a directory and reports the table as
 invalid (XX001) when it reads a head or a part. Directories without long rows
 are unchanged.
 
-There is no free space map that outlives the process, so after a restart the
-pages that deleted parts left empty are reused only as the heap's own hints
-find them.
+No free space map outlives the process. After a restart the heap learns its
+pages' room again as it goes ([storage](storage.md#free-space)).
+
+## VACUUM
+
+Plain `VACUUM` calls `tx.survey_relation`, which reads every page of the heap
+and notes its free room. It writes nothing.
+
+`VACUUM FULL` calls `tx.rewrite_relation(rel, indexes)` (`vacuum.rs`). In one
+transaction, under the engine's exclusion of other writers, it:
+
+1. gives the table's OID a new, empty physical file (the drop and the create
+   of a relation membership, each an ordinary system heap edit);
+2. writes the rows into it in the order of their addresses, long rows split
+   anew, the bytes of each row unchanged, so `xmin` stays. A page is filled in
+   memory and logged once as a redo-only full image, as a database copy does;
+3. for each index, reads its (key, address) pairs in order, maps each address
+   to the row's new one and builds a new tree into a new file under the
+   index's OID. An entry without a row stops the command with `XX002`.
+
+No record type, page type or file format is new. Before the commit record the
+old files are untouched: a rollback, or recovery after a kill, restores the old
+membership and removes the new files. After it the new files hold everything
+(the images are in the WAL ahead of the commit, and the directory is synced),
+and the old files go, at the latest at the next start. A standby or a restored
+base backup replays the same records as for any create and drop. The snapshot
+image names rows by address, so the commit drops the relation and its indexes
+from it and reads the new files. An older image that a reader still holds is
+kept, as it names no file. The commit counts as a definition change, so
+`VACUUM FULL` waits for the open transactions. Beyond that a transaction with
+an older snapshot cannot write at an old address, and a cursor remembers which
+files its rows came from: both give `40001`.
+
+The new files are written before the old ones go, so the command needs room
+for both, plus the WAL, and memory for one entry per row and per index entry.
 
 System heap 1 stores a tag and u32 key followed by bytes. Tag 0 registers
 a live relation with an empty value. Tag 1 holds opaque engine metadata.
