@@ -302,7 +302,10 @@ impl Engine {
     }
 
     fn resolve_call(&self, name:&str, args:&[Bound]) -> bool {
-        if name.contains('\0') { return true; }
+        if let (Some(space),local) = crate::extension_schemas::split(name) {
+            // An extension's function, unless the user has one of that name there.
+            return self.extension_shadowed(space,local) || !self.extension_function_in(space,local).unwrap_or(true);
+        }
         if !self.objects.functions.values().any(|f| f.name==name) { return false; }
         // Only a routine of the user's own types goes past a built-in aggregate.
         if self.has_aggregate(name) && aggregates::builtin_aggregate(name) && !self.takes_aggregate(name,args) {

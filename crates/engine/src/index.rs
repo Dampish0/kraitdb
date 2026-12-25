@@ -440,6 +440,7 @@ impl Engine {
             }
             self.user_range_method(&spec,&columns)?;
             let resolved = methods::resolve(&spec,&columns,&declared,false,!extra.include.is_empty(),self.class_extensions())?;
+            if let Some(a) = &resolved { self.classes_reached(&spec,a)?; }
             if resolved.is_none() { parameters::class_parameters(&spec)?; }
             if let Some(a) = &resolved { methods::check_enums(self,&spec,a,&columns)?; }
             extra.classes = self.btree_classes(&spec,&columns)?;
@@ -602,6 +603,7 @@ impl Engine {
         if let Some(spec) = s.access.as_ref().filter(|a| !btree_only(a)) {
             self.user_range_method(spec,&columns)?;
             let resolved = methods::resolve(spec,&columns,&declared,s.unique || s.nulls_equal,!s.include.is_empty(),self.class_extensions())?;
+            if let Some(a) = &resolved { self.classes_reached(spec,a)?; }
             if let Some(a) = &resolved { methods::check_enums(self,spec,a,&columns)?; }
             extra.access = resolved.map(std::sync::Arc::new);
             extra.classes = self.btree_classes(spec,&columns)?;

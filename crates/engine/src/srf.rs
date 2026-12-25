@@ -33,6 +33,7 @@ pub fn has_outputs(name: &str) -> bool {
 pub(super) fn row_kind(parts: &[(Function,usize)]) -> join::RowKind {
     match parts {
         [(f,n)] => match f.name.as_str() {
+            name if crate::tablefunc::is_call(name) => crate::tablefunc::row_kind(name).unwrap_or(join::RowKind::Record),
             "json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset" => join::RowKind::Record,
             name if name.starts_with("#json table") => join::RowKind::Record,
             "json_populate_record" | "jsonb_populate_record" | "json_populate_recordset" | "jsonb_populate_recordset" =>
@@ -68,6 +69,19 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, de
         return record_function(db,&mut b,name,values,definitions,alias,expr.position);
     }
     let user = db.user_call(name,&values,system)?;
+    let (space,local) = crate::extension_schemas::split(name);
+    let tablefunc = !user && crate::tablefunc::is_name(local);
+    if tablefunc && db.extension_reached(crate::tablefunc::NAME,space) {
+        if let Some(s) = space { db.extension_function_in(s,local).map_err(|e| e.or_at(expr.position))?; }
+        if let Some(found) = crate::tablefunc::find(local,&values) {
+            return crate::tablefunc::from_item(db,&mut b,found,values,definitions,alias,expr.position);
+        }
+    }
+    // Without its extension, or a signature that fits, the name is unknown,
+    // whatever follows it.
+    if tablefunc {
+        b.bind(expr)?;
+    }
     if let Some((first,_)) = definitions.first().filter(|_| !user) {
         let message = if matches!(name.as_str(),"json_each" | "jsonb_each" | "json_each_text" | "jsonb_each_text") {
             "a column definition list is redundant for a function with OUT parameters"
@@ -127,6 +141,12 @@ fn record_function(db: &Engine,b: &mut Binder,name: &str,values: Vec<Bound>,defi
 pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,pos: usize)
     -> Result<(Function,Vec<join::Slot>),SqlError> {
     use Type::*;
+    // hstore's set functions may be written with their schema.
+    let (space,name) = match crate::extension_schemas::split(name) {
+        (Some(s),local) if crate::hstore_ext::SETS.contains(&local)
+            && b.engine.map_or(false,|db| db.extension_function_in(s,local).unwrap_or(false)) => (Some(s),local),
+        _ => (None,name),
+    };
     let n = values.len();
     let first = values.first().map_or(Unknown,|a| a.ty);
     let json = if name.starts_with("jsonb") { Jsonb } else { Json };
@@ -166,9 +186,9 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         ("jsonb_object_keys" | "json_object_keys",1) => (vec![json],vec![(alias,Text)]),
         ("jsonb_array_elements" | "jsonb_array_elements_text" | "json_array_elements" | "json_array_elements_text",1) =>
             (vec![json],vec![("value",result)]),
-        ("skeys" | "svals",1) if b.engine.map_or(true,|db| db.extension_installed("hstore")) =>
+        ("skeys" | "svals",1) if b.engine.map_or(true,|db| db.extension_reached("hstore",space)) =>
             (vec![Hstore],vec![(alias,Text)]),
-        ("each",1) if b.engine.map_or(true,|db| db.extension_installed("hstore")) =>
+        ("each",1) if b.engine.map_or(true,|db| db.extension_reached("hstore",space)) =>
             (vec![Hstore],vec![("key",Text),("value",Text)]),
         ("jsonb_path_query",2..=4) =>
             (vec![Jsonb,JsonPath,Jsonb,Bool],vec![(alias,Jsonb)]),
@@ -234,7 +254,7 @@ impl Function {
     }
 
     pub fn can_call(&self) -> bool {
-        self.user.is_some() || self.args.iter().any(Bound::can_call)
+        self.user.is_some() || crate::tablefunc::runs_queries(&self.name) || self.args.iter().any(Bound::can_call)
     }
 
     pub fn rows(&self, engine: &Execution, outer: &[Value], finished: &[Value]) -> Result<Vec<Row>,SqlError> {
@@ -278,6 +298,8 @@ impl Function {
         let name = self.name.as_str();
         let text = |s: Option<String>| s.map(Text).unwrap_or(Null);
         let rows: Vec<Row> = match (name,args.as_slice()) {
+            // These give records themselves where one is wanted.
+            (_,_) if crate::tablefunc::is_call(name) => return crate::tablefunc::rows(db,self,&args),
             ("aclexplode",[Array(_,a)]) => grants::explode(db,a)?,
             // Both give no rows for a table that has nothing to do with partitions.
             ("pg_partition_ancestors",[Int8(n)]) => db.lineage(u32::try_from(*n).unwrap_or(0)).into_iter().map(|o| vec![Int8(i64::from(o))]).collect(),

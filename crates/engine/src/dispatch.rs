@@ -164,7 +164,7 @@ impl Engine {
             Statement::DropSequence(_) => "DROP SEQUENCE",
             Statement::Truncate(..) => "TRUNCATE TABLE",
             Statement::Maintenance { vacuum, .. } if standby => if *vacuum { "VACUUM" } else { "ANALYZE" },
-            Statement::Extension { create, .. } => if *create { "CREATE EXTENSION" } else { "DROP EXTENSION" },
+            Statement::Extension { create, alter, .. } => if *alter { "ALTER EXTENSION" } else if *create { "CREATE EXTENSION" } else { "DROP EXTENSION" },
             _ => "",
         })?;
         if matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Insert(_)
@@ -240,7 +240,9 @@ impl Engine {
             Statement::DropSequence(s) => self.drop_sequence(s),
             Statement::Truncate(names, restart, cascade, only) => self.truncate(names,*restart,*cascade,only),
             Statement::Maintenance { vacuum, spec, .. } => self.maintenance(*vacuum, spec),
-            Statement::Extension { create, names, skip, schema, cascade } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
+            Statement::Extension { alter: true, names, schema, version, .. } =>
+                self.alter_extension(names.first().map_or("", |n| n.as_str()), schema.as_deref(), version.as_deref()),
+            Statement::Extension { create, names, skip, schema, cascade, .. } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
             Statement::Discard(what) => self.discard(*what),
             Statement::Listen(_) | Statement::Unlisten(_) | Statement::Notify(..) => self.listen_command(statement),
             Statement::DeclareCursor(d) => self.declare_cursor(d),

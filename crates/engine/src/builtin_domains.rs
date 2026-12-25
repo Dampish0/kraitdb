@@ -287,6 +287,7 @@ impl Engine {
         let raw = n.schema.as_ref().map_or_else(|| n.name.clone(),|s| format!("{}\0{}",s,n.name));
         let own = self.candidates(&raw).unwrap_or_default().into_iter()
             .find(|id| self.objects.functions.get(id).map_or(false,|f| signature::inputs(&f.args) == wanted));
+        let own = own.or_else(|| self.extension_procedure(n.schema.as_deref(),&n.name,&wanted));
         if own.is_some() || n.schema.as_deref().unwrap_or("pg_catalog") != "pg_catalog" { return own; }
         metadata::PROCS.lines().find_map(|line| {
             let mut f = line.split('|');

@@ -83,7 +83,7 @@ impl Engine {
     /// A stored check, bound to evaluate it. Only the database knows a range
     /// type's constructor.
     pub(super) fn bound_check(&self,t: &Table,expr: &sql::Expr) -> Result<Bound,SqlError> {
-        check(t,expr,None).or_else(|e| if e.code == "42883" { check(t,expr,Some(self)) } else { Err(e) })
+        check(t,expr,None).or_else(|e| if e.code == "42883" { self.as_stored(|| check(t,expr,Some(self))) } else { Err(e) })
     }
 
     pub(super) fn add_rule(&mut self, t: &mut Table, spec: &Constraint, invalid: bool) -> Result<(),SqlError> {

@@ -878,6 +878,15 @@ pub fn parse_place(row: Option<&str>, name: &str, path: &str, value: &str) -> Re
 /// Like `parse`, for a session connected to `catalog`: a three-part name
 /// whose first part is that database resolves as `schema.name`.
 pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
+    Ok(located(src, catalog)?.into_iter().map(|(_, s)| s).collect())
+}
+
+/// As `parse`, each statement with the offset of its first word.
+pub fn parse_located(src: &str) -> Result<Vec<(usize, Statement)>, SqlError> {
+    located(src, None)
+}
+
+fn located<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<(usize, Statement)>, SqlError> {
     let tokens = tokenize(src)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
     let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0, untyped: false };
@@ -890,10 +899,11 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
         parser.cte_count = 0;
         parser.branches = 0;
         parser.system_columns = parser.names_system_columns();
+        let start = parser.tokens.get(parser.pos).map_or(src.len(), |t| t.start);
         let statement = parser.statement()?;
         let mut statement = parser.apply_into(statement)?;
         if let Statement::DeclareCursor(c) = &mut statement { c.source = src.to_string(); }
-        statements.push(statement);
+        statements.push((start, statement));
         if !parser.eat(&TokenKind::Semicolon) && !parser.at_eof() {
             return Err(parser.unexpected());
         }

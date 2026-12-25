@@ -44,9 +44,14 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::LParen)?;
                 let mut columns = Vec::new();
                 let mut opclasses = Vec::new();
+                let mut class_schemas = Vec::new();
                 let mut parameters = Vec::new();
                 loop {
                     let col = self.index_key()?;
+                    class_schemas.push(match &self.peek().kind {
+                        TokenKind::Word { text, .. } if self.peek_n(1).kind == TokenKind::Dot => Some(text.clone()),
+                        _ => None,
+                    });
                     let class = self.opclass()?;
                     parameters.push(self.opclass_parameters(&class)?);
                     opclasses.push(class);
@@ -65,7 +70,7 @@ impl<'a> Parser<'a> {
                 self.tablespace()?;
                 let predicate = self.where_clause()?;
                 let access = if method == "btree" && options.is_empty() && opclasses.iter().all(Option::is_none) { None }
-                    else { Some(Box::new(Access { method, opclasses, parameters, options, ..Access::default() })) };
+                    else { Some(Box::new(Access { method, opclasses, class_schemas, parameters, options, ..Access::default() })) };
                 Ok(Statement::CreateIndex(CreateIndex { only, concurrently, name, table, unique, if_not_exists, columns, include, predicate, nulls_equal, fillfactor, access }))
             }
             Some("table") => self.table_statement(false),
@@ -102,6 +107,7 @@ impl<'a> Parser<'a> {
     /// `skip` becomes true for `IF EXISTS`.
     fn alter_statement(&mut self, skip: &mut bool) -> Result<Statement, SqlError> {
         let at = self.bump().start;
+        if self.is_kw("extension") { return self.alter_extension(); }
         if self.eat_kw("statistics") { return self.alter_statistics(); }
         if self.eat_kw("schema") {
             let name = self.col_id()?.name;
@@ -382,7 +388,28 @@ impl<'a> Parser<'a> {
             cascade = self.eat_kw("cascade");
             if !cascade { self.eat_kw("restrict"); }
         }
-        Ok(Statement::Extension { create, names, skip, schema, cascade })
+        Ok(Statement::Extension { create, names, skip, schema, cascade, alter: false, version: None })
+    }
+
+    /// `ALTER EXTENSION name { SET SCHEMA s | UPDATE [TO v] }`, after `ALTER`.
+    pub(super) fn alter_extension(&mut self) -> Result<Statement, SqlError> {
+        self.bump();
+        let names = vec![self.col_id()?.name];
+        let mut schema = None;
+        let mut version = None;
+        if self.eat_kw("set") {
+            self.expect_kw("schema")?;
+            schema = Some(self.col_id()?.name);
+        } else {
+            self.expect_kw("update")?;
+            if self.eat_kw("to") {
+                version = Some(match &self.peek().kind {
+                    TokenKind::String(v) => { let v = v.clone(); self.bump(); v }
+                    _ => self.col_id()?.name,
+                });
+            }
+        }
+        Ok(Statement::Extension { create: false, names, skip: false, schema, cascade: false, alter: true, version })
     }
 
     pub(super) fn drop(&mut self) -> Result<Statement, SqlError> {

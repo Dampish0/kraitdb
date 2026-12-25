@@ -377,6 +377,5 @@ two-argument `ts_rewrite`. The `fts_*` e2e cases are recorded from PostgreSQL 17
 ## Extensions
 
 [Extensions](extensions.md#differences-from-postgresql) lists what each
-built-in extension provides and where it differs: objects live in `public`
-only, pgcrypto has no OpenPGP, DES or Blowfish ciphers, and pg_trgm has no
-GiST class.
+built-in extension provides and where it differs: pgcrypto has no OpenPGP, DES or Blowfish ciphers, and pg_trgm's
+`gist_trgm_ops` orders no results by distance.

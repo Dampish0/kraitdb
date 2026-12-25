@@ -26,6 +26,10 @@ impl Binder<'_> {
         let qualified = symbol.contains('.');
         let Some(db) = self.engine else { return Ok(None); };
         if db.objects.operators.is_empty() && !qualified { return Ok(None); }
+        let member = db.extension_type_operator(symbol, left.map(|b| b.ty), right.ty).is_some();
+        if qualified && (member || db.extension_operator(symbol)) && db.visible_operators(symbol, left.is_some()).map_or(true, |l| l.is_empty()) {
+            return Ok(None);
+        }
         let list = db.visible_operators(symbol, left.is_some()).map_err(|e| e.or_at(at))?;
         if list.is_empty() {
             return if qualified { Err(missing(db, symbol, left, right, at)) } else { Ok(None) };
@@ -65,6 +69,7 @@ impl Binder<'_> {
             if ok { fits.push(id); }
         }
         match fits.as_slice() {
+            [] if member => Ok(None),
             [] if qualified || own => Err(missing(db, symbol, left, right, at)),
             [] => Ok(None),
             [id] => self.operator_apply(*id, left, right, at).map(Some),

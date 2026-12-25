@@ -66,7 +66,9 @@ pub enum Statement {
     Sequence { name: QualifiedName, alter: bool, missing_ok: bool, options: SequenceOptions },
     DropSequence(DropTable),
     /// `CREATE EXTENSION` (`create`) or `DROP EXTENSION`; schema is the SCHEMA clause.
-    Extension { create: bool, names: Vec<String>, skip: bool, schema: Option<String>, cascade: bool },
+    Extension { create: bool, names: Vec<String>, skip: bool, schema: Option<String>, cascade: bool,
+        /// ALTER EXTENSION: with `schema`, SET SCHEMA; without it, UPDATE, to `version` if given.
+        alter: bool, version: Option<String> },
     Maintenance { vacuum: bool, table: Option<QualifiedName>, spec: Box<Maintain> },
     Prepare(String, Vec<TypeName>, Box<Statement>),
     Execute(String, Vec<Expr>),
@@ -493,6 +495,8 @@ pub struct Access {
     pub method: String,
     /// Operator class per key column, if written.
     pub opclasses: Vec<Option<String>>,
+    /// The schema each was written with, which only an extension's needs.
+    pub class_schemas: Vec<Option<String>>,
     /// The `(name = value, ...)` after each written operator class.
     pub parameters: Vec<Vec<(String, String)>>,
     /// Exclusion operator per key column (empty for CREATE INDEX).

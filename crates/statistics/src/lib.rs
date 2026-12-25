@@ -20,6 +20,9 @@ pub const RELATION: u8 = 245;
 pub const TARGET: u8 = 246;
 /// One installed extension: name and version (`CREATE EXTENSION`).
 pub const EXTENSION: u8 = 247;
+/// The schema of an installed extension that is not in `public`. An older
+/// server does not know the tag, and so refuses the directory.
+pub const PLACED: u8 = 159;
 const VERSION: u8 = 1;
 /// A heap tuple holds at most 8160 bytes; leave room for the tuple header.
 pub const LIMIT: usize = 7600;
@@ -72,6 +75,8 @@ pub struct Statistics {
     pub targets: Arc<BTreeMap<(u32, String), (u32, i32)>>,
     /// Installed extensions: name to (catalog key, version).
     pub extensions: Arc<BTreeMap<String, (u32, String)>>,
+    /// Extensions outside `public`: name to (catalog key, schema OID).
+    pub placed: Arc<BTreeMap<String, (u32, u32)>>,
 }
 
 struct Writer(Vec<u8>);
@@ -234,6 +239,13 @@ pub fn encode_extension(name: &str, version: &str) -> Result<Vec<u8>, SqlError> 
     Ok(w.0)
 }
 
+pub fn encode_placed(name: &str, schema: u32) -> Result<Vec<u8>, SqlError> {
+    let mut w = Writer(vec![PLACED, VERSION]);
+    w.text(name)?;
+    w.word(schema);
+    Ok(w.0)
+}
+
 impl Statistics {
     /// Reads one catalog record; `false` if it is not a statistics record.
     pub fn load(&mut self, id: u32, bytes: &[u8]) -> Result<bool, SqlError> {
@@ -264,6 +276,15 @@ impl Statistics {
                 let version = r.text()?;
                 if !r.0.is_empty() { return Err(invalid()); }
                 Arc::make_mut(&mut self.extensions).insert(name, (id, version));
+            }
+            Some(&PLACED) => {
+                let mut r = Reader(bytes);
+                r.byte()?;
+                if r.byte()? != VERSION { return Err(invalid()); }
+                let name = r.text()?;
+                let schema = r.word()?;
+                if !r.0.is_empty() { return Err(invalid()); }
+                Arc::make_mut(&mut self.placed).insert(name, (id, schema));
             }
             _ => return Ok(false),
         }
