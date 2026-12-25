@@ -52,6 +52,8 @@ pub struct CopyTarget {
     /// option. A column without one has none here.
     marked: Vec<Option<Bound>>,
     filter: Option<Bound>,
+    /// Gives back what the notices about skipped rows take.
+    _memory: crate::memory::Scope,
     pub force_null: Vec<bool>,
     pub force_not_null: Vec<bool>,
     pub columns: Vec<(String, Type)>,
@@ -147,11 +149,16 @@ impl Engine {
         Ok(quoted)
     }
 
-    /// Tells the client about rows that ON_ERROR ignore leaves out.
-    pub fn copy_notice(&self, message: String, context: Option<String>) {
+    /// Tells the client about rows that ON_ERROR ignore leaves out. Each
+    /// counts as memory of the statement, which holds them until it ends.
+    pub fn copy_notice(&self, message: String, context: Option<String>) -> Result<(), SqlError> {
+        if !self.settings.hears("NOTICE") { return Ok(()); }
+        let text = message.len().saturating_add(context.as_ref().map_or(0,|c| c.len()));
+        self.memory.keep(text.saturating_add(std::mem::size_of::<SqlError>()).saturating_add(64))?;
         let mut error = SqlError::new("00000",message);
         error.context = context;
         self.inform(error);
+        Ok(())
     }
 
     pub fn copy_target(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>, spec: &sql::CopyStatement) -> Result<CopyTarget, SqlError> {
@@ -187,7 +194,7 @@ impl Engine {
                 return Err(result.err().unwrap_or_else(refused));
             }
         };
-        Ok(CopyTarget { mark, announced, queued, session, events, defaults, marked, filter, force_null, force_not_null, columns, slots,domains,invalid_field: None })
+        Ok(CopyTarget { mark, announced, queued, session, events, defaults, marked, filter, _memory: crate::memory::scope(&self.memory), force_null, force_not_null, columns, slots,domains,invalid_field: None })
     }
 
     /// Roll back every frame, including writes already evicted from the pool.

@@ -375,7 +375,7 @@ fn rows(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine
     *context = None;
     if skipped != 0 {
         batch.acquire()?.copy_notice(format!("{} {} skipped due to data type incompatibility", skipped,
-            if skipped == 1 { "row was" } else { "rows were" }), None);
+            if skipped == 1 { "row was" } else { "rows were" }), None)?;
     }
     batch.acquire()?.copy_finish(target)?;
     Ok(count)
@@ -409,7 +409,7 @@ fn skip(batch: &mut Batch, spec: &CopyStatement, name: &str, line: usize, column
     if spec.verbose {
         let value = value.map_or_else(|| String::from("null input"), |v| format!("\"{}\"", shown(v)));
         batch.acquire()?.copy_notice(format!("skipping row due to data type incompatibility at line {} for column \"{}\": {}", line, column, value),
-            Some(format!("COPY {}", name)));
+            Some(format!("COPY {}", name)))?;
     }
     Ok(Row::Skipped)
 }
