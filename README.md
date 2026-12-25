@@ -124,9 +124,9 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 | Suite | Result on `main` |
 |---|---|
 | [Compatibility corpus](docs/compat.md) | 3,911 of 3,919 statements match |
-| [End-to-end SQL](tests/e2e) | 22,866 of 22,866 statements pass, including documented deviations |
-| Wire protocol | 242 of 242 transcripts pass |
-| [Isolation](tests/isolation) | 771 of 771 concurrent schedules match |
+| [End-to-end SQL](tests/e2e) | 23,537 of 23,537 statements pass, including documented deviations |
+| Wire protocol | 524 of 524 transcripts pass |
+| [Isolation](tests/isolation) | 781 of 781 concurrent schedules match |
 | [SQLAlchemy 2.1.10](docs/compat.md#orm-test-suites) PostgreSQL dialect, SQL, ORM and engine tests | 33,107 of the 33,110 that PostgreSQL passes |
 | [Django 6.1.4](docs/compat.md#orm-test-suites) full test suite | 14,280 of the 14,293 that PostgreSQL passes |
 | [Prisma 7.10.1](docs/compat.md#orm-test-suites) PostgreSQL tests | 1,237 of the 1,338 that PostgreSQL passes |

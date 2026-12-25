@@ -20,8 +20,7 @@ fn source(v: &Value) -> Result<std::borrow::Cow<'_, str>, SqlError> {
         Value::Text(s) | Value::Bpchar(s) => s.as_str().into(),
         Value::Json(j) => j.as_str().into(),
         Value::Jsonb(j) => j.to_string().into(),
-        Value::Bytea(b) => std::str::from_utf8(b).map_err(|_|
-            SqlError::new("22021", "invalid byte sequence for encoding \"UTF8\"".to_string()))?.into(),
+        Value::Bytea(b) => types::utf8(b)?.into(),
         _ => return Err(scalar::bad()),
     })
 }

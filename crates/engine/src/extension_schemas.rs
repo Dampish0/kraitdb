@@ -22,6 +22,9 @@ pub(crate) fn operator_parts(symbol: &str) -> (Option<&str>, &str) {
     symbol.rsplit_once('.').map_or((None, symbol), |(s, n)| (Some(s), n))
 }
 
+/// The type behind a built-in or extension type's oid, or unknown.
+fn engine_type(oid: u32) -> Type { Type::extended(oid).or_else(|| Type::scalar(oid)).unwrap_or(Type::Unknown) }
+
 /// The extension whose operator `symbol` is over operands of these type oids.
 /// citext's comparisons and patterns and hstore's equality are bound as the
 /// built-in operators, but are the extension's where a schema is written.
@@ -35,7 +38,9 @@ pub(crate) fn member_operator(symbol: &str, left: Option<u32>, right: u32) -> Op
     let ours = |t: u32| (Type::Ltree.oid()..Type::Ltree.oid().saturating_add(6)).contains(&t);
     match symbol {
         "=" | "<>" | "<" | "<=" | ">" | ">=" if both(Type::Ltree.oid()) => Some("ltree"),
-        _ if (ours(left) || ours(right)) && crate::ltree_ext::OPERATORS.contains(&symbol) => Some("ltree"),
+        // `ltree[] || ltree` is the arrays' own operator.
+        _ if (ours(left) || ours(right)) && crate::ltree_ext::OPERATORS.contains(&symbol) =>
+            crate::ltree_ext::signature(symbol, engine_type(left), engine_type(right)).map(|_| "ltree"),
         "=" | "<>" if both(hstore) => Some("hstore"),
         "=" | "<>" | "<" | "<=" | ">" | ">=" if both(citext) => Some("citext"),
         "~" | "~*" | "!~" | "!~*" | "~~" | "~~*" | "!~~" | "!~~*"
@@ -56,11 +61,7 @@ pub(crate) fn operator_types(symbol: &str, left: Option<u32>, right: u32) -> Opt
     let texts = Type::Text.array().oid();
     let (args, result) = match ext {
         "ltree" => {
-            let of = |oid: u32| match oid {
-                16331 | 16333 | 16335 => Type::scalar(oid.saturating_sub(1)).map_or(Type::Unknown, Type::array),
-                _ => Type::scalar(oid).unwrap_or(Type::Unknown),
-            };
-            match crate::ltree_ext::signature(symbol, of(left), of(right)) {
+            match crate::ltree_ext::signature(symbol, engine_type(left), engine_type(right)) {
                 Some((params, ret)) => (params.map(Type::oid), ret.oid()),
                 None => ([Type::Ltree.oid(); 2], bool_),
             }

@@ -39,3 +39,29 @@ fn xml_survives_a_restart() {
     assert!(all(&mut db, "select xmlserialize(content xmlagg(doc order by id) as text) from t") == "<a k=\"1\"/>");
     db.close().unwrap();
 }
+
+/// A column's type is read back from its oid, which the types' own tables must know.
+#[test]
+fn every_array_type_is_known_by_its_oid() {
+    let mut count = 0;
+    for oid in 1..16384 {
+        let Some(t) = types::Type::scalar(oid) else { continue; };
+        count += 1;
+        assert!(oid == 2249 || types::Type::extended(t.array().oid()) == Some(t.array()), "{} has the array {}", oid, t.array().oid());
+    }
+    assert!(count > 50);
+}
+
+#[test]
+fn ltree_arrays_survive_a_restart() {
+    let dir = format!("{}/ltree", std::env::var("TEST_TMPDIR").unwrap());
+    let mut db = Engine::open(&dir, store::Options::default()).unwrap();
+    run(&mut db, "create extension ltree; create table t(a ltree[], b lquery[], c ltxtquery[], d ltree);
+        insert into t values ('{a.b,c}', '{a.*}', '{a & b}', 'x.y')").unwrap();
+    let before = all(&mut db, "select a, b, c, d from t");
+    db.close().unwrap();
+    let mut db = Engine::open(&dir, store::Options::default()).unwrap();
+    assert!(all(&mut db, "select a, b, c, d from t") == before);
+    assert!(before.starts_with("{a.b,c}|"));
+    db.close().unwrap();
+}

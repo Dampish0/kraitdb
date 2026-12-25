@@ -1532,6 +1532,94 @@ Z 49
 N {'S': 'NOTICE', 'C': '00000', 'M': 'drop cascades to 4 other objects', 'D': 'drop cascades to type proto_orm.pos\ndrop cascades to table proto_orm.p\ndrop cascades to table proto_orm.ch\ndrop cascades to table proto_orm.plan'}
 C 44524f5020534348454d4100
 Z 49
+-- parameter unnamed text integer
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: "x"', 'W': "unnamed portal parameter $2 = '...'"}
+Z 49
+-- parameter unnamed empty integer
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: ""', 'W': "unnamed portal parameter $2 = ''"}
+Z 49
+-- parameter unnamed bad utf8
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed binary utf8
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed short integer
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'insufficient data left in message', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed long integer
+1
+E {'S': 'ERROR', 'C': '22P03', 'M': 'incorrect binary data format in bind parameter 2', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed format
+1
+E {'S': 'ERROR', 'C': '22023', 'M': 'unsupported format code: 2', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed jsonb version
+1
+E {'S': 'ERROR', 'C': 'XX000', 'M': 'unsupported jsonb version number 2', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed uuid
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'insufficient data left in message', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed array
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'malformed array literal: "{1"', 'D': 'Unexpected end of input.', 'W': "unnamed portal parameter $2 = '...'"}
+Z 49
+-- parameter unnamed boolean
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'no data left in message', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter p1 text integer
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: "x"', 'W': 'portal "p1" parameter $2 = \'...\''}
+Z 49
+-- parameter p1 empty integer
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: ""', 'W': 'portal "p1" parameter $2 = \'\''}
+Z 49
+-- parameter p1 bad utf8
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 binary utf8
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 short integer
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'insufficient data left in message', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 long integer
+1
+E {'S': 'ERROR', 'C': '22P03', 'M': 'incorrect binary data format in bind parameter 2', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 format
+1
+E {'S': 'ERROR', 'C': '22023', 'M': 'unsupported format code: 2', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 jsonb version
+1
+E {'S': 'ERROR', 'C': 'XX000', 'M': 'unsupported jsonb version number 2', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 uuid
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'insufficient data left in message', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 array
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'malformed array literal: "{1"', 'D': 'Unexpected end of input.', 'W': 'portal "p1" parameter $2 = \'...\''}
+Z 49
+-- parameter p1 boolean
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'no data left in message', 'W': 'portal "p1" parameter $2'}
+Z 49
 -- xml setup
 C 435245415445205441424c4500
 Z 49
@@ -1961,19 +2049,19 @@ Z 49
 C 435245415445205441424c4500
 Z 49
 -- binary types in
-G 010012000100010001000100010001000100010001000100010001000100010001000100010001
+G 0100100001000100010001000100010001000100010001000100010001000100010001
 C 434f5059203200
 Z 49
 -- binary types text
-T [('n', True, 1, 23, 4, -1, 0), ('m', False, 0, 25, -1, -1, 0), ('e', True, 3, 23, 4, -1, 0), ('p', False, 0, 25, -1, -1, 0), ('o', True, 5, 26, 4, -1, 0), ('c', True, 6, 2205, 4, -1, 0), ('s', True, 7, 19, 64, -1, 0), ('os', True, 8, 1028, -1, -1, 0), ('ns', True, 9, 1003, -1, -1, 0), ('v', True, 10, 22, -1, -1, 0), ('r', True, 11, 3904, -1, -1, 0), ('j', True, 12, 3802, -1, -1, 0), ('t', True, 13, 1184, 8, -1, 0), ('q', True, 14, 1700, -1, 393222, 0), ('f', True, 15, 1042, -1, 7, 0), ('y', True, 16, 18, 1, -1, 0), ('l', True, 17, 16, 1, -1, 0), ('i', True, 18, 1186, 16, -1, 0)]
-D 0012000000013100000004676c616400000001340000000628392c6869290000000a343030303030303030300000000870675f636c6173730000000661206e616d650000000c7b333030303030303030307d000000047b61627dffffffff000000055b312c35290000000a7b2261223a205b315d7d0000001d323030302d30312d30322030303a30303a30302e3030303030312b30300000000531322e353000000003616220000000017a00000001740000001833206d6f6e73203220646179732030303a30303a30312e35
-D 0012ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+T [('n', True, 1, 23, 4, -1, 0), ('m', False, 0, 25, -1, -1, 0), ('e', True, 3, 23, 4, -1, 0), ('p', False, 0, 25, -1, -1, 0), ('o', True, 5, 26, 4, -1, 0), ('c', True, 6, 2205, 4, -1, 0), ('s', True, 7, 19, 64, -1, 0), ('os', True, 8, 1028, -1, -1, 0), ('ns', True, 9, 1003, -1, -1, 0), ('r', True, 10, 3904, -1, -1, 0), ('j', True, 11, 3802, -1, -1, 0), ('t', True, 12, 1184, 8, -1, 0), ('q', True, 13, 1700, -1, 393222, 0), ('f', True, 14, 1042, -1, 7, 0), ('l', True, 15, 16, 1, -1, 0), ('i', True, 16, 1186, 16, -1, 0)]
+D 0010000000013100000004676c616400000001340000000628392c6869290000000a343030303030303030300000000870675f636c6173730000000661206e616d650000000c7b333030303030303030307d000000047b61627d000000055b312c35290000000a7b2261223a205b315d7d0000001d323030302d30312d30322030303a30303a30302e3030303030312b30300000000531322e35300000000361622000000001740000001833206d6f6e73203220646179732030303a30303a30312e35
+D 0010ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 C 53454c454354203200
 Z 49
 -- binary types out
-H 010012000100010001000100010001000100010001000100010001000100010001000100010001
-d 5047434f50590aff0d0a0000000000000000000012000000040000000100000004676c616400000004000000040000001a000000020000001700000004000000090000001900000002686900000004ee6b280000000004000004eb0000000661206e616d650000001c00000001000000000000001a000000010000000100000004b2d05e000000001a0000000100000000000000130000000100000001000000026162ffffffff0000001102000000040000000100000004000000050000000b017b2261223a205b315d7d00000008000000141dd760010000000c0002000000000002000c138800000003616220000000017a000000010100000010000000000016e3600000000200000003
-d 0012ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+H 0100100001000100010001000100010001000100010001000100010001000100010001
+d 5047434f50590aff0d0a0000000000000000000010000000040000000100000004676c616400000004000000040000001a000000020000001700000004000000090000001900000002686900000004ee6b280000000004000004eb0000000661206e616d650000001c00000001000000000000001a000000010000000100000004b2d05e000000001a00000001000000000000001300000001000000010000000261620000001102000000040000000100000004000000050000000b017b2261223a205b315d7d00000008000000141dd760010000000c0002000000000002000c138800000003616220000000010100000010000000000016e3600000000200000003
+d 0010ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 d ffff
 c
 C 434f5059203200

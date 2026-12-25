@@ -58,7 +58,7 @@ pub(super) fn frame(stream: &mut TcpStream) -> Result<(u8, Vec<u8>), Failure> {
 
 fn error_notices(out:&mut Vec<u8>,db:&engine::Engine,text:&str) {
     for n in db.error_notices() {
-        if db.settings.hears(n.severity) { wire::put_notice(out,&diagnostic(n.severity,&n.error,text)); }
+        if db.settings.hears(n.severity) { wire::diagnostic(out,b'N',&diagnostic(n.severity,&n.error,text),n.error.context.as_deref()); }
     }
 }
 
@@ -227,6 +227,27 @@ fn builtin_array(element: u32, bytes: &[u8]) -> Result<Value, Failure> {
         Value::Text(s) if s.len() > 63 => Err(SqlError::new("42622", "identifier too long".to_string())),
         other => Ok(other.clone()),
     })?)
+}
+
+/// Names the portal and the parameter that an error is about. PostgreSQL shows
+/// nothing of a text value unless log_parameter_max_length_on_error is set.
+fn placed(mut e: SqlError, portal: &str, i: usize, written: Option<&str>) -> SqlError {
+    let portal = if portal.is_empty() { "unnamed portal".to_string() } else { format!("portal \"{}\"", portal) };
+    let value = match written { None => "", Some("") => " = ''", Some(_) => " = '...'" };
+    let place = format!("{} parameter ${}{}", portal, i.saturating_add(1), value);
+    e.context = Some(match e.context { Some(inner) => format!("{}\n{}", inner, place), None => place });
+    e
+}
+
+/// The error for a binary parameter with fewer or more bytes than its type has.
+fn sized(e: SqlError, oid: u32, bytes: &[u8], format: i16, i: usize) -> SqlError {
+    let width = match oid { 16 => 1usize, 21 => 2, 23 | 26 | 700 => 4, 20 | 701 => 8, 2950 => 16, _ => return e };
+    if format != 1 || e.code != "22P03" { return e; }
+    if bytes.len() > width {
+        return SqlError::new("22P03", format!("incorrect binary data format in bind parameter {}", i.saturating_add(1)));
+    }
+    let what = if width == 1 { "no data" } else { "insufficient data" };
+    SqlError::new("08P01", format!("{} left in message", what))
 }
 
 /// The binary form of an array of `oid`, `reg*` or `name`, the reverse of
@@ -432,14 +453,18 @@ impl<'a> Session<'a> {
                     let format = wire::format_at(&b.formats, i);
                     let converted;
                     let bytes = if encoding::latin1(&self.batch.settings) {
-                        converted = encoding::parameter(oid, format, bytes).map_err(|mut e| {
-                            let portal = if b.portal.is_empty() { "unnamed portal".to_string() } else { format!("portal \"{}\"", b.portal) };
-                            e.context = Some(format!("{} parameter ${}", portal, i.saturating_add(1)));
-                            e
-                        })?;
+                        converted = encoding::parameter(oid, format, bytes).map_err(|e| placed(e, &b.portal, i, None))?;
                         &converted
                     } else { bytes };
-                    parameter(oid, bytes, format, self.batch.settings.clock()?)?
+                    let clock = self.batch.settings.clock()?;
+                    match parameter(oid, bytes, format, clock) {
+                        Ok(value) => value,
+                        Err(Failure::Sql(e)) => {
+                            let written = std::str::from_utf8(bytes).ok().filter(|_| format == 0);
+                            return Err(placed(sized(e, oid, bytes, format, i), &b.portal, i, written).into());
+                        }
+                        Err(e) => return Err(e),
+                    }
                 }
             });
         }

@@ -166,6 +166,15 @@ impl<'a> Parser<'a> {
             Some("like") | Some("ilike") => {
                 let case_insensitive = self.is_kw("ilike");
                 self.bump();
+                if matches!(self.keyword(), Some("any" | "some" | "all")) {
+                    let symbol = match (negated, case_insensitive) {
+                        (false, false) => "~~",
+                        (true, false) => "!~~",
+                        (false, true) => "~~*",
+                        (true, true) => "!~~*",
+                    };
+                    return self.quantified(*operand, BinaryOp::Other(symbol.to_string()), position);
+                }
                 let pattern = Box::new(self.other_expr()?);
                 let escape = if self.eat_kw("escape") { Some(Box::new(self.other_expr()?)) } else { None };
                 ExprKind::Like { operand, pattern, escape, negated, case_insensitive }
@@ -286,6 +295,11 @@ impl<'a> Parser<'a> {
                 _ => return Ok(left),
             };
             let position = self.bump().start;
+            // pg_trgm's `word % ANY (words)`.
+            if op == BinaryOp::Mod && matches!(self.keyword(), Some("any" | "some" | "all")) {
+                left = self.quantified(left, op, position)?;
+                continue;
+            }
             let right = self.power()?;
             left = self.binary(op, left, right, position)?;
         }
@@ -814,6 +828,7 @@ impl<'a> Parser<'a> {
             written_builtin(&mut call);
             return Ok(call);
         }
+        if let Some(call) = self.catalog_call(&text, position)? { return Ok(call); }
 
         // A column reference.
         if !quoted && is_type_func_keyword(&text) {
@@ -833,6 +848,29 @@ impl<'a> Parser<'a> {
             name = self.column_label()?;
         }
         self.node(ExprKind::Column { table: Some(parts.join("\0")), name }, position)
+    }
+
+    /// A call of `database.schema.name`, or `None` if the name isn't that long.
+    fn catalog_call(&mut self, database: &str, position: usize) -> Result<Option<Expr>, SqlError> {
+        let mut dots = 0usize;
+        while self.peek_n(dots.saturating_mul(2).saturating_add(1)).kind == TokenKind::Dot { dots = dots.saturating_add(1); }
+        if dots < 2 || self.peek_n(dots.saturating_mul(2).saturating_add(1)).kind != TokenKind::LParen { return Ok(None); }
+        self.bump();
+        let mut parts = Vec::new();
+        for _ in 0..dots {
+            self.bump();
+            parts.push(self.label()?);
+        }
+        let ([schema, name], true) = (parts.as_slice(), dots == 2) else {
+            return Err(SqlError::at("42601", format!("improper qualified name (too many dotted names): {}.{}", database, parts.join(".")), position));
+        };
+        if self.catalog != Some(database) {
+            return Err(SqlError::at("0A000", format!("cross-database references are not implemented: {}.{}.{}", database, schema, name), position));
+        }
+        if schema != "pg_catalog" { return self.function_call(format!("{}\0{}", schema, name), position).map(Some); }
+        let mut call = self.function_call(name.to_string(), position)?;
+        written_builtin(&mut call);
+        Ok(Some(call))
     }
 
     /// The part of a column reference after a dot.

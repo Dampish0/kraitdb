@@ -737,6 +737,13 @@ impl Engine {
     }
 }
 
+/// The OIDs of all functions that extensions bring, installed or not.
+fn routine_oids() -> impl Iterator<Item = u32> {
+    (crate::tablefunc::FIRST_OID..).take(crate::tablefunc::routines().len())
+        .chain(numbered().map(|f| f.0))
+        .chain(system::type_io::OIDS)
+}
+
 impl Engine {
     /// pg_available_extensions and pg_available_extension_versions.
     pub(super) fn available_extension_rows(&self, rows: &mut system::Rows) {
@@ -867,13 +874,14 @@ impl crate::Engine {
 
     /// The extension function that `regprocedure` reads in `name(types)`.
     pub(crate) fn extension_procedure(&self, space: Option<&str>, name: &str, wanted: &[u32]) -> Option<u32> {
-        let count = |n: usize| u32::try_from(n).ok();
-        let table = count(crate::tablefunc::routines().len())?;
-        (crate::tablefunc::FIRST_OID..).take(usize::try_from(table).ok()?)
-            .chain(numbered().map(|f| f.0))
-            .chain(system::type_io::OIDS)
-            .find(|&oid| self.extension_routine(oid).is_some_and(|(ext, own, args)|
+        routine_oids().find(|&oid| self.extension_routine(oid).is_some_and(|(ext, own, args)|
                 own == name && args == wanted && self.extension_reached(ext, space)))
+    }
+
+    /// The extension functions that `regproc` finds under this name.
+    pub(crate) fn extension_named(&self, space: Option<&str>, name: &str) -> Vec<u32> {
+        routine_oids().filter(|&oid| self.extension_routine(oid).is_some_and(|(ext, own, _)|
+            own == name && self.extension_reached(ext, space))).collect()
     }
 
     /// The installed extension function a call with these argument types

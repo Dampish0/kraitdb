@@ -1,0 +1,27 @@
+-- LIKE, ILIKE and other operators with ANY, SOME and ALL, with literals of unknown type and in views; calls named with the database.
+DROP VIEW IF EXISTS la_v; DROP TABLE IF EXISTS la_t; DROP EXTENSION IF EXISTS citext CASCADE; DROP EXTENSION IF EXISTS ltree CASCADE;
+CREATE EXTENSION citext; CREATE EXTENSION ltree;
+SELECT 'a' LIKE ANY ('{a,b}') AS a, 'a' NOT LIKE ALL ('{a,b}') AS b, 'A' ILIKE SOME (ARRAY['a','b']) AS c, 'a' NOT ILIKE ANY (SELECT 'b') AS d, 'ab' LIKE ALL (ARRAY['a%','%b']) AS e, NULL LIKE ANY ('{a}') AS f, 'a' LIKE ANY ('{x,NULL}') AS g;
+SELECT 'a' ~ ANY ('{a,b}') AS a, 'a' !~ ALL (ARRAY['b']) AS b, 'A' ~* ANY ('{a}') AS c, '{"a":1}'::jsonb ? ANY ('{a,b}') AS d;
+SELECT 1 LIKE ANY ('{a}');
+SELECT 1 ~ ANY ('{a}');
+SELECT 5 % ANY ('{1}');
+CREATE EXTENSION pg_trgm; SELECT 'word' % ANY ('{words,x}') AS a, 'word' % ALL (ARRAY['words','x']) AS b; DROP EXTENSION pg_trgm;
+SELECT 'a' LIKE ANY ('a');
+SELECT 'a' LIKE ANY ('{a}') ESCAPE 'x';
+SELECT 1 NOT LIKE ALL (SELECT 'a');
+CREATE TABLE la_t(id int, c citext, p ltree, v varchar(5), n name, cs citext[], ps ltree[]);
+INSERT INTO la_t VALUES (1, 'Ab', 'a.b', 'ab', 'ab', '{A}', '{a.b}'), (2, 'x', 'b', 'x', 'x', '{X}', '{b,c}');
+CREATE VIEW la_v AS SELECT id, c LIKE ANY (ARRAY['a%','b']) AS a, c LIKE ANY ('{a%}') AS b, p ~ ANY ('{a.*,b.c}') AS d, c ~ ANY ('{x}') AS e, v LIKE ANY ('{x}') AS f, v NOT ILIKE ALL (ARRAY['A%']) AS g, 'x' NOT LIKE ALL (SELECT 'b') AS h, array_append(ps, 'a') AS i, coalesce(cs, '{}') AS j, ps || 'q'::ltree AS k FROM la_t;
+SELECT pg_get_viewdef('la_v');
+SELECT id, a, b, d, e, f, g, h FROM la_v ORDER BY id;
+SELECT id FROM la_t WHERE v LIKE ANY ('{a%,z%}') OR p ~ ALL ('{b}') ORDER BY id;
+SELECT 'enum_in'::regproc::text AS a, 'enum_in(cstring,oid)'::regprocedure::text AS b, 'array_in(cstring,oid,integer)'::regprocedure::text AS c, 'citextsend'::regproc::text AS d, 'ltree_in'::regproc::text AS e;
+SELECT pg_get_function_arguments('array_in'::regproc) AS a, pg_get_function_result('array_in'::regproc) AS b, pg_get_function_arguments('xpath(text,xml)'::regprocedure) AS c, pg_get_function_result('enum_out'::regproc) AS d;
+SELECT rattledb.pg_catalog.length('abc');
+SELECT other.public.length('abc');
+SELECT a.b.c.length('abc');
+CREATE VIEW la_w AS SELECT c || v AS a, c < v::text AS b, c LIKE n::text AS d, lower(c) AS e, c IN ('a', v::text) AS f, v = c AS g, c = 'a'::varchar AS h, replace(c, 'a', v::text) AS i, replace(c, 'a', 'b') AS j, c = ANY (ARRAY[v::text, 'b']) AS k, c || 'a' AS l, min(c) OVER () AS m, c::varchar(3) AS o, v::citext AS p, length(c) AS q, coalesce(c, 'x') AS r FROM la_t;
+SELECT pg_get_viewdef('la_w');
+SELECT a, b, d, e, f, g, h, i, j, k, l, o, p::text, q, r::text FROM la_w ORDER BY a;
+DROP VIEW la_w; DROP VIEW la_v; DROP TABLE la_t; DROP EXTENSION citext; DROP EXTENSION ltree;

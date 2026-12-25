@@ -270,6 +270,8 @@ impl Engine {
                 let raw = n.schema.as_ref().map_or_else(|| n.name.clone(),|s| format!("{}\0{}",s,n.name));
                 let ids = self.candidates(&raw).ok()?;
                 if !ids.is_empty() { return if ids.len()==1 { ids.first().copied() } else { None }; }
+                let added = self.extension_named(n.schema.as_deref(),&n.name);
+                if !added.is_empty() { return if added.len()==1 { added.first().copied() } else { None }; }
                 if n.schema.as_deref().unwrap_or("pg_catalog") != "pg_catalog" { return None; }
                 if let Some(id) = methods::handler_oid(&n.name) { return Some(id); }
                 let mut matches = system::proc_lines().filter(|l| l.split('|').nth(1) == Some(n.name.as_str()));
@@ -470,7 +472,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             if db.objects.functions.contains_key(&oid) || crate::extensions::member(oid) =>
             db.function_definition(oid,name).map_or(N,S),
         "pg_get_function_result"|"pg_get_function_arguments" => {
-            let mut f = fields(metadata::PROCS,oid).unwrap_or("").split('|');
+            let mut f = system::proc_line(oid).unwrap_or("").split('|');
             let args = f.nth(2).unwrap_or("");
             let result = f.next().unwrap_or("");
             let parts: Vec<_> = (if name=="pg_get_function_result" { result } else { args }).split_whitespace()

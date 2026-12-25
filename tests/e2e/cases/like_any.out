@@ -1,0 +1,171 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+DROP VIEW IF EXISTS la_v; DROP TABLE IF EXISTS la_t; DROP EXTENSION IF EXISTS citext CASCADE; DROP EXTENSION IF EXISTS ltree CASCADE;
+--
+notice: NOTICE 00000 view "la_v" does not exist, skipping
+tag: DROP VIEW
+notice: NOTICE 00000 table "la_t" does not exist, skipping
+tag: DROP TABLE
+notice: NOTICE 00000 extension "citext" does not exist, skipping
+tag: DROP EXTENSION
+notice: NOTICE 00000 extension "ltree" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #2 (line 3)
+CREATE EXTENSION citext; CREATE EXTENSION ltree;
+--
+tag: CREATE EXTENSION
+tag: CREATE EXTENSION
+
+=== #3 (line 4)
+SELECT 'a' LIKE ANY ('{a,b}') AS a, 'a' NOT LIKE ALL ('{a,b}') AS b, 'A' ILIKE SOME (ARRAY['a','b']) AS c, 'a' NOT ILIKE ANY (SELECT 'b') AS d, 'ab' LIKE ALL (ARRAY['a%','%b']) AS e, NULL LIKE ANY ('{a}') AS f, 'a' LIKE ANY ('{x,NULL}') AS g;
+--
+columns: a (bool 16) | b (bool 16) | c (bool 16) | d (bool 16) | e (bool 16) | f (bool 16) | g (bool 16)
+row: t | f | t | t | t | NULL | NULL
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT 'a' ~ ANY ('{a,b}') AS a, 'a' !~ ALL (ARRAY['b']) AS b, 'A' ~* ANY ('{a}') AS c, '{"a":1}'::jsonb ? ANY ('{a,b}') AS d;
+--
+columns: a (bool 16) | b (bool 16) | c (bool 16) | d (bool 16)
+row: t | t | t | t
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT 1 LIKE ANY ('{a}');
+--
+ERROR 42883 operator does not exist: integer ~~ unknown [position 10]
+
+=== #6 (line 7)
+SELECT 1 ~ ANY ('{a}');
+--
+ERROR 42883 operator does not exist: integer ~ unknown [position 10]
+
+=== #7 (line 8)
+SELECT 5 % ANY ('{1}');
+--
+ERROR 42809 op ANY/ALL (array) requires operator to yield boolean [position 10]
+
+=== #8 (line 9)
+CREATE EXTENSION pg_trgm; SELECT 'word' % ANY ('{words,x}') AS a, 'word' % ALL (ARRAY['words','x']) AS b; DROP EXTENSION pg_trgm;
+--
+tag: CREATE EXTENSION
+columns: a (bool 16) | b (bool 16)
+row: t | f
+tag: SELECT 1
+tag: DROP EXTENSION
+
+=== #9 (line 10)
+SELECT 'a' LIKE ANY ('a');
+--
+ERROR 22P02 malformed array literal: "a" [position 22]
+
+=== #10 (line 11)
+SELECT 'a' LIKE ANY ('{a}') ESCAPE 'x';
+--
+ERROR 42601 syntax error at or near "'x'" [position 36]
+
+=== #11 (line 12)
+SELECT 1 NOT LIKE ALL (SELECT 'a');
+--
+ERROR 42883 operator does not exist: integer !~~ text [position 10]
+
+=== #12 (line 13)
+CREATE TABLE la_t(id int, c citext, p ltree, v varchar(5), n name, cs citext[], ps ltree[]);
+--
+tag: CREATE TABLE
+
+=== #13 (line 14)
+INSERT INTO la_t VALUES (1, 'Ab', 'a.b', 'ab', 'ab', '{A}', '{a.b}'), (2, 'x', 'b', 'x', 'x', '{X}', '{b,c}');
+--
+tag: INSERT 0 2
+
+=== #14 (line 15)
+CREATE VIEW la_v AS SELECT id, c LIKE ANY (ARRAY['a%','b']) AS a, c LIKE ANY ('{a%}') AS b, p ~ ANY ('{a.*,b.c}') AS d, c ~ ANY ('{x}') AS e, v LIKE ANY ('{x}') AS f, v NOT ILIKE ALL (ARRAY['A%']) AS g, 'x' NOT LIKE ALL (SELECT 'b') AS h, array_append(ps, 'a') AS i, coalesce(cs, '{}') AS j, ps || 'q'::ltree AS k FROM la_t;
+--
+tag: CREATE VIEW
+
+=== #15 (line 16)
+SELECT pg_get_viewdef('la_v');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id,\n    (c ~~ ANY (ARRAY['a%'::text, 'b'::text])) AS a,\n    (c ~~ ANY ('{a%}'::citext[])) AS b,\n    (p ~ ANY ('{a.*,b.c}'::lquery[])) AS d,\n    (c ~ ANY ('{x}'::citext[])) AS e,\n    ((v)::text ~~ ANY ('{x}'::text[])) AS f,\n    ((v)::text !~~* ALL (ARRAY['A%'::text])) AS g,\n    ('x'::text !~~ ALL ( SELECT 'b'::text)) AS h,\n    array_append(ps, 'a'::ltree) AS i,\n    COALESCE(cs, '{}'::citext[]) AS j,\n    (ps || 'q'::ltree) AS k\n   FROM la_t;"
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT id, a, b, d, e, f, g, h FROM la_v ORDER BY id;
+--
+columns: id (int4 23) | a (bool 16) | b (bool 16) | d (bool 16) | e (bool 16) | f (bool 16) | g (bool 16) | h (bool 16)
+row: 1 | t | t | t | f | f | f | t
+row: 2 | f | f | f | t | t | t | t
+tag: SELECT 2
+
+=== #17 (line 18)
+SELECT id FROM la_t WHERE v LIKE ANY ('{a%,z%}') OR p ~ ALL ('{b}') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #18 (line 19)
+SELECT 'enum_in'::regproc::text AS a, 'enum_in(cstring,oid)'::regprocedure::text AS b, 'array_in(cstring,oid,integer)'::regprocedure::text AS c, 'citextsend'::regproc::text AS d, 'ltree_in'::regproc::text AS e;
+--
+columns: a (text 25) | b (text 25) | c (text 25) | d (text 25) | e (text 25)
+row: enum_in | enum_in(cstring,oid) | array_in(cstring,oid,integer) | citextsend | ltree_in
+tag: SELECT 1
+
+=== #19 (line 20)
+SELECT pg_get_function_arguments('array_in'::regproc) AS a, pg_get_function_result('array_in'::regproc) AS b, pg_get_function_arguments('xpath(text,xml)'::regprocedure) AS c, pg_get_function_result('enum_out'::regproc) AS d;
+--
+columns: a (text 25) | b (text 25) | c (text 25) | d (text 25)
+row: cstring, oid, integer | anyarray | text, xml | cstring
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT rattledb.pg_catalog.length('abc');
+--
+columns: length (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #21 (line 22)
+SELECT other.public.length('abc');
+--
+ERROR 0A000 cross-database references are not implemented: other.public.length [position 8]
+
+=== #22 (line 23)
+SELECT a.b.c.length('abc');
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.length [position 8]
+
+=== #23 (line 24)
+CREATE VIEW la_w AS SELECT c || v AS a, c < v::text AS b, c LIKE n::text AS d, lower(c) AS e, c IN ('a', v::text) AS f, v = c AS g, c = 'a'::varchar AS h, replace(c, 'a', v::text) AS i, replace(c, 'a', 'b') AS j, c = ANY (ARRAY[v::text, 'b']) AS k, c || 'a' AS l, min(c) OVER () AS m, c::varchar(3) AS o, v::citext AS p, length(c) AS q, coalesce(c, 'x') AS r FROM la_t;
+--
+tag: CREATE VIEW
+
+=== #24 (line 25)
+SELECT pg_get_viewdef('la_w');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT ((c)::text || (v)::text) AS a,\n    ((c)::text < (v)::text) AS b,\n    (c ~~ (n)::text) AS d,\n    lower((c)::text) AS e,\n    ((c = 'a'::citext) OR ((c)::text = (v)::text)) AS f,\n    ((v)::text = (c)::text) AS g,\n    ((c)::text = ('a'::character varying)::text) AS h,\n    replace((c)::text, 'a'::text, (v)::text) AS i,\n    replace(c, 'a'::citext, 'b'::citext) AS j,\n    ((c)::text = ANY (ARRAY[(v)::text, 'b'::text])) AS k,\n    ((c)::text || 'a'::text) AS l,\n    min(c) OVER () AS m,\n    (c)::character varying(3) AS o,\n    (v)::citext AS p,\n    length((c)::text) AS q,\n    COALESCE(c, 'x'::citext) AS r\n   FROM la_t;"
+tag: SELECT 1
+
+=== #25 (line 26)
+SELECT a, b, d, e, f, g, h, i, j, k, l, o, p::text, q, r::text FROM la_w ORDER BY a;
+--
+columns: a (text 25) | b (bool 16) | d (bool 16) | e (text 25) | f (bool 16) | g (bool 16) | h (bool 16) | i (text 25) | j (text 25) | k (bool 16) | l (text 25) | o (varchar 1043) | p (text 25) | q (int4 23) | r (text 25)
+row: Abab | t | t | ab | f | f | f | Ab | bb | f | Aba | Ab | ab | 2 | Ab
+row: xx | f | t | x | t | t | f | x | x | t | xa | x | x | 1 | x
+tag: SELECT 2
+
+=== #26 (line 27)
+DROP VIEW la_w; DROP VIEW la_v; DROP TABLE la_t; DROP EXTENSION citext; DROP EXTENSION ltree;
+--
+tag: DROP VIEW
+tag: DROP VIEW
+tag: DROP TABLE
+tag: DROP EXTENSION
+tag: DROP EXTENSION

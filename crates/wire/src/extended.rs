@@ -51,7 +51,7 @@ impl Cursor<'_> {
     fn string(&mut self) -> Result<String, WireError> {
         let (bytes, rest) = split_cstring(self.0).ok_or_else(|| WireError::protocol("invalid string in message"))?;
         self.0 = rest;
-        utf8(bytes).ok_or_else(|| WireError::new(CHARACTER_NOT_IN_REPERTOIRE, INVALID_UTF8))
+        utf8(bytes)
     }
 
     fn formats(&mut self) -> Result<Vec<i16>, WireError> {

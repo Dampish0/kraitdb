@@ -68,15 +68,10 @@ pub fn classify(body: &[u8]) -> Option<Startup> {
 
 /// SQLSTATE `08P01`, protocol_violation.
 const PROTOCOL_VIOLATION: &str = "08P01";
-/// SQLSTATE `22021`, character_not_in_repertoire.
-const CHARACTER_NOT_IN_REPERTOIRE: &str = "22021";
 /// SQLSTATE `28000`, invalid_authorization_specification.
 const INVALID_AUTHORIZATION_SPECIFICATION: &str = "28000";
 /// `syntax_error`, for a malformed `options` startup parameter.
 const SYNTAX_ERROR: &str = "42601";
-
-/// PostgreSQL's message for bytes that aren't valid UTF-8.
-const INVALID_UTF8: &str = "invalid byte sequence for encoding \"UTF8\"";
 
 /// Why a client's bytes can't be decoded: a SQLSTATE (normally `08P01`) and a message.
 #[derive(Debug, Clone, PartialEq)]
@@ -126,9 +121,12 @@ fn split_cstring(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((string, rest))
 }
 
-/// The bytes as a `String`, or `None` if they aren't valid UTF-8.
-fn utf8(bytes: &[u8]) -> Option<String> {
-    String::from_utf8(bytes.to_vec()).ok()
+/// The bytes as a `String`, or `22021` if they aren't valid UTF-8.
+fn utf8(bytes: &[u8]) -> Result<String, WireError> {
+    match types::utf8(bytes) {
+        Ok(text) => Ok(text.to_string()),
+        Err(e) => Err(WireError::new(e.code, &e.message)),
+    }
 }
 
 /// The parameters of a `StartupMessage`: (name, value) pairs in the order the client sent them.
@@ -158,11 +156,7 @@ pub fn startup_params(body: &[u8]) -> Result<Vec<(String, String)>, WireError> {
             Some(split) => split,
             None => return Err(WireError::protocol(missing_terminator)),
         };
-        let (name, value) = match (utf8(name), utf8(value)) {
-            (Some(name), Some(value)) => (name, value),
-            _ => return Err(WireError::new(CHARACTER_NOT_IN_REPERTOIRE, INVALID_UTF8)),
-        };
-        params.push((name, value));
+        params.push((utf8(name)?, utf8(value)?));
         rest = after_value;
     }
     // The last occurrence wins in the session, including for a repeated user parameter.
@@ -249,10 +243,7 @@ pub fn decode(tag: u8, body: &[u8]) -> Result<Frontend, WireError> {
             if !rest.is_empty() {
                 return Err(WireError::protocol("invalid message format"));
             }
-            match utf8(text) {
-                Some(query) => Ok(Frontend::Query(query)),
-                None => Err(WireError::new(CHARACTER_NOT_IN_REPERTOIRE, INVALID_UTF8)),
-            }
+            utf8(text).map(Frontend::Query)
         }
         // PostgreSQL doesn't look at the body of a Terminate.
         b'X' => Ok(Frontend::Terminate),
@@ -743,7 +734,7 @@ mod tests {
             match startup_params(&startup(params)) {
                 Err(e) => {
                     assert!(e.code == "22021");
-                    assert!(e.message == "invalid byte sequence for encoding \"UTF8\"");
+                    assert!(e.message.starts_with("invalid byte sequence for encoding \"UTF8\": 0x"));
                 }
                 Ok(_) => panic!("accepted invalid UTF-8"),
             }
@@ -817,7 +808,7 @@ mod tests {
             match decode(b'Q', body) {
                 Err(e) => {
                     assert!(e.code == "22021");
-                    assert!(e.message == "invalid byte sequence for encoding \"UTF8\"");
+                    assert!(e.message.starts_with("invalid byte sequence for encoding \"UTF8\": 0x"));
                 }
                 Ok(_) => panic!("accepted invalid UTF-8"),
             }

@@ -23,7 +23,7 @@ pub use numeric::Numeric;
 pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Style, Dates, Order, Intervals, Zone, set_zone_directory, zone_abbrevs, zone_names};
 pub use datetime::{interval_fields, temporal_modify, from_unix_micros, INTERVAL_ALL_FIELDS, INTERVAL_ANY_PRECISION};
 pub use json::{Json, Jsonb, JsonPath};
-pub use sqlbase::{codes, SqlError, format_float8};
+pub use sqlbase::{codes, invalid_utf8, utf8, SqlError, format_float8};
 pub use payload::{receive, send, record, labelled_xml};
 pub use arrays::hstore_from_array;
 
@@ -331,6 +331,10 @@ impl Type {
             3905 => Some(Type::Array(3904)),
             15501 => Some(Type::Array(15500)),
             15503 => Some(Type::Array(15502)),
+            143 => Some(Type::Array(142)),
+            16331 => Some(Type::Array(16330)),
+            16333 => Some(Type::Array(16332)),
+            16335 => Some(Type::Array(16334)),
             3907 => Some(Type::Array(3906)),
             3909 => Some(Type::Array(3908)),
             3911 => Some(Type::Array(3910)),

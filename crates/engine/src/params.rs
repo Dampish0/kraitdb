@@ -229,7 +229,7 @@ impl Engine {
                 self.named_value(ty,&types::record(oid,bytes)?)?,
             Value::Bytea(bytes) if matches!(ty,Type::Named(_)) && self.range_family(ty).is_some() => self.range_receive(ty,bytes)?,
             Value::Bytea(bytes) if matches!(ty,Type::Named(_)) => {
-                let s = std::str::from_utf8(bytes).map_err(|_| SqlError::new("22021","invalid enum encoding".to_string()))?;
+                let s = types::utf8(bytes)?;
                 self.named_value(ty,&Value::Text(s.to_string()))?
             }
             Value::Text(_) if matches!(ty.element().unwrap_or(ty),Type::Named(_)) => self.named_value(ty,value)?,

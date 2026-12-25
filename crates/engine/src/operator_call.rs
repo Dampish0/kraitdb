@@ -166,6 +166,36 @@ impl Binder<'_> {
             Type::Bool, at)))
     }
 
+    /// `x ~ ANY ('{a,b}')`: a literal takes the type that the operator has on
+    /// its side, or an array of it. Comparisons settle theirs elsewhere.
+    pub(super) fn quantified_operands(&mut self, symbol: &str, args: &mut [Bound], at: usize) -> Result<(), SqlError> {
+        let [left, array] = args else { return Ok(()); };
+        let local = crate::extension_schemas::operator_parts(symbol).1;
+        if is_comparison(local) || left.ty != Type::Unknown && array.ty != Type::Unknown { return Ok(()); }
+        let element = if array.ty == Type::Unknown { Type::Unknown } else {
+            match array.ty.element() { Some(e) => e, None => return Ok(()) }
+        };
+        let added = crate::extension_schemas::operator_types(local, Some(left.ty.oid()), element.oid())
+            .filter(|f| self.engine.map_or(true, |db| db.extension_installed(f.0)));
+        let mut types = None;
+        if let Some((_, [l, r], _)) = added {
+            if let (Some(l), Some(r)) = (Type::scalar(l), Type::scalar(r)) { types = Some((l, r)); }
+        }
+        if types.is_none() {
+            // PostgreSQL takes an unknown operand for the type of the other one.
+            let known = if left.ty != Type::Unknown { left.ty } else if element != Type::Unknown { element } else { Type::Text };
+            for (l, r) in [(known, known), (known, Type::Text), (Type::Text, known)] {
+                if types.is_some() || left.ty != Type::Unknown && l != left.ty || element != Type::Unknown && r != element { continue; }
+                let (a, b) = (Bound::new(Kind::Column(0), l, at), Bound::new(Kind::Column(1), r, at));
+                if self.binary(&binary_op(symbol), a, b, at, at).is_ok() { types = Some((l, r)); }
+            }
+        }
+        let Some((l, r)) = types else { return Err(bind::not_exist_operator(left.ty, symbol, element, at)); };
+        if left.ty == Type::Unknown { *left = self.coerce_implicit(left.clone(), l)?; }
+        if array.ty == Type::Unknown { *array = self.coerce_implicit(array.clone(), r.array())?; }
+        Ok(())
+    }
+
     /// Whether users have an operator of this name to choose from.
     pub(super) fn has_operator(&self, symbol: &str) -> bool {
         let name = symbol.rsplit_once('.').map_or(symbol, |(_, n)| n);

@@ -998,7 +998,12 @@ impl<'a> Reader<'a> {
                     if name != "count" { return None; }
                     (quote(name),Vec::new(),20,None,true)
                 } else {
-                    match self.db.builtin_function(name,&types).filter(|_| space.is_none()) {
+                    // citext has a `replace` and the like of its own.
+                    let own = self.db.extension_signature(local,&types).is_some_and(|(_,args,_)|
+                        args.iter().zip(&types).all(|(a,t)| a == t || *t == UNKNOWN) && args.iter().any(|a| types.contains(a)));
+                    let citext = Type::Citext.oid();
+                    match self.db.builtin_function(name,&types).filter(|_| space.is_none() && !own) {
+                        Some(_) if matches!(name,"min" | "max") && types == [citext] => (quote(name),vec![citext],citext,None,true),
                         Some(found) => (quote(name),found.args,found.result,found.pack,found.aggregate || found.window),
                         None => {
                             let (ext,args,result) = self.db.extension_signature(local,&types)?;

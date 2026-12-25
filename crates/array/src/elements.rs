@@ -90,7 +90,7 @@ impl Element for String {
     fn output(&self) -> String { self.clone() }
     fn send(&self) -> Vec<u8> { self.as_bytes().to_vec() }
     fn recv(b: &[u8]) -> Result<Self> {
-        Self::input(std::str::from_utf8(b).map_err(|_| error("22021", "invalid byte sequence for encoding \"UTF8\""))?)
+        Self::input(sqlbase::utf8(b)?)
     }
     fn compare(&self, other: &Self) -> Ordering { self.cmp(other) }
     fn extra(&self) -> usize { self.len() }

@@ -140,7 +140,7 @@ Known differences, kept out of those files:
 | `DROP OPERATOR` of one that only a table expression stored before rattleDB recorded operators uses, or a quantified `x op ANY (...)` in a CHECK, default or index | refused (2BP01) | accepted: the stored expression holds only the function or the written name |
 | `DROP OPERATOR` of one that only a SQL-standard function body or an argument default uses | refused (2BP01) | accepted |
 | `ALTER OPERATOR ... SET SCHEMA` of one that a view uses | the view follows | accepted: the view looks the written name up again |
-| `regoperator`, `regprocedure` | read names too | print only; `'f(int)'::regprocedure` is 22P02 |
+| `regoperator` | reads names too | print only |
 | A built-in function over a type with an implicit cast (`abs(money2)`) | takes it | 42883 |
 | Errors in SQL inside a PL/pgSQL body | at CREATE | at the call |
 | Columns and result types of a quoted SQL body | checked at CREATE | at the call |
@@ -153,6 +153,11 @@ Known differences, kept out of those files:
 | A server file or program in COPY | superusers | 0A000 |
 | `XMLTABLE`, `XMLSERIALIZE ... INDENT`, the `table_to_xml` family, XPath's `namespace` axis and `id()` ([XML](xml.md#xpath)) | supported | 0A000, or 42883 for the family |
 | `'z'::"char"` | type `"char"` | bpchar |
+| Columns of type `int2vector` and `oidvector` | accepted | 42704; the catalogs' own columns print as in PostgreSQL |
+| Columns of type `"char"` | one byte, type 18 | text of any length, reported as `bpchar` |
+| A missing function called with its database, `db.public.f(1)` | the message names `db.public.f` | the message names `public.f` |
+| `COALESCE`, `CASE`, `ARRAY[...]` or `UNION` over different string types (`varchar` and `text`, `char` and `varchar`) | the first type unless only it converts to the other | `text`; `char` loses its padding |
+| An error in the text of an enum, domain, `oid` or `reg*` parameter | at Bind, with the parameter in CONTEXT | at Execute, without CONTEXT |
 | `coalesce(name_column, "char_column")` | 42804 | the `name` value |
 | A view or `CREATE TABLE AS` column made of `NULL::anyarray`, `anyelement`, `"any"`, `record` or `cstring` | 42P16 | a `text` column |
 | `CASE ... THEN NULL ELSE name_col END` over a system catalog's column | name | text |
@@ -265,8 +270,8 @@ Such a failure inside a savepoint ends the whole transaction: after
 ROLLBACK TO SAVEPOINT every statement gets `40001` again, where PostgreSQL
 sometimes lets the transaction go on.
 
-The [isolation runner](../tests/isolation/run.py) matched all 7,214
-steps in 771 schedules recorded on PostgreSQL 17.11, including
+The [isolation runner](../tests/isolation/run.py) matched all 7,280
+steps in 781 schedules recorded on PostgreSQL 17.11, including
 sequences, MERGE against concurrent writers, upserts in both orders under RC and RR, 13 SERIALIZABLE/SSI
 schedules, transaction IDs and wait events. The admission test also
 drained 1,000 jobs exactly once across eight workers. The

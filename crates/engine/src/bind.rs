@@ -562,7 +562,7 @@ pub(crate) struct Binder<'a> {
     pub(crate) ready: Vec<Bound>,
 }
 
-fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) -> SqlError {
+pub(super) fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) -> SqlError {
     SqlError::at(
         codes::UNDEFINED_FUNCTION,
         format!("operator does not exist: {} {} {}", left.name(), symbol, right.name()),
@@ -636,9 +636,11 @@ impl<'a> Binder<'a> {
         if self.clause=="trigger WHEN condition" {
             return Err(SqlError::at("0A000","cannot use subquery in trigger WHEN condition".to_string(),at));
         }
+        if self.clause==crate::copy::FILTER {
+            return Err(SqlError::at("0A000","cannot use subquery in COPY FROM WHERE condition".to_string(),at));
+        }
         let engine = self.engine.ok_or_else(|| SqlError::at(codes::FEATURE_NOT_SUPPORTED,
-            format!("cannot use subquery in {}", if self.clause=="statistics expressions" { "statistics expression" }
-                else if self.clause==crate::copy::FILTER { "COPY FROM WHERE condition" } else { self.clause }), at))?;
+            format!("cannot use subquery in {}", if self.clause=="statistics expressions" { "statistics expression" } else { self.clause }), at))?;
         let (mut plan, lifts) = engine.lifting(|| engine.plan(q,self.scope,None))?;
         for lift in lifts {
             plan.outer_slots.push(match lift {
@@ -719,8 +721,10 @@ impl<'a> Binder<'a> {
                 };
                 if !crate::operator_call::is_comparison(op.symbol()) || self.has_operator(op.symbol()) {
                     let element = right.ty;
-                    let array = Bound::new(Kind::ArrayQuery(plan.clone()), element.array(), pos);
-                    if let Some(found) = self.user_quantified(op.symbol(), left.clone(), array, element, *all, at)? {
+                    let mut pair = [left.clone(), Bound::new(Kind::ArrayQuery(plan.clone()), element.array(), pos)];
+                    self.quantified_operands(op.symbol(), &mut pair, at)?;
+                    let [value, array] = pair;
+                    if let Some(found) = self.user_quantified(op.symbol(), value, array, element, *all, at)? {
                         return Ok(found);
                     }
                 }
@@ -2085,6 +2089,7 @@ impl<'a> Binder<'a> {
         }
         if let Some(symbol) = name.strip_prefix("#any").or_else(|| name.strip_prefix("#all")) {
             self.beside_any(&mut bound)?;
+            self.quantified_operands(symbol, &mut bound, at)?;
             if let [left, array] = bound.as_slice() {
                 if let Some(element) = array.ty.element().filter(|_| !crate::operator_call::is_comparison(symbol) || self.has_operator(symbol)) {
                     let all = name.starts_with("#all");

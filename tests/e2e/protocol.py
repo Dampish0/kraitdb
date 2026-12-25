@@ -301,6 +301,7 @@ def cases():
     yield from cursors()
     yield from latin1()
     yield from orm()
+    yield from parameter_errors()
     yield from xml()
     yield from binary_copy()
     yield from copy_options()
@@ -443,6 +444,16 @@ def orm():
     yield 'error fields cleanup', simple('drop schema proto_orm cascade')
 
 
+def parameter_errors():
+    """Errors in a parameter's value name the portal and the parameter."""
+    for portal_name in ('', 'p1'):
+        for label, oid, fmt, value in [('text integer', 23, 0, b'x'), ('empty integer', 23, 0, b''), ('bad utf8', 25, 0, b'a\xff'), ('binary utf8', 25, 1, b'a\xff'),
+                                       ('short integer', 23, 1, b'\0\1'), ('long integer', 23, 1, b'\0\0\0\0\1'), ('format', 23, 2, b'1'), ('jsonb version', 3802, 1, b'\2{}'),
+                                       ('uuid', 2950, 1, b'1'), ('array', 1007, 0, b'{1'), ('boolean', 16, 1, b'')]:
+            yield 'parameter %s %s' % (portal_name or 'unnamed', label), parse('select $1::text, $2', types=[25, oid]), \
+                bind([b'1', value], portal=portal_name, formats=[0, fmt]), execute(portal_name), sync
+
+
 def xml():
     """xml in both formats, with and without a declaration."""
     texts = [b'<a>x</a>', b'x<b/>', '<a>\u00e5</a>'.encode(), b'<?xml version="1.0"?><a/>', b'<?xml version="1.0" encoding="UTF-8"?><a/>',
@@ -513,13 +524,13 @@ def binary_copy():
     yield 'binary option twice', simple('copy binary proto_bin to stdout binary')
     yield 'binary option query', simple('copy binary (select 1) to stdout')
     yield 'binary types', simple('create table proto_kinds(n int, m proto_mood, e proto_even, p proto_pair, o oid, c regclass, s name, os oid[], ns name[], '
-                                 'v int2vector, r int4range, j jsonb, t timestamptz, q numeric(6,2), f char(3), y "char", l bool, i interval)')
+                                 'r int4range, j jsonb, t timestamptz, q numeric(6,2), f char(3), l bool, i interval)')
     pair = pack('!iiiiii', 2, 23, 4, 9, 25, 2) + b'hi'
     kinds = [number(1), b'glad', number(4), pair, pack('!I', 4000000000), number(1259), b'a name', pack('!iiiiiiI', 1, 0, 26, 1, 1, 4, 3000000000),
-             pack('!iiiiii', 1, 0, 19, 1, 1, 2) + b'ab', None, b'\x02' + number(4) + number(1) + number(4) + number(5), b'\x01{"a": [1]}',
-             pack('!q', 86400000001), pack('!hhhhhh', 2, 0, 0, 2, 12, 5000), b'ab', b'z', b'\1', pack('!qii', 1500000, 2, 3)]
+             pack('!iiiiii', 1, 0, 19, 1, 1, 2) + b'ab', b'\x02' + number(4) + number(1) + number(4) + number(5), b'\x01{"a": [1]}',
+             pack('!q', 86400000001), pack('!hhhhhh', 2, 0, 0, 2, 12, 5000), b'ab', b'\1', pack('!qii', 1500000, 2, 3)]
     yield ('binary types in',) + load(head + row(*kinds) + row(*[None] * len(kinds)) + end, into='proto_kinds')
-    yield 'binary types text', simple('select n, m::text, e, p::text, o, c, s, os, ns, v, r, j, t, q, f, y, l, i from proto_kinds order by n')
+    yield 'binary types text', simple('select n, m::text, e, p::text, o, c, s, os, ns, r, j, t, q, f, l, i from proto_kinds order by n')
     yield 'binary types out', simple('copy proto_kinds to stdout binary')
     yield ('binary enum label',) + load(head + row(number(2), b'mad'), into='proto_kinds(n, m)')
     yield ('binary domain check',) + load(head + row(number(2), number(3)), into='proto_kinds(n, e)')

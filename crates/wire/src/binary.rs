@@ -1,15 +1,10 @@
 //! PostgreSQL send/receive formats. The engine's result interface supplies
 //! shortest round-trip floats and fixed-point decimal strings.
-use super::{utf8, WireError, CHARACTER_NOT_IN_REPERTOIRE, INVALID_UTF8};
+use super::{utf8, WireError};
 
 fn invalid() -> WireError { WireError::new("22P03", "incorrect binary data format") }
 
-pub fn text(bytes: &[u8]) -> Result<String, WireError> {
-    if bytes.contains(&0) {
-        return Err(WireError::new(CHARACTER_NOT_IN_REPERTOIRE, "invalid byte sequence for encoding \"UTF8\": 0x00"));
-    }
-    utf8(bytes).ok_or_else(|| WireError::new(CHARACTER_NOT_IN_REPERTOIRE, INVALID_UTF8))
-}
+pub fn text(bytes: &[u8]) -> Result<String, WireError> { utf8(bytes) }
 
 pub fn receive(oid: u32, bytes: &[u8]) -> Result<String, WireError> {
     Ok(match oid {

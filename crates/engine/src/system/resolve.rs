@@ -102,6 +102,7 @@ impl Engine {
             Some(_) => 'C',
             None if self.element_of(oid) != 0 => 'A',
             None if oid == UNKNOWN => 'X',
+            None if oid == Type::Citext.oid() => 'S',
             None => field(oid,4).and_then(|c| c.chars().next()).unwrap_or('U'),
         }
     }
@@ -110,6 +111,7 @@ impl Engine {
     pub(super) fn pathway(&self, from: u32, to: u32) -> Option<(How,bool)> {
         let (a,b) = (self.under(from).0,self.under(to).0);
         if a == b { return Some((How::Relabel,true)); }
+        if let Some(found) = citext_cast(a,b) { return Some(found); }
         if let Some(rest) = line(CASTS,&a.to_string()) {
             for word in rest.split(' ') {
                 let Some(how) = word.chars().last() else { continue; };
@@ -287,6 +289,18 @@ impl Engine {
             if !PREFERRED.contains(&best) && free(best,t) && !free(t,best) { best = t; }
         }
         Some(if best == UNKNOWN { TEXT } else { best })
+    }
+}
+
+/// The casts that come with citext.
+fn citext_cast(from: u32, to: u32) -> Option<(How,bool)> {
+    let citext = Type::Citext.oid();
+    match (from,to) {
+        (f,TEXT | 1043) if f == citext => Some((How::Relabel,true)),
+        (f,1042) if f == citext => Some((How::Relabel,false)),
+        (TEXT | 1043,t) if t == citext => Some((How::Relabel,false)),
+        (16 | 869 | 1042,t) if t == citext => Some((How::Function,false)),
+        _ => None,
     }
 }
 

@@ -461,9 +461,8 @@ fn row(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine:
     }
     let columns = &target.columns;
     let values = fields(spec, raw, columns.len())?;
-    if let Some((column, _)) = columns.get(values.len()) {
-        return Err(bad(&format!("missing data for column \"{}\"", column)).into());
-    }
+    // The fields before a missing one are read first.
+    let missing = columns.get(values.len()).map(|(column, _)| bad(&format!("missing data for column \"{}\"", column)));
     let mut row = Vec::new();
     let mut texts = Vec::new();
     for (i, ((column, ty), field)) in columns.iter().zip(values).enumerate() {
@@ -483,7 +482,7 @@ fn row(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine:
         row.push(Some(match &text {
             None => Value::Null,
             Some(value) if target.unparsed(i) => Value::Text(value.to_string()),
-            Some(value) => match types::parse_in(*ty, value, batch.settings.clock()?) {
+            Some(value) => match types::parse_in(*ty, value, batch.settings.clock()?).and_then(|v| target.fit(i, v)) {
                 Ok(v) => v,
                 Err(e) if spec.ignore && soft(&e, false) => {
                     *context = None;
@@ -497,6 +496,7 @@ fn row(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine:
         }));
         texts.push(text);
     }
+    if let Some(e) = missing { return Err(e.into()); }
     // PostgreSQL reports only the line number during index insertion.
     let written = match batch.acquire()?.copy_row(target, row) {
         Err(e) => {
@@ -539,7 +539,8 @@ fn received(batch: &mut Batch, target: &engine::CopyTarget, raw: &[u8], prefix: 
         let oid = target.wire(i);
         let bytes = if latin1 { encoding::parameter(oid, 1, bytes)? } else { bytes.to_vec() };
         let value = protocol::parameter(oid, &bytes, 1, batch.settings.clock()?)?;
-        row.push(Some(batch.acquire()?.client_value(oid, &value)?));
+        let value = batch.acquire()?.client_value(oid, &value)?;
+        row.push(Some(target.fit(i, value)?));
     }
     *context = Some(prefix.to_string());
     Ok(row)

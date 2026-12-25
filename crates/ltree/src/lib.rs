@@ -81,7 +81,7 @@ fn versioned<'a>(bytes: &'a [u8], name: &str) -> Result<&'a str> {
     if *version != 1 {
         return Err(SqlError::new("XX000", format!("unsupported {} version number {}", name, version)));
     }
-    std::str::from_utf8(text).map_err(|_| error("22021", "invalid byte sequence for encoding \"UTF8\""))
+    sqlbase::utf8(text)
 }
 
 fn version_one(text: &str) -> Vec<u8> {

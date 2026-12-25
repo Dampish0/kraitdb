@@ -96,9 +96,7 @@ impl Jsonb {
         if *version != 1 {
             return Err(SqlError::new("XX000", format!("unsupported jsonb version number {}", version)));
         }
-        let s = String::from_utf8(bytes.get(1..).ok_or_else(corrupt)?.to_vec())
-            .map_err(|_| err("22021", "invalid byte sequence for encoding \"UTF8\""))?;
-        Self::parse(&s)
+        Self::parse(sqlbase::utf8(bytes.get(1..).ok_or_else(corrupt)?)?)
     }
 
     /// Versioned storage payload, independent of host layout.

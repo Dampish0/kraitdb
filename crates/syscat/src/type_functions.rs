@@ -287,6 +287,10 @@ const FUNCTIONS_2: &str = "2468|date_recv|2281|1082|f|i|t|f|date_recv
 3447|macaddr8_send|774|17|f|i|t|f|macaddr8_send
 3504|anyenum_in|2275|3500|f|i|t|f|anyenum_in
 3505|anyenum_out|3500|2275|f|s|t|f|anyenum_out
+3506|enum_in|2275 26|3500|f|s|t|f|enum_in
+3507|enum_out|3500|2275|f|s|t|f|enum_out
+3532|enum_recv|2281 26|3500|f|s|t|f|enum_recv
+3533|enum_send|3500|17|f|s|t|f|enum_send
 3594|event_trigger_in|2275|3838|f|i|f|f|event_trigger_in
 3595|event_trigger_out|3838|2275|f|i|t|f|event_trigger_out
 3610|tsvectorin|2275|3614|f|i|t|f|tsvectorin

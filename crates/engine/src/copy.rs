@@ -58,6 +58,7 @@ pub struct CopyTarget {
     pub force_not_null: Vec<bool>,
     pub columns: Vec<(String, Type)>,
     slots: Vec<usize>,
+    modifiers: Vec<Option<usize>>,
     domains: Vec<u32>,
     pub invalid_field: Option<usize>,
 }
@@ -67,6 +68,12 @@ impl CopyTarget {
     /// type's input function needs the catalog (`oid`, `regclass`).
     pub fn unparsed(&self,field: usize) -> bool {
         self.domains.get(field).map_or(false,|&id| builtin_domains::is(id))
+    }
+
+    /// A field's value with its column's length or precision applied.
+    pub fn fit(&self,field: usize,mut value: Value) -> Result<Value,SqlError> {
+        apply_modifier(&mut value,self.modifiers.get(field).copied().flatten())?;
+        Ok(value)
     }
 
     /// Whether the data may ask for this field's default.
@@ -178,6 +185,7 @@ impl Engine {
             defaults.push(if slots.contains(&i) { None } else { Some(self.column_default(c)?) });
         }
         let columns = slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| (c.name.clone(),c.ty)).collect();
+        let modifiers = slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| c.max_length).collect();
         let domains = slots.iter().filter_map(|&i| table.columns.get(i).map(|c| c.domain)).collect();
         let written:Vec<_>=slots.iter().filter_map(|&i|table.columns.get(i)).map(|c|c.name.clone()).collect();
         let mark = self.tx()?.mark();
@@ -194,7 +202,7 @@ impl Engine {
                 return Err(result.err().unwrap_or_else(refused));
             }
         };
-        Ok(CopyTarget { mark, announced, queued, session, events, defaults, marked, filter, _memory: crate::memory::scope(&self.memory), force_null, force_not_null, columns, slots,domains,invalid_field: None })
+        Ok(CopyTarget { mark, announced, queued, session, events, defaults, marked, filter, _memory: crate::memory::scope(&self.memory), force_null, force_not_null, columns, slots, modifiers, domains,invalid_field: None })
     }
 
     /// Roll back every frame, including writes already evicted from the pool.
