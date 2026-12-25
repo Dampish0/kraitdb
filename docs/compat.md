@@ -63,17 +63,25 @@ The frameworks' own test suites run twice on the same machine with the same
 settings, once against PostgreSQL 17 and once against rattleDB. A gap is a
 test that passes on PostgreSQL and not on rattleDB. Measured 2026-12-25.
 SQLAlchemy ran its `dialect/postgresql`, `sql`, `orm`, `engine` and `base`
-tests; Django ran everything; Prisma ran its PostgreSQL tests.
+tests; Django ran everything; Prisma and Rails ran their
+PostgreSQL tests.
 
 | Suite | PostgreSQL passes | rattleDB passes of those |
 |---|---:|---:|
 | SQLAlchemy 2.1.10 | 33,110 | 33,107 |
 | Django 6.1.4 | 14,293 | 14,280 |
 | Prisma 7.10.1 | 1,338 | 1,237 |
+| Rails 8.1.4.1 Active Record | 10,158 | 10,137 |
 
 Three quarters of the gaps in Prisma come from the missing `xml` type.
 
-Most of the gaps in the other two need collations rattleDB doesn't have: `en_US` and the ICU
+Of the 21 gaps in Rails, 15 need a missing feature: `xml` (5), `ltree` (4) and
+foreign tables (6). Three hang until they time out: two use a second database
+while a transaction is open, and one drops the `hstore` extension; the cause of
+that one is not known yet. The others write to `pg_depend`, cast to
+`anyarray`, and go on after a serialization failure inside a savepoint.
+
+Most of the gaps in SQLAlchemy and Django need collations rattleDB doesn't have: `en_US` and the ICU
 ones (2 in SQLAlchemy, 7 in Django). The others are a type lookup on a
 materialized view, a foreign data wrapper, two extension tests, the order
 of ties in `ORDER BY field[1]`, the line count of a UNION's EXPLAIN and one
@@ -387,6 +395,12 @@ Both are in; see [advisory locks](mvcc.md#advisory-locks) and
   disconnected.
 - A statement that holds the schema lock or the writer reservation while
   waiting for an advisory lock can end in 40P01 where PostgreSQL would wait.
+  The same goes for `ANALYZE`, `VACUUM` or `CREATE INDEX` that waits for a
+  writer which itself waits for an advisory lock: when the lock's owner then
+  writes for the first time, one of the two gets 40P01. Automatic `ANALYZE`
+  can be that command. Run the transaction again.
+- Under `REPEATABLE READ`, a row whose foreign key refers to a row that was
+  deleted and committed after the snapshot is refused with 23503, not 40001.
 - `pg_locks.virtualtransaction` is null.
 - There is no `void` type: the functions that return it send its OID, but
   `pg_typeof` says `text`.
