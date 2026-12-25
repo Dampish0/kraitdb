@@ -100,8 +100,11 @@ impl Zone {
     }
 }
 
-pub(super) fn literal_zone(s: &str, src: &str) -> Res<Zone> {
+pub(super) fn literal_zone(s: &str, src: &str, bad: impl FnOnce() -> SqlError) -> Res<Zone> {
     if s.starts_with('+') || s.starts_with('-') {
+        // A sign that no number follows is a mistake in the text, not in its value.
+        let hours = s.get(1..).unwrap_or("");
+        if hours.is_empty() || !hours.bytes().all(|c| c.is_ascii_digit() || c == b':') { return Err(bad()); }
         return displacement(s,false).map(|v| Zone::of(v,"",None)).ok_or_else(|| SqlError::new("22009",
             format!("time zone displacement out of range: \"{}\"", src)));
     }
@@ -248,7 +251,7 @@ fn civil(k: Kind, src: &str, lower: &str, session: Session) -> Res<(Temporal, Op
             || token.starts_with("gmt") || token == "z"
             || (token.contains('/') && token.starts_with(|c: char| c.is_ascii_alphabetic())) {
             if zone.is_some() { return Err(bad()); }
-            zone = Some(literal_zone(token,src)?);
+            zone = Some(literal_zone(token,src,bad)?);
             continue;
         }
         // Any other word that is not a month may be an abbreviation or a zone name.
@@ -285,7 +288,7 @@ fn civil(k: Kind, src: &str, lower: &str, session: Session) -> Res<(Temporal, Op
             || (fields.len() >= 3 && digits(word));
         if let Some(p) = word.find(|c| c == '+' || (is_clock && c == '-')) {
             if zone.is_some() { return Err(bad()); }
-            zone = Some(literal_zone(word.get(p..).ok_or_else(bad)?,src)?);
+            zone = Some(literal_zone(word.get(p..).ok_or_else(bad)?,src,bad)?);
             word = word.get(..p).ok_or_else(bad)?;
         }
         if is_clock {

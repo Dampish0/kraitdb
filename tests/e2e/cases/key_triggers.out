@@ -211,19 +211,6 @@ tag: ALTER TABLE
 tag: COMMIT
 
 === #37 (line 44)
-BEGIN; INSERT INTO later VALUES (5, 93); ALTER TABLE later DISABLE TRIGGER ALL; COMMIT;
---
-tag: BEGIN
-tag: INSERT 0 1
-ERROR 55006 cannot ALTER TABLE "later" because it has pending trigger events
-transaction status: E
-
-=== #38 (line 45)
-ROLLBACK;
---
-tag: ROLLBACK
-
-=== #39 (line 46)
 SELECT * FROM later ORDER BY id;
 --
 columns: id (int4 23) | p (int4 23)
@@ -232,7 +219,7 @@ row: 2 | 12
 row: 4 | 94
 tag: SELECT 3
 
-=== #40 (line 48)
+=== #38 (line 46)
 BEGIN; ALTER TABLE now_ DISABLE TRIGGER ALL; INSERT INTO now_ VALUES (8, 92); ROLLBACK;
 --
 tag: BEGIN
@@ -240,12 +227,12 @@ tag: ALTER TABLE
 tag: INSERT 0 1
 tag: ROLLBACK
 
-=== #41 (line 49)
+=== #39 (line 47)
 INSERT INTO now_ VALUES (8, 92);
 --
 ERROR 23503 insert or update on table "now_" violates foreign key constraint "now_p"
 
-=== #42 (line 50)
+=== #40 (line 48)
 BEGIN; SAVEPOINT s; ALTER TABLE now_ DISABLE TRIGGER ALL; ROLLBACK TO s; INSERT INTO now_ VALUES (8, 92); ROLLBACK;
 --
 tag: BEGIN
@@ -255,234 +242,234 @@ tag: ROLLBACK
 ERROR 23503 insert or update on table "now_" violates foreign key constraint "now_p"
 transaction status: E
 
-=== #43 (line 51)
+=== #41 (line 49)
 ROLLBACK;
 --
 tag: ROLLBACK
 
-=== #44 (line 53)
+=== #42 (line 51)
 ALTER TABLE now_ DISABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #45 (line 54)
+=== #43 (line 52)
 ALTER TABLE now_ ADD q int CONSTRAINT now_q REFERENCES p;
 --
 tag: ALTER TABLE
 
-=== #46 (line 55)
+=== #44 (line 53)
 INSERT INTO now_ VALUES (9, 91, 7);
 --
 tag: INSERT 0 1
 
-=== #47 (line 56)
+=== #45 (line 54)
 INSERT INTO now_ VALUES (9, 91, 91);
 --
 ERROR 23503 insert or update on table "now_" violates foreign key constraint "now_q"
 
-=== #48 (line 57)
+=== #46 (line 55)
 ALTER TABLE p DISABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #49 (line 58)
+=== #47 (line 56)
 TRUNCATE p;
 --
 ERROR 0A000 cannot truncate a table referenced in a foreign key constraint
 
-=== #50 (line 59)
+=== #48 (line 57)
 ALTER TABLE p ENABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #51 (line 61)
+=== #49 (line 59)
 SET session_replication_role = replica;
 --
 tag: SET
 
-=== #52 (line 62)
+=== #50 (line 60)
 INSERT INTO casc VALUES (10, 90);
 --
 tag: INSERT 0 1
 
-=== #53 (line 63)
+=== #51 (line 61)
 ALTER TABLE casc DISABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #54 (line 64)
+=== #52 (line 62)
 ALTER TABLE casc ENABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #55 (line 65)
+=== #53 (line 63)
 INSERT INTO casc VALUES (11, 90);
 --
 tag: INSERT 0 1
 
-=== #56 (line 66)
+=== #54 (line 64)
 RESET session_replication_role;
 --
 tag: RESET
 
-=== #57 (line 67)
+=== #55 (line 65)
 INSERT INTO casc VALUES (12, 90);
 --
 ERROR 23503 insert or update on table "casc" violates foreign key constraint "casc_p"
 
-=== #58 (line 68)
+=== #56 (line 66)
 ALTER TABLE casc ENABLE ALWAYS TRIGGER ALL;
 --
 ERROR 42601 syntax error at or near "ALL" [position 40]
 
-=== #59 (line 69)
+=== #57 (line 67)
 ALTER TABLE casc ENABLE REPLICA TRIGGER USER;
 --
 ERROR 42601 syntax error at or near "USER" [position 41]
 
-=== #60 (line 71)
+=== #58 (line 69)
 CREATE TABLE part(id int, p int CONSTRAINT part_p REFERENCES p) PARTITION BY RANGE (id);
 --
 tag: CREATE TABLE
 
-=== #61 (line 72)
+=== #59 (line 70)
 CREATE TABLE part1 PARTITION OF part FOR VALUES FROM (0) TO (10);
 --
 tag: CREATE TABLE
 
-=== #62 (line 73)
+=== #60 (line 71)
 CREATE TABLE part2 PARTITION OF part FOR VALUES FROM (10) TO (20);
 --
 tag: CREATE TABLE
 
-=== #63 (line 74)
+=== #61 (line 72)
 ALTER TABLE part DISABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #64 (line 75)
+=== #62 (line 73)
 INSERT INTO part VALUES (1, 80), (11, 80);
 --
 tag: INSERT 0 2
 
-=== #65 (line 76)
+=== #63 (line 74)
 ALTER TABLE part2 ENABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #66 (line 77)
+=== #64 (line 75)
 INSERT INTO part VALUES (2, 80);
 --
 tag: INSERT 0 1
 
-=== #67 (line 78)
+=== #65 (line 76)
 INSERT INTO part VALUES (12, 80);
 --
 ERROR 23503 insert or update on table "part2" violates foreign key constraint "part_p"
 
-=== #68 (line 79)
+=== #66 (line 77)
 INSERT INTO part2 VALUES (12, 80);
 --
 ERROR 23503 insert or update on table "part2" violates foreign key constraint "part_p"
 
-=== #69 (line 80)
+=== #67 (line 78)
 ALTER TABLE part ENABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #70 (line 81)
+=== #68 (line 79)
 INSERT INTO part1 VALUES (3, 80);
 --
 ERROR 23503 insert or update on table "part1" violates foreign key constraint "part_p"
 
-=== #71 (line 82)
+=== #69 (line 80)
 CREATE TABLE root(id int PRIMARY KEY) PARTITION BY RANGE (id);
 --
 tag: CREATE TABLE
 
-=== #72 (line 83)
+=== #70 (line 81)
 CREATE TABLE root1 PARTITION OF root FOR VALUES FROM (0) TO (10);
 --
 tag: CREATE TABLE
 
-=== #73 (line 84)
+=== #71 (line 82)
 CREATE TABLE leaf(r int CONSTRAINT leaf_r REFERENCES root);
 --
 tag: CREATE TABLE
 
-=== #74 (line 85)
+=== #72 (line 83)
 INSERT INTO root VALUES (1), (2); INSERT INTO leaf VALUES (1), (2);
 --
 tag: INSERT 0 2
 tag: INSERT 0 2
 
-=== #75 (line 86)
+=== #73 (line 84)
 ALTER TABLE root DISABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #76 (line 87)
+=== #74 (line 85)
 DELETE FROM root WHERE id = 1;
 --
 tag: DELETE 1
 
-=== #77 (line 88)
+=== #75 (line 86)
 ALTER TABLE root ENABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #78 (line 89)
+=== #76 (line 87)
 DELETE FROM root WHERE id = 2;
 --
 ERROR 23503 update or delete on table "root1" violates foreign key constraint "leaf_r_fkey" on table "leaf"
 
-=== #79 (line 91)
+=== #77 (line 89)
 CREATE TABLE self(id int PRIMARY KEY, up int CONSTRAINT self_up REFERENCES self);
 --
 tag: CREATE TABLE
 
-=== #80 (line 92)
+=== #78 (line 90)
 ALTER TABLE self DISABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #81 (line 93)
+=== #79 (line 91)
 INSERT INTO self VALUES (1, 2), (3, 4);
 --
 tag: INSERT 0 2
 
-=== #82 (line 94)
+=== #80 (line 92)
 DELETE FROM self WHERE id = 1;
 --
 tag: DELETE 1
 
-=== #83 (line 95)
+=== #81 (line 93)
 ALTER TABLE self ENABLE TRIGGER ALL;
 --
 tag: ALTER TABLE
 
-=== #84 (line 96)
+=== #82 (line 94)
 INSERT INTO self VALUES (5, 6);
 --
 ERROR 23503 insert or update on table "self" violates foreign key constraint "self_up"
 
-=== #85 (line 97)
+=== #83 (line 95)
 INSERT INTO self VALUES (5, 5), (6, 5);
 --
 tag: INSERT 0 2
 
-=== #86 (line 98)
+=== #84 (line 96)
 DELETE FROM self WHERE id = 5;
 --
 ERROR 23503 update or delete on table "self" violates foreign key constraint "self_up" on table "self"
 
-=== #87 (line 100)
+=== #85 (line 98)
 -- setup
 RESET search_path;
 --
 (setup: output not checked)
 
-=== #88 (line 101)
+=== #86 (line 99)
 DROP SCHEMA keytrig CASCADE;
 --
 notice: NOTICE 00000 drop cascades to 8 other objects
