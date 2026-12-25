@@ -47,5 +47,6 @@ over a document that refers to entities it declares. An expression has at most
 | `XMLTABLE`, `XMLSERIALIZE ... INDENT` | supported | 0A000 |
 | `table_to_xml`, `query_to_xml`, `schema_to_xml` and the rest of that family | supported | 42883 |
 | Binary input (`COPY`, binary parameters) | follows `xmloption` | always read as content |
+| A view with a literal that is not a document, read under `xmloption = document` | works | 2200M |
 | Namespace URI that is not absolute | warning | none |
 | Element nesting | 256, more with libxml2 options | 256 |

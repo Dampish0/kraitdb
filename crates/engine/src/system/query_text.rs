@@ -475,6 +475,7 @@ impl<'a> Printer<'a> {
                 Around::Other => false,
                 _ => true,
             },
+            Form::Is(_,"DOCUMENT") => true,
             Form::Query { .. } | Form::IsNull(..) | Form::Is(..) | Form::Distinct(_) => !matches!(around,Around::Op(..) | Around::Other),
             Form::And(_) | Form::Not(_) => matches!(around,Around::And | Around::Or),
             Form::Or(_) => matches!(around,Around::Or),
@@ -594,6 +595,12 @@ impl<'a> Printer<'a> {
                 self.part(arg,true,Around::Other)?;
                 self.put(if *not { " IS NOT NULL" } else { " IS NULL" });
                 self.close();
+            }
+            // The only one that PostgreSQL always writes this way.
+            Form::Is(arg,"DOCUMENT") => {
+                if self.pretty { self.put("("); }
+                self.expr(arg,true)?;
+                self.put(if self.pretty { ") IS DOCUMENT" } else { " IS DOCUMENT" });
             }
             Form::Is(arg,text) => {
                 self.open();

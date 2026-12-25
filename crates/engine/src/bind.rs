@@ -1277,6 +1277,12 @@ impl<'a> Binder<'a> {
                 let value = match value {
                     Value::Text(s) if to == Type::Interval && max_length.is_some() => types::parse_interval_of(s, typmod)
                         .map_err(|e| e.or_at(b.pos))?,
+                    // xmloption decides whether it has to be a document. A rebound
+                    // DEFAULT was checked when it was made.
+                    Value::Text(s) if scalar == Type::Xml => match self.engine {
+                        Some(db) => types::parse_in(to, s, db.clock()?),
+                        None => parse_text(to, s),
+                    }.map_err(|e| e.or_at(b.pos))?,
                     Value::Text(s) if to.temporal().is_some() || to == Type::Timetz || to.element().is_some() || to.family().is_some() => {
                         // A DEFAULT is rebound without an engine. Literals that
                         // depend on the session wait until it's known.
@@ -2401,6 +2407,10 @@ impl<'a> Binder<'a> {
                 let order: Vec<usize> = (0..bound.len()).collect();
                 self.common_domain(&mut bound,&order,context)?;
                 let ty = common_type(&bound, context)?;
+                let of = ty.element().unwrap_or(ty);
+                if name != "coalesce" && (matches!(of, Type::Json | Type::JsonPath | Type::Xid | Type::Xml) || of.geo().is_some()) {
+                    return Err(SqlError::new("42883", format!("could not identify a comparison function for type {}", ty.name())));
+                }
                 let mut coerced = Vec::new();
                 for b in bound {
                     coerced.push(self.coerce_implicit(b, ty)?);
