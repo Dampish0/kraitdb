@@ -398,7 +398,8 @@ impl Source {
             let env = Scope { plan_depth: hidden.plan_depth, ctes: hidden.ctes.clone(), locks: hidden.locks.clone(), ..Scope::default() };
             // With a LATERAL item inside, it sees what is left of it, and runs for each such row.
             let lateral = hidden.own() > 0 && has_lateral(item);
-            let around = if lateral { Some(hidden) } else { hidden.outer.as_deref() };
+            // What it can't refer to is there to tell the error.
+            let around = if lateral || !hidden.hidden.is_empty() { Some(hidden) } else { hidden.outer.as_deref() };
             let (scope,mut inputs) = bind_from(engine,&env,std::slice::from_ref(&**item),around)?;
             let mut input = inputs.pop().ok_or_else(no_transaction)?;
             input.lateral = lateral;
@@ -1181,6 +1182,7 @@ pub(super) fn settled(b: &Bound, out: &mut BTreeSet<usize>) {
         Kind::InList { tests, .. } => if let Some(test) = tests.first() {
             // Each compares the same operand, on the left.
             if let Kind::Cmp(_,x,_) = &test.kind { carried(x,out); }
+            else if let (Some((x,_)),Kind::InList { negated: false, .. }) = (crate::in_list::array(tests),&b.kind) { carried(x,out); }
         },
         Kind::Quantified { left, all: false, .. } => carried(left,out),
         _ => carried(b,out),
@@ -1692,6 +1694,7 @@ fn quiet(b: &Bound) -> bool {
         Kind::Const(_) | Kind::Param(_) | Kind::Column(_) | Kind::WireColumn(..) | Kind::Cmp(..) | Kind::Distinct { .. }
         | Kind::And(..) | Kind::Or(..) | Kind::Not(_) | Kind::IsNull { .. } | Kind::IsBool { .. } | Kind::InList { .. } => true,
         Kind::Stable(..) => return true,
+        Kind::Call(name,_) if name == crate::in_list::ANY => true,
         Kind::Cast { operand, .. } => matches!((operand.ty,b.ty),
             (Type::Int2,Type::Int4 | Type::Int8) | (Type::Int4,Type::Int8) | (Type::Varchar | Type::Bpchar,Type::Text)),
         _ => false,
@@ -1811,6 +1814,10 @@ fn relocate(b: &mut Bound, places: &[usize]) -> bool {
         Kind::Cmp(_,x,y) | Kind::And(x,y) | Kind::Or(x,y) | Kind::Distinct { left: x, right: y, .. } =>
             relocate(x,places) && relocate(y,places),
         Kind::Not(x) | Kind::IsNull { operand: x, .. } | Kind::IsBool { operand: x, .. } | Kind::Cast { operand: x, .. } => relocate(x,places),
+        Kind::Call(name,tests) if name == crate::in_list::ANY => {
+            for t in tests { if !relocate(t,places) { return false; } }
+            true
+        }
         Kind::InList { tests, .. } => {
             for t in tests { if !relocate(t,places) { return false; } }
             true

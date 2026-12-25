@@ -143,7 +143,6 @@ has no `"char"` columns, so `char_ops` is only listed.
 |---|---|---|
 | A comparison with another integer type (`int8col = 1`, `int2col = 1`) | uses the index | no such operator in the family: not indexed |
 | A value too long for an index entry | accepted | 54000 |
-| `= ANY (array)`, also as a parameter | not indexed (`IN (...)` is) | indexed |
 
 ## GiST
 

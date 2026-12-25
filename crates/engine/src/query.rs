@@ -41,13 +41,23 @@ impl PartialEq for Fixed {
     fn eq(&self, _: &Fixed) -> bool { true }
 }
 
-/// The values of a subquery that `IN` tests.
+/// The values of a subquery or a list that `IN` tests.
+#[derive(Default)]
 pub(crate) struct Members {
     keys: BTreeSet<Vec<u8>>,
     null: bool,
 }
 
 impl Members {
+    pub fn add(&mut self, engine: &Execution, v: &Value) -> Result<(), SqlError> {
+        if v.is_null() { self.null = true; return Ok(()); }
+        let mut key = Vec::new();
+        catalog::encode_key_part(v, &mut key);
+        engine.engine.memory.keep(key.len().saturating_add(KEY))?;
+        self.keys.insert(key);
+        Ok(())
+    }
+
     /// Whether `v` is one of them; `None` if NULLs leave it open.
     pub fn contains(&self, v: &Value) -> Option<bool> {
         if self.keys.is_empty() && !self.null { return Some(false); }
@@ -64,6 +74,8 @@ impl Members {
 pub(crate) struct Memo {
     rows: BTreeMap<u64, Arc<Vec<Row>>>,
     members: BTreeMap<u64, Arc<Members>>,
+    /// Of the lists in [`crate::in_list`]; `None` for one to compare with.
+    pub(super) lists: BTreeMap<u64, Arc<Option<Members>>>,
     /// The rows of a query as keys; `None` if one holds a NULL.
     tuples: BTreeMap<u64, Arc<Option<BTreeSet<Vec<u8>>>>>,
     pub(super) matches: BTreeMap<u64, correlated::Seen>,
@@ -612,17 +624,13 @@ impl Plan {
     pub fn members(&self, engine: &Execution, from: Type, ty: Type) -> Result<Option<Arc<Members>>, SqlError> {
         let Some(id) = self.fixed.0 else { return Ok(None); };
         if let Some(found) = engine.memo()?.members.get(&id) { return Ok(Some(found.clone())); }
-        let mut members = Members { keys: BTreeSet::new(), null: false };
+        let mut members = Members::default();
         let mark = engine.engine.memory.mark();
         let rows = self.execute(engine,&[])?;
         engine.engine.memory.release(mark);
         for r in rows {
             let v = types::cast_in(r.first().unwrap_or(&Value::Null), from, ty, engine.engine.clock()?)?;
-            if v.is_null() { members.null = true; continue; }
-            let mut key = Vec::new();
-            catalog::encode_key_part(&v, &mut key);
-            engine.engine.memory.keep(key.len().saturating_add(KEY))?;
-            members.keys.insert(key);
+            members.add(engine, &v)?;
         }
         let members = Arc::new(members);
         engine.memo()?.members.insert(id, members.clone());

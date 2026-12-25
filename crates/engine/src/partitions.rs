@@ -244,9 +244,9 @@ impl Node {
             for b in tests {
                 match &b.kind {
                     Kind::IsNull { operand, negated: false } if self.is_key(n,operand) => only = Some(vec![Value::Null]),
-                    Kind::InList { tests, negated: false } => {
+                    Kind::InList { tests, negated: false, .. } => {
                         let mut list = Vec::new();
-                        for t in tests {
+                        for t in crate::in_list::tests(engine,tests).iter().flat_map(|t| t.iter()) {
                             match self.compared(engine,n,p.ty,t) {
                                 Some((CmpOp::Eq,v)) => list.push(v),
                                 _ => { list.clear(); break; }

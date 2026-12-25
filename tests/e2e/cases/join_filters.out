@@ -253,7 +253,7 @@ CREATE TABLE pt1 PARTITION OF pt FOR VALUES FROM (0) TO (100);
 tag: CREATE TABLE
 
 === #35 (line 42)
-CREATE TABLE pt2 (k int, id int);
+CREATE TABLE pt2 (id int, k int);
 --
 tag: CREATE TABLE
 

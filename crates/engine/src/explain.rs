@@ -70,7 +70,16 @@ pub(super) fn expression(db: &Engine, table: &Table, b: &Bound, depth: usize) ->
             if *negated { "!" } else { "" }, if *case_insensitive { "*" } else { "" }, child(pattern)),
         Kind::IsNull { operand, negated } =>
             format!("({} IS {}NULL)", child(operand), if *negated { "NOT " } else { "" }),
-        Kind::InList { tests, negated } => {
+        Kind::InList { tests, negated, .. } if crate::in_list::array(tests).is_some() => {
+            let (x, items) = match crate::in_list::array(tests) { Some(found) => found, None => return String::new() };
+            let known = match &items.kind { Kind::Param(n) => db.parameter_value(*n,items.pos).ok(), Kind::Const(v) => Some(v.clone()), _ => None };
+            let items = match known {
+                Some(v) if !v.is_null() => format!("'{}'::{}",display(&v).replace('\'',"''"),items.ty.name()),
+                _ => child(items),
+            };
+            format!("({} {} ({}))", child(x), if *negated { "<> ALL" } else { "= ANY" }, items)
+        }
+        Kind::InList { tests, negated, .. } => {
             let parts: Vec<_> = tests.iter().map(|test| child(test)).collect();
             format!("{}({})", if *negated { "NOT " } else { "" }, parts.join(" OR "))
         }

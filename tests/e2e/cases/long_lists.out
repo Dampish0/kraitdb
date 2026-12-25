@@ -1,0 +1,603 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA e2e_long_lists; SET search_path = e2e_long_lists;
+--
+tag: CREATE SCHEMA
+tag: SET
+
+=== #2 (line 2)
+CREATE TABLE l (id int PRIMARY KEY, g bigint, s smallint, t text, v varchar(20), c char(6), n numeric(8,2), d date, f float8, u uuid);
+--
+tag: CREATE TABLE
+
+=== #3 (line 3)
+INSERT INTO l SELECT i, i, i % 100, 't' || i, 'v' || i, 'c' || i, i / 4.0, date '2024-01-01' + i, i / 2.0, lpad(i::text, 32, '0')::uuid FROM generate_series(1, 3000) i;
+--
+tag: INSERT 0 3000
+
+=== #4 (line 4)
+INSERT INTO l VALUES (3001, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+--
+tag: INSERT 0 1
+
+=== #5 (line 5)
+CREATE INDEX ON l (g);
+--
+tag: CREATE INDEX
+
+=== #6 (line 6)
+CREATE INDEX ON l (v, s);
+--
+tag: CREATE INDEX
+
+=== #7 (line 7)
+SELECT id FROM l WHERE g IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 5000000000) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 9
+row: 10
+tag: SELECT 10
+
+=== #8 (line 8)
+SELECT id FROM l WHERE s IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 70000) AND id < 110 ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 9
+row: 101
+row: 102
+row: 103
+row: 104
+row: 105
+row: 106
+row: 107
+row: 108
+row: 109
+tag: SELECT 18
+
+=== #9 (line 9)
+SELECT count(*) FROM l WHERE s NOT IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+--
+columns: count (int8 20)
+row: 2700
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT count(*) FROM l WHERE s NOT IN (1, 2, 3, 4, 5, 6, 7, 8, 9, NULL);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #11 (line 11)
+SELECT count(*) FROM l WHERE s IN (1, 2, 3, 4, 5, 6, 7, 8, 9, NULL);
+--
+columns: count (int8 20)
+row: 270
+tag: SELECT 1
+
+=== #12 (line 12)
+SELECT count(*) FROM l WHERE (s IN (1, 2, 3, 4, 5, 6, 7, 8, 9, NULL)) IS NULL;
+--
+columns: count (int8 20)
+row: 2731
+tag: SELECT 1
+
+=== #13 (line 13)
+SELECT id FROM l WHERE t IN ('t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9 ', 't10') ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 10
+tag: SELECT 9
+
+=== #14 (line 14)
+SELECT id FROM l WHERE v IN ('v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9 ', 'v10') ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 10
+tag: SELECT 9
+
+=== #15 (line 15)
+SELECT id FROM l WHERE c IN ('c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9 ', 'c10') ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 9
+row: 10
+tag: SELECT 10
+
+=== #16 (line 16)
+SELECT id FROM l WHERE n IN (1, 1.25, 1.50, 1.750, 2, 3, 4, 5, 6, 7.0000) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 12
+row: 16
+row: 20
+row: 24
+row: 28
+tag: SELECT 10
+
+=== #17 (line 17)
+SELECT id FROM l WHERE d IN ('2024-01-02', '2024-01-03', 'Jan 4 2024', '2024-01-05', '2024-01-06', '2024-01-07', '2024-01-08', '2024-01-09', '2024-01-10') ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 9
+tag: SELECT 9
+
+=== #18 (line 18)
+SELECT id FROM l WHERE f IN (0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 'NaN', '-0') ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 9
+tag: SELECT 9
+
+=== #19 (line 19)
+SELECT id FROM l WHERE id IN (1, 2, 3, 4, 5, 6, 7, 8, 9.0, 9.5) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 9
+tag: SELECT 9
+
+=== #20 (line 20)
+SELECT id FROM l WHERE id IN (1, 2, 3, 4, 5, 6, 7, 8, g) ORDER BY 1 LIMIT 3;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #21 (line 21)
+SELECT id FROM l WHERE id + 1 IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+row: 9
+row: 10
+tag: SELECT 10
+
+=== #22 (line 22)
+SELECT id FROM l WHERE id = ANY ('{1,2,3,3000,9999,NULL}') ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 3000
+tag: SELECT 4
+
+=== #23 (line 23)
+SELECT id FROM l WHERE g = ANY ('{1,2,3,3000,9999}'::int[]) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 3000
+tag: SELECT 4
+
+=== #24 (line 24)
+SELECT id FROM l WHERE id = ANY ('{1,2,5000000000}'::bigint[]) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #25 (line 25)
+SELECT id FROM l WHERE id = ANY (ARRAY[[4, 5], [6, 7]]) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 4
+row: 5
+row: 6
+row: 7
+tag: SELECT 4
+
+=== #26 (line 26)
+SELECT id FROM l WHERE v = ANY ('{v1,v2,"v3 "}') ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #27 (line 27)
+SELECT id FROM l WHERE t = ANY (ARRAY['t1', NULL, 't2']) ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #28 (line 28)
+SELECT id FROM l WHERE u = ANY ('{00000000-0000-0000-0000-000000000012}') ORDER BY 1;
+--
+columns: id (int4 23)
+row: 12
+tag: SELECT 1
+
+=== #29 (line 29)
+SELECT id FROM l WHERE v = ANY ('{v1,v2,v3}') AND s = ANY ('{1,3}') ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #30 (line 30)
+SELECT count(*) FROM l WHERE id = ANY ('{}');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #31 (line 31)
+SELECT count(*) FROM l WHERE id = ANY (NULL::int[]);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #32 (line 32)
+SELECT count(*) FILTER (WHERE (g = ANY ('{}')) IS NULL), count(*) FILTER (WHERE (g = ANY ('{1}')) IS NULL), count(*) FILTER (WHERE (g = ANY ('{1,NULL}')) IS NULL) FROM l;
+--
+columns: count (int8 20) | count (int8 20) | count (int8 20)
+row: 0 | 1 | 3000
+tag: SELECT 1
+
+=== #33 (line 33)
+SELECT count(*) FROM l WHERE g <> ALL ('{1,2,3}');
+--
+columns: count (int8 20)
+row: 2997
+tag: SELECT 1
+
+=== #34 (line 34)
+SELECT count(*) FROM l WHERE g <> ALL ('{1,2,NULL}');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #35 (line 35)
+SELECT count(*) FROM l WHERE g <> ALL ('{}');
+--
+columns: count (int8 20)
+row: 3001
+tag: SELECT 1
+
+=== #36 (line 36)
+SELECT NULL::int = ANY ('{}'::int[]), NULL::int <> ALL ('{}'::int[]), 1 = ANY ('{2,NULL}'), 1 <> ALL ('{2,NULL}'), 1 = ANY ('{1,NULL}');
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | NULL | NULL | t
+tag: SELECT 1
+
+=== #37 (line 37)
+SET enable_seqscan = off; SET enable_bitmapscan = off;
+--
+tag: SET
+tag: SET
+
+=== #38 (line 38)
+EXPLAIN (COSTS OFF) SELECT * FROM l WHERE id = ANY ('{1,2,3}');
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using l_pkey on l
+row: "  Index Cond: (id = ANY ('{1,2,3}'::integer[]))"
+tag: EXPLAIN
+
+=== #39 (line 39)
+EXPLAIN (COSTS OFF) SELECT * FROM l WHERE id = ANY (ARRAY[1, 2, 3]);
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using l_pkey on l
+row: "  Index Cond: (id = ANY ('{1,2,3}'::integer[]))"
+tag: EXPLAIN
+
+=== #40 (line 40)
+RESET enable_seqscan; RESET enable_bitmapscan;
+--
+tag: RESET
+tag: RESET
+
+=== #41 (line 41)
+PREPARE p (int[]) AS SELECT id FROM l WHERE id = ANY ($1) ORDER BY 1;
+--
+tag: PREPARE
+
+=== #42 (line 42)
+EXECUTE p ('{7,8}'); EXECUTE p ('{9}'); EXECUTE p ('{}'); EXECUTE p (NULL);
+--
+columns: id (int4 23)
+row: 7
+row: 8
+tag: SELECT 2
+columns: id (int4 23)
+row: 9
+tag: SELECT 1
+columns: id (int4 23)
+tag: SELECT 0
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #43 (line 43)
+PREPARE q (int, int) AS SELECT id FROM l WHERE id = ANY (ARRAY[$1, $2]) ORDER BY 1;
+--
+tag: PREPARE
+
+=== #44 (line 44)
+EXECUTE q (7, 8); EXECUTE q (NULL, 9);
+--
+columns: id (int4 23)
+row: 7
+row: 8
+tag: SELECT 2
+columns: id (int4 23)
+row: 9
+tag: SELECT 1
+
+=== #45 (line 45)
+PREPARE r (int, int) AS SELECT id FROM l WHERE g IN ($1, $2, 1, 2, 3, 4, 5, 6, 7) ORDER BY 1;
+--
+tag: PREPARE
+
+=== #46 (line 46)
+EXECUTE r (7, 8); EXECUTE r (NULL, 9);
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 8
+tag: SELECT 8
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+row: 6
+row: 7
+row: 9
+tag: SELECT 8
+
+=== #47 (line 47)
+CREATE FUNCTION f(a int[]) RETURNS bigint LANGUAGE sql AS 'SELECT count(*) FROM l WHERE id = ANY (a)';
+--
+tag: CREATE FUNCTION
+
+=== #48 (line 48)
+SELECT f('{1,2}'), f('{3}'), f(ARRAY[id, id + 1]) FROM l WHERE id IN (1, 3000, 3001) ORDER BY id;
+--
+columns: f (int8 20) | f (int8 20) | f (int8 20)
+row: 2 | 1 | 2
+row: 2 | 1 | 2
+row: 2 | 1 | 1
+tag: SELECT 3
+
+=== #49 (line 49)
+CREATE FUNCTION h(a int, b int) RETURNS bigint LANGUAGE plpgsql AS 'BEGIN RETURN (SELECT count(*) FROM l WHERE g IN (a, b, 1, 2, 3, 4, 5, 6, 7, 8)); END';
+--
+tag: CREATE FUNCTION
+
+=== #50 (line 50)
+SELECT h(1, 2), h(9, 10), h(11, 1);
+--
+columns: h (int8 20) | h (int8 20) | h (int8 20)
+row: 8 | 10 | 9
+tag: SELECT 1
+
+=== #51 (line 51)
+WITH u AS (UPDATE l SET t = 'x' WHERE id = ANY ('{1,2}') RETURNING id, t) SELECT id, t FROM u ORDER BY id;
+--
+columns: id (int4 23) | t (text 25)
+row: 1 | x
+row: 2 | x
+tag: SELECT 2
+
+=== #52 (line 52)
+WITH d AS (DELETE FROM l WHERE id = ANY ('{1,3}') RETURNING id) SELECT id FROM d ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #53 (line 53)
+CREATE TABLE r (lid int, w text);
+--
+tag: CREATE TABLE
+
+=== #54 (line 54)
+INSERT INTO r SELECT i, 'w' || i FROM generate_series(1, 40) i;
+--
+tag: INSERT 0 40
+
+=== #55 (line 55)
+SELECT l.id, r.w FROM l LEFT JOIN r ON r.lid = l.id WHERE l.id IN (2, 4, 5, 6, 38, 39, 40, 41, 42, 43) ORDER BY 1;
+--
+columns: id (int4 23) | w (text 25)
+row: 2 | w2
+row: 4 | w4
+row: 5 | w5
+row: 6 | w6
+row: 38 | w38
+row: 39 | w39
+row: 40 | w40
+row: 41 | NULL
+row: 42 | NULL
+row: 43 | NULL
+tag: SELECT 10
+
+=== #56 (line 56)
+SELECT l.id, r.w FROM l LEFT JOIN r ON r.lid = l.id WHERE r.lid = ANY ('{2,4,99}') ORDER BY 1;
+--
+columns: id (int4 23) | w (text 25)
+row: 2 | w2
+row: 4 | w4
+tag: SELECT 2
+
+=== #57 (line 57)
+SELECT l.id, r.w FROM l LEFT JOIN r ON r.lid = l.id WHERE r.lid <> ALL ('{}') AND l.id < 5 ORDER BY 1;
+--
+columns: id (int4 23) | w (text 25)
+row: 2 | w2
+row: 4 | w4
+tag: SELECT 2
+
+=== #58 (line 58)
+CREATE TABLE p (k int, x text) PARTITION BY LIST (k);
+--
+tag: CREATE TABLE
+
+=== #59 (line 59)
+CREATE TABLE p1 PARTITION OF p FOR VALUES IN (1, 2);
+--
+tag: CREATE TABLE
+
+=== #60 (line 60)
+CREATE TABLE p2 PARTITION OF p FOR VALUES IN (3, 4);
+--
+tag: CREATE TABLE
+
+=== #61 (line 61)
+INSERT INTO p VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd');
+--
+tag: INSERT 0 4
+
+=== #62 (line 62)
+SELECT tableoid::regclass::text, * FROM p WHERE k = ANY ('{2,3}') ORDER BY k;
+--
+columns: tableoid (text 25) | k (int4 23) | x (text 25)
+row: p1 | 2 | b
+row: p2 | 3 | c
+tag: SELECT 2
+
+=== #63 (line 63)
+EXPLAIN (COSTS OFF) SELECT * FROM p WHERE k = ANY ('{1,2}');
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on p1 p
+row: "  Filter: (k = ANY ('{1,2}'::integer[]))"
+tag: EXPLAIN
+
+=== #64 (line 64)
+CREATE TABLE k (n int CHECK (n IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)), m int CHECK (m = ANY ('{1,2}')));
+--
+tag: CREATE TABLE
+
+=== #65 (line 65)
+INSERT INTO k VALUES (1, 1), (10, 2), (NULL, NULL);
+--
+tag: INSERT 0 3
+
+=== #66 (line 66)
+INSERT INTO k VALUES (11, 1);
+--
+ERROR 23514 new row for relation "k" violates check constraint "k_n_check"
+
+=== #67 (line 67)
+INSERT INTO k VALUES (1, 3);
+--
+ERROR 23514 new row for relation "k" violates check constraint "k_m_check"
+
+=== #68 (line 68)
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'k'::regclass ORDER BY conname;
+--
+columns: pg_get_constraintdef (text 25)
+row: CHECK ((m = ANY ('{1,2}'::integer[])))
+row: CHECK ((n = ANY (ARRAY[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])))
+tag: SELECT 2
+
+=== #69 (line 69)
+SET search_path = public;
+--
+tag: SET
+
+=== #70 (line 70)
+DROP SCHEMA e2e_long_lists CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 6 other objects
+tag: DROP SCHEMA

@@ -115,25 +115,30 @@ fn stable(b: &Bound) -> bool {
     b.children().iter().any(|c| stable(c))
 }
 
+fn settle(engine: &Engine,arg: &mut Bound) {
+    if matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::WireColumn(..) | Kind::Param(_)) || !constant(arg) { return; }
+    if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
+        arg.kind = if stable(arg) { Kind::Stable(Box::new(arg.clone()),v) } else { Kind::Const(v) };
+    }
+}
+
 pub fn fold(engine: &Engine,b: &mut Bound) {
     match &mut b.kind {
         Kind::And(x,y) => { fold(engine,x); fold(engine,y); }
+        // The array of `= ANY`.
+        Kind::InList { tests,.. } if crate::in_list::array(tests).is_some() => {
+            if let Some(Kind::Call(_,args)) = tests.first_mut().map(|t| &mut t.kind) {
+                if let Some(array) = args.get_mut(1) { settle(engine,array); }
+            }
+        }
         Kind::Call(name,args) if methods::folds(name) => {
             for arg in args.iter_mut() {
-                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::WireColumn(..) | Kind::Param(_)) && constant(arg) {
-                    if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
-                        arg.kind = if stable(arg) { Kind::Stable(Box::new(arg.clone()),v) } else { Kind::Const(v) };
-                    }
-                }
+                settle(engine,arg);
             }
         }
         Kind::Cmp(_,x,y) => {
             for arg in [x,y] {
-                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::WireColumn(..) | Kind::Param(_)) && constant(arg) {
-                    if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
-                        arg.kind = if stable(arg) { Kind::Stable(arg.clone(),v) } else { Kind::Const(v) };
-                    }
-                }
+                settle(engine,arg);
             }
         }
         _ => {}
@@ -216,9 +221,9 @@ impl<'a> Path<'a> {
                         Kind::IsNull { operand, negated: false } if index.matches(i,operand) => {
                             eq = Some((n, Value::Null));
                         }
-                        Kind::InList { tests, negated: false } => {
+                        Kind::InList { tests, negated: false, .. } => {
                             let mut values = BTreeMap::new();
-                            for test in tests {
+                            for test in crate::in_list::tests(engine, tests).iter().flat_map(|t| t.iter()) {
                                 if let Some((Eq, value)) = comparison(engine, test, index,i, c.ty) {
                                     if let Ok(k) = btree::encode(&[*c], &[value.clone()]) {
                                         values.insert(k, value);

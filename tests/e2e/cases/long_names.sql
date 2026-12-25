@@ -1,0 +1,17 @@
+CREATE SCHEMA e2e_long_names; SET search_path = e2e_long_names; SET client_min_messages = warning;
+CREATE TABLE short_one (id int);
+CREATE TABLE aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (id int);
+SELECT relname::text FROM pg_class WHERE relname = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::text;
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname IN ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'short_one');
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname IN ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname = ANY ('{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}');
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname <> 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname BETWEEN 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' AND 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname IS NOT DISTINCT FROM 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+PREPARE p AS SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname = $1;
+EXECUTE p ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+SELECT length('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::name), 'éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::name::text;
+SELECT table_name::text FROM information_schema.tables WHERE table_schema = 'e2e_long_names' AND table_name = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+SET search_path = public;
+DROP SCHEMA e2e_long_names CASCADE;

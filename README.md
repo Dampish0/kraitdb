@@ -112,7 +112,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | **Replication** | [Streaming replication, hot standby, synchronous commit and promotion](docs/replication.md) |
 | **Security** | [SCRAM-SHA-256 and access rules](docs/auth.md), [roles, privileges and row-level security](docs/roles.md), [experimental TLS 1.3](docs/tls.md) |
 | **Full-text search** | [`tsvector` and `tsquery`, the `simple`, `english` and `french` configurations, ranking, headlines and GIN](docs/search.md) |
-| **Extensions** | [`CREATE EXTENSION` for `uuid-ossp`, `pgcrypto`, `citext`, `unaccent`, `fuzzystrmatch`, `pg_trgm`, `btree_gin`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
+| **Extensions** | [`CREATE EXTENSION` for `citext`, `hstore`, `pg_trgm`, `pgcrypto`, `uuid-ossp`, `tablefunc`, `unaccent`, `fuzzystrmatch`, `bloom`, `btree_gin`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
 | **Observability** | [`ANALYZE`, automatic too, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
 
 This table describes `main`. The [release notes](https://github.com/Dampish0/rattledb/releases) list what each release contains.

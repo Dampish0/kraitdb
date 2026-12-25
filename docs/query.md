@@ -126,6 +126,12 @@ scalar, ARRAY and LATERAL subqueries over tables, views and CTEs. A subquery
 whose WHERE calls a volatile or user-defined function, that locks rows, or
 whose rows need more than 128 MB is still read for every outer row.
 
+`x IN (…)`, `x = ANY (array)` and their negations over constants or parameters
+are the same thing here (`in_list.rs`). An index on `x` serves both, and they
+prune partitions. With nine items or more, and a type whose values compare byte
+by byte once normalized, the items become a set the first time a row needs them,
+so a scan costs one lookup per row and not one comparison per item.
+
 Tables in a FROM list are joined in the written order, with one exception: with
 three or more and no LATERAL among them, `join.rs` `linked` takes the next table
 that an equality in WHERE links to those already joined. `FROM a, b, c WHERE

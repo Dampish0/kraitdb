@@ -12,7 +12,7 @@ fn overflow() -> SqlError {
     SqlError::new(codes::NUMERIC_VALUE_OUT_OF_RANGE, String::from("value out of range: overflow"))
 }
 
-fn as_bool(value: &Value) -> Option<bool> {
+pub(crate) fn as_bool(value: &Value) -> Option<bool> {
     match value {
         Value::Bool(b) => Some(*b),
         _ => None,
@@ -274,21 +274,8 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             let v = as_bool(&eval(engine, operand, row, aggregates)?);
             Ok(Value::Bool((v == *value) != *negated))
         }
-        Kind::InList { tests, negated } => {
-            let mut saw_null = false;
-            for test in tests {
-                match as_bool(&eval(engine, test, row, aggregates)?) {
-                    Some(true) => return Ok(Value::Bool(!*negated)),
-                    Some(false) => {}
-                    None => saw_null = true,
-                }
-            }
-            if saw_null {
-                Ok(Value::Null)
-            } else {
-                Ok(Value::Bool(*negated))
-            }
-        }
+        Kind::InList { tests, negated, known } =>
+            Ok(crate::in_list::evaluate(engine, tests, *known, row, aggregates)?.map_or(Value::Null, |found| Value::Bool(found != *negated))),
         Kind::Like { operand, pattern, escape, negated, case_insensitive } => {
             let v = eval(engine, operand, row, aggregates)?;
             let p = eval(engine, pattern, row, aggregates)?;

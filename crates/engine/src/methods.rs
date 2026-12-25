@@ -127,9 +127,11 @@ fn scalar_need(engine: &Execution, index: &Index, n: usize, ty: Type, b: &Bound,
         let op = match op { Eq => "=", Lt => "<", LtEq => "<=", Gt => ">", GtEq => ">=", NotEq => return None };
         am::gin::query(am::gin::Class::Scalar,op,&v).ok().flatten()
     };
-    let Kind::InList { tests, negated: false } = &b.kind else { return ask(b); };
+    let Kind::InList { tests, negated: false, .. } = &b.kind else { return ask(b); };
+    let tests = crate::in_list::tests(engine,tests)?;
+    if tests.is_empty() { return None; }
     let mut any = Vec::new();
-    for test in tests {
+    for test in tests.iter() {
         match ask(test)? {
             am::gin::Need::All(e) | am::gin::Need::Any(e) => any.extend(e),
             _ => return None,

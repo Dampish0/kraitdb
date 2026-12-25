@@ -39,7 +39,7 @@ SELECT a.id, a.note, b.id FROM a LEFT JOIN b ON b.aid = a.id WHERE a.id = 5 ORDE
 SELECT a.id, a.note, b.id FROM ONLY a LEFT JOIN b ON b.aid = a.id WHERE a.id = 5 ORDER BY 2, 3;
 CREATE TABLE pt(id int, k int) PARTITION BY RANGE (id);
 CREATE TABLE pt1 PARTITION OF pt FOR VALUES FROM (0) TO (100);
-CREATE TABLE pt2 (k int, id int);
+CREATE TABLE pt2 (id int, k int);
 ALTER TABLE pt ATTACH PARTITION pt2 FOR VALUES FROM (100) TO (200);
 INSERT INTO pt SELECT g, g * 2 FROM generate_series(1, 199) g;
 SELECT pt.*, b.id FROM pt LEFT JOIN b ON b.aid = pt.id WHERE pt.id IN (99, 101) ORDER BY 1, 3;

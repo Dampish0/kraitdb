@@ -148,6 +148,7 @@ mod extension_schemas;
 mod geometry;
 mod ranges_user;
 mod held;
+mod in_list;
 mod hstore_ext;
 mod extras;
 mod arrays;

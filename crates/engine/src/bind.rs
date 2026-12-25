@@ -131,8 +131,9 @@ pub(crate) enum Kind {
     Or(Box<Bound>, Box<Bound>),
     IsNull { operand: Box<Bound>, negated: bool },
     IsBool { operand: Box<Bound>, value: Option<bool>, negated: bool },
-    /// `x IN (...)` as one bound `x = item` per item.
-    InList { tests: Vec<Bound>, negated: bool },
+    /// `x IN (...)` as one bound `x = item` per item, or `x = ANY (array)` as
+    /// one test. See [`crate::in_list`].
+    InList { tests: Vec<Bound>, negated: bool, known: crate::in_list::Listed },
     Like { operand: Box<Bound>, pattern: Box<Bound>, escape: Option<Box<Bound>>, negated: bool, case_insensitive: bool },
     Case { whens: Vec<(Bound, Bound)>, else_result: Option<Box<Bound>> },
     Coalesce(Vec<Bound>),
@@ -827,7 +828,7 @@ impl<'a> Binder<'a> {
                         e
                     })?);
                 }
-                Ok(crate::held::once(values, Bound::new(Kind::InList { tests, negated: *negated }, Type::Bool, pos)))
+                Ok(crate::held::once(values, crate::in_list::list(tests, *negated, pos)))
             }
             ExprKind::Like { operand, pattern, escape, negated, case_insensitive } => {
                 let a = self.bind(operand)?;
@@ -904,7 +905,7 @@ impl<'a> Binder<'a> {
             }
             ExprKind::Function { name, .. } if name.starts_with(crate::record_call::READY) => self.ready_part(name),
             ExprKind::Function { name, args, star, distinct, builtin } =>
-                self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()).or_else(|e| {
+                self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()).map(crate::in_list::quantified).or_else(|e| {
                     match args.as_slice() {
                         // Not for an error of a call inside the argument.
                         [arg] if e.code == "42883" && e.position == Some(at) && !*star && !*distinct => self.call_field(name,arg,at,e),
