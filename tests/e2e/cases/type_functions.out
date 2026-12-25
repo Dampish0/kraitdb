@@ -1,0 +1,414 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+DROP VIEW IF EXISTS tf_a, tf_b, tf_c, tf_d, tf_e, tf_f, tf_g, tf_h;
+--
+notice: NOTICE 00000 view "tf_a" does not exist, skipping
+notice: NOTICE 00000 view "tf_b" does not exist, skipping
+notice: NOTICE 00000 view "tf_c" does not exist, skipping
+notice: NOTICE 00000 view "tf_d" does not exist, skipping
+notice: NOTICE 00000 view "tf_e" does not exist, skipping
+notice: NOTICE 00000 view "tf_f" does not exist, skipping
+notice: NOTICE 00000 view "tf_g" does not exist, skipping
+notice: NOTICE 00000 view "tf_h" does not exist, skipping
+tag: DROP VIEW
+
+=== #2 (line 3)
+DROP TABLE IF EXISTS tf_t;
+--
+notice: NOTICE 00000 table "tf_t" does not exist, skipping
+tag: DROP TABLE
+
+=== #3 (line 4)
+DROP TYPE IF EXISTS tf_enum, tf_row CASCADE;
+--
+notice: NOTICE 00000 type "tf_enum" does not exist, skipping
+notice: NOTICE 00000 type "tf_row" does not exist, skipping
+tag: DROP TYPE
+
+=== #4 (line 5)
+DROP DOMAIN IF EXISTS tf_dom, tf_doms;
+--
+notice: NOTICE 00000 type "tf_dom" does not exist, skipping
+notice: NOTICE 00000 type "tf_doms" does not exist, skipping
+tag: DROP DOMAIN
+
+=== #5 (line 6)
+DROP TYPE IF EXISTS tf_range;
+--
+notice: NOTICE 00000 type "tf_range" does not exist, skipping
+tag: DROP TYPE
+
+=== #6 (line 7)
+DROP EXTENSION IF EXISTS ltree CASCADE;
+--
+notice: NOTICE 00000 extension "ltree" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #7 (line 8)
+DROP EXTENSION IF EXISTS hstore CASCADE;
+--
+notice: NOTICE 00000 extension "hstore" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #8 (line 9)
+DROP EXTENSION IF EXISTS citext CASCADE;
+--
+notice: NOTICE 00000 extension "citext" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #9 (line 10)
+CREATE EXTENSION ltree; CREATE EXTENSION hstore; CREATE EXTENSION citext;
+--
+tag: CREATE EXTENSION
+tag: CREATE EXTENSION
+tag: CREATE EXTENSION
+
+=== #10 (line 11)
+CREATE TYPE tf_enum AS ENUM ('a','b'); CREATE TYPE tf_row AS (a int, b text); CREATE DOMAIN tf_dom AS varchar(9); CREATE DOMAIN tf_doms AS int[]; CREATE TYPE tf_range AS RANGE (subtype = int4);
+--
+tag: CREATE TYPE
+tag: CREATE TYPE
+tag: CREATE DOMAIN
+tag: CREATE DOMAIN
+tag: CREATE TYPE
+
+=== #11 (line 12)
+SELECT typname, typinput, typoutput, typreceive, typsend, typmodin, typmodout FROM pg_type WHERE oid < 10000 AND typname <> 'pg_node_tree' AND typrelid = 0 AND typcategory <> 'A' ORDER BY oid;
+--
+columns: typname (name 19) | typinput (? 24) | typoutput (? 24) | typreceive (? 24) | typsend (? 24) | typmodin (? 24) | typmodout (? 24)
+row: bool | boolin | boolout | boolrecv | boolsend | - | -
+row: bytea | byteain | byteaout | bytearecv | byteasend | - | -
+row: char | charin | charout | charrecv | charsend | - | -
+row: name | namein | nameout | namerecv | namesend | - | -
+row: int8 | int8in | int8out | int8recv | int8send | - | -
+row: int2 | int2in | int2out | int2recv | int2send | - | -
+row: int4 | int4in | int4out | int4recv | int4send | - | -
+row: regproc | regprocin | regprocout | regprocrecv | regprocsend | - | -
+row: text | textin | textout | textrecv | textsend | - | -
+row: oid | oidin | oidout | oidrecv | oidsend | - | -
+row: tid | tidin | tidout | tidrecv | tidsend | - | -
+row: xid | xidin | xidout | xidrecv | xidsend | - | -
+row: cid | cidin | cidout | cidrecv | cidsend | - | -
+row: pg_ddl_command | pg_ddl_command_in | pg_ddl_command_out | pg_ddl_command_recv | pg_ddl_command_send | - | -
+row: json | json_in | json_out | json_recv | json_send | - | -
+row: xml | xml_in | xml_out | xml_recv | xml_send | - | -
+row: table_am_handler | table_am_handler_in | table_am_handler_out | - | - | - | -
+row: index_am_handler | index_am_handler_in | index_am_handler_out | - | - | - | -
+row: point | point_in | point_out | point_recv | point_send | - | -
+row: lseg | lseg_in | lseg_out | lseg_recv | lseg_send | - | -
+row: path | path_in | path_out | path_recv | path_send | - | -
+row: box | box_in | box_out | box_recv | box_send | - | -
+row: polygon | poly_in | poly_out | poly_recv | poly_send | - | -
+row: line | line_in | line_out | line_recv | line_send | - | -
+row: cidr | cidr_in | cidr_out | cidr_recv | cidr_send | - | -
+row: float4 | float4in | float4out | float4recv | float4send | - | -
+row: float8 | float8in | float8out | float8recv | float8send | - | -
+row: unknown | unknownin | unknownout | unknownrecv | unknownsend | - | -
+row: circle | circle_in | circle_out | circle_recv | circle_send | - | -
+row: macaddr8 | macaddr8_in | macaddr8_out | macaddr8_recv | macaddr8_send | - | -
+row: money | cash_in | cash_out | cash_recv | cash_send | - | -
+row: macaddr | macaddr_in | macaddr_out | macaddr_recv | macaddr_send | - | -
+row: inet | inet_in | inet_out | inet_recv | inet_send | - | -
+row: aclitem | aclitemin | aclitemout | - | - | - | -
+row: bpchar | bpcharin | bpcharout | bpcharrecv | bpcharsend | bpchartypmodin | bpchartypmodout
+row: varchar | varcharin | varcharout | varcharrecv | varcharsend | varchartypmodin | varchartypmodout
+row: date | date_in | date_out | date_recv | date_send | - | -
+row: time | time_in | time_out | time_recv | time_send | timetypmodin | timetypmodout
+row: timestamp | timestamp_in | timestamp_out | timestamp_recv | timestamp_send | timestamptypmodin | timestamptypmodout
+row: timestamptz | timestamptz_in | timestamptz_out | timestamptz_recv | timestamptz_send | timestamptztypmodin | timestamptztypmodout
+row: interval | interval_in | interval_out | interval_recv | interval_send | intervaltypmodin | intervaltypmodout
+row: timetz | timetz_in | timetz_out | timetz_recv | timetz_send | timetztypmodin | timetztypmodout
+row: bit | bit_in | bit_out | bit_recv | bit_send | bittypmodin | bittypmodout
+row: varbit | varbit_in | varbit_out | varbit_recv | varbit_send | varbittypmodin | varbittypmodout
+row: numeric | numeric_in | numeric_out | numeric_recv | numeric_send | numerictypmodin | numerictypmodout
+row: refcursor | textin | textout | textrecv | textsend | - | -
+row: regprocedure | regprocedurein | regprocedureout | regprocedurerecv | regproceduresend | - | -
+row: regoper | regoperin | regoperout | regoperrecv | regopersend | - | -
+row: regoperator | regoperatorin | regoperatorout | regoperatorrecv | regoperatorsend | - | -
+row: regclass | regclassin | regclassout | regclassrecv | regclasssend | - | -
+row: regtype | regtypein | regtypeout | regtyperecv | regtypesend | - | -
+row: record | record_in | record_out | record_recv | record_send | - | -
+row: cstring | cstring_in | cstring_out | cstring_recv | cstring_send | - | -
+row: any | any_in | any_out | - | - | - | -
+row: anyarray | anyarray_in | anyarray_out | anyarray_recv | anyarray_send | - | -
+row: void | void_in | void_out | void_recv | void_send | - | -
+row: trigger | trigger_in | trigger_out | - | - | - | -
+row: language_handler | language_handler_in | language_handler_out | - | - | - | -
+row: internal | internal_in | internal_out | - | - | - | -
+row: anyelement | anyelement_in | anyelement_out | - | - | - | -
+row: _record | array_in | array_out | array_recv | array_send | - | -
+row: anynonarray | anynonarray_in | anynonarray_out | - | - | - | -
+row: uuid | uuid_in | uuid_out | uuid_recv | uuid_send | - | -
+row: txid_snapshot | txid_snapshot_in | txid_snapshot_out | txid_snapshot_recv | txid_snapshot_send | - | -
+row: fdw_handler | fdw_handler_in | fdw_handler_out | - | - | - | -
+row: pg_lsn | pg_lsn_in | pg_lsn_out | pg_lsn_recv | pg_lsn_send | - | -
+row: tsm_handler | tsm_handler_in | tsm_handler_out | - | - | - | -
+row: pg_ndistinct | pg_ndistinct_in | pg_ndistinct_out | pg_ndistinct_recv | pg_ndistinct_send | - | -
+row: pg_dependencies | pg_dependencies_in | pg_dependencies_out | pg_dependencies_recv | pg_dependencies_send | - | -
+row: anyenum | anyenum_in | anyenum_out | - | - | - | -
+row: tsvector | tsvectorin | tsvectorout | tsvectorrecv | tsvectorsend | - | -
+row: tsquery | tsqueryin | tsqueryout | tsqueryrecv | tsquerysend | - | -
+row: gtsvector | gtsvectorin | gtsvectorout | - | - | - | -
+row: regconfig | regconfigin | regconfigout | regconfigrecv | regconfigsend | - | -
+row: regdictionary | regdictionaryin | regdictionaryout | regdictionaryrecv | regdictionarysend | - | -
+row: jsonb | jsonb_in | jsonb_out | jsonb_recv | jsonb_send | - | -
+row: anyrange | anyrange_in | anyrange_out | - | - | - | -
+row: event_trigger | event_trigger_in | event_trigger_out | - | - | - | -
+row: int4range | range_in | range_out | range_recv | range_send | - | -
+row: numrange | range_in | range_out | range_recv | range_send | - | -
+row: tsrange | range_in | range_out | range_recv | range_send | - | -
+row: tstzrange | range_in | range_out | range_recv | range_send | - | -
+row: daterange | range_in | range_out | range_recv | range_send | - | -
+row: int8range | range_in | range_out | range_recv | range_send | - | -
+row: jsonpath | jsonpath_in | jsonpath_out | jsonpath_recv | jsonpath_send | - | -
+row: regnamespace | regnamespacein | regnamespaceout | regnamespacerecv | regnamespacesend | - | -
+row: regrole | regrolein | regroleout | regrolerecv | regrolesend | - | -
+row: regcollation | regcollationin | regcollationout | regcollationrecv | regcollationsend | - | -
+row: int4multirange | multirange_in | multirange_out | multirange_recv | multirange_send | - | -
+row: nummultirange | multirange_in | multirange_out | multirange_recv | multirange_send | - | -
+row: tsmultirange | multirange_in | multirange_out | multirange_recv | multirange_send | - | -
+row: tstzmultirange | multirange_in | multirange_out | multirange_recv | multirange_send | - | -
+row: datemultirange | multirange_in | multirange_out | multirange_recv | multirange_send | - | -
+row: int8multirange | multirange_in | multirange_out | multirange_recv | multirange_send | - | -
+row: anymultirange | anymultirange_in | anymultirange_out | - | - | - | -
+row: anycompatiblemultirange | anycompatiblemultirange_in | anycompatiblemultirange_out | - | - | - | -
+row: pg_brin_bloom_summary | brin_bloom_summary_in | brin_bloom_summary_out | brin_bloom_summary_recv | brin_bloom_summary_send | - | -
+row: pg_brin_minmax_multi_summary | brin_minmax_multi_summary_in | brin_minmax_multi_summary_out | brin_minmax_multi_summary_recv | brin_minmax_multi_summary_send | - | -
+row: pg_mcv_list | pg_mcv_list_in | pg_mcv_list_out | pg_mcv_list_recv | pg_mcv_list_send | - | -
+row: pg_snapshot | pg_snapshot_in | pg_snapshot_out | pg_snapshot_recv | pg_snapshot_send | - | -
+row: xid8 | xid8in | xid8out | xid8recv | xid8send | - | -
+row: anycompatible | anycompatible_in | anycompatible_out | - | - | - | -
+row: anycompatiblearray | anycompatiblearray_in | anycompatiblearray_out | anycompatiblearray_recv | anycompatiblearray_send | - | -
+row: anycompatiblenonarray | anycompatiblenonarray_in | anycompatiblenonarray_out | - | - | - | -
+row: anycompatiblerange | anycompatiblerange_in | anycompatiblerange_out | - | - | - | -
+tag: SELECT 105
+
+=== #12 (line 13)
+SELECT typname, typinput, typoutput, typreceive, typsend, typmodin, typmodout, typanalyze, typsubscript FROM pg_type WHERE typname IN ('_int4','_numeric','_varchar','int2vector','oidvector','int4range','int4multirange','_int4range','point','jsonb','tsvector','name','pg_class','_text') ORDER BY oid;
+--
+columns: typname (name 19) | typinput (? 24) | typoutput (? 24) | typreceive (? 24) | typsend (? 24) | typmodin (? 24) | typmodout (? 24) | typanalyze (? 24) | typsubscript (? 24)
+row: name | namein | nameout | namerecv | namesend | - | - | - | raw_array_subscript_handler
+row: int2vector | int2vectorin | int2vectorout | int2vectorrecv | int2vectorsend | - | - | - | array_subscript_handler
+row: oidvector | oidvectorin | oidvectorout | oidvectorrecv | oidvectorsend | - | - | - | array_subscript_handler
+row: pg_class | record_in | record_out | record_recv | record_send | - | - | - | -
+row: point | point_in | point_out | point_recv | point_send | - | - | - | raw_array_subscript_handler
+row: _int4 | array_in | array_out | array_recv | array_send | - | - | array_typanalyze | array_subscript_handler
+row: _text | array_in | array_out | array_recv | array_send | - | - | array_typanalyze | array_subscript_handler
+row: _varchar | array_in | array_out | array_recv | array_send | varchartypmodin | varchartypmodout | array_typanalyze | array_subscript_handler
+row: _numeric | array_in | array_out | array_recv | array_send | numerictypmodin | numerictypmodout | array_typanalyze | array_subscript_handler
+row: tsvector | tsvectorin | tsvectorout | tsvectorrecv | tsvectorsend | - | - | ts_typanalyze | -
+row: jsonb | jsonb_in | jsonb_out | jsonb_recv | jsonb_send | - | - | - | jsonb_subscript_handler
+row: int4range | range_in | range_out | range_recv | range_send | - | - | range_typanalyze | -
+row: _int4range | array_in | array_out | array_recv | array_send | - | - | array_typanalyze | array_subscript_handler
+row: int4multirange | multirange_in | multirange_out | multirange_recv | multirange_send | - | - | multirange_typanalyze | -
+tag: SELECT 14
+
+=== #13 (line 14)
+SELECT typname, typinput, typoutput, typreceive, typsend, typmodin, typanalyze, typsubscript FROM pg_type WHERE typname ~ '^_?tf_' ORDER BY typname;
+--
+columns: typname (name 19) | typinput (? 24) | typoutput (? 24) | typreceive (? 24) | typsend (? 24) | typmodin (? 24) | typanalyze (? 24) | typsubscript (? 24)
+row: _tf_dom | array_in | array_out | array_recv | array_send | - | array_typanalyze | array_subscript_handler
+row: _tf_doms | array_in | array_out | array_recv | array_send | - | array_typanalyze | array_subscript_handler
+row: _tf_enum | array_in | array_out | array_recv | array_send | - | array_typanalyze | array_subscript_handler
+row: _tf_multirange | array_in | array_out | array_recv | array_send | - | array_typanalyze | array_subscript_handler
+row: _tf_range | array_in | array_out | array_recv | array_send | - | array_typanalyze | array_subscript_handler
+row: _tf_row | array_in | array_out | array_recv | array_send | - | array_typanalyze | array_subscript_handler
+row: tf_dom | domain_in | varcharout | domain_recv | varcharsend | - | - | -
+row: tf_doms | domain_in | array_out | domain_recv | array_send | - | array_typanalyze | -
+row: tf_enum | enum_in | enum_out | enum_recv | enum_send | - | - | -
+row: tf_multirange | multirange_in | multirange_out | multirange_recv | multirange_send | - | multirange_typanalyze | -
+row: tf_range | range_in | range_out | range_recv | range_send | - | range_typanalyze | -
+row: tf_row | record_in | record_out | record_recv | record_send | - | - | -
+tag: SELECT 12
+
+=== #14 (line 15)
+SELECT typname, typinput, typoutput, typreceive, typsend FROM pg_type WHERE typname ~ '^_?(citext|hstore|ltree|lquery|ltxtquery)$' ORDER BY typname;
+--
+columns: typname (name 19) | typinput (? 24) | typoutput (? 24) | typreceive (? 24) | typsend (? 24)
+row: _citext | array_in | array_out | array_recv | array_send
+row: _hstore | array_in | array_out | array_recv | array_send
+row: _lquery | array_in | array_out | array_recv | array_send
+row: _ltree | array_in | array_out | array_recv | array_send
+row: _ltxtquery | array_in | array_out | array_recv | array_send
+row: citext | citextin | citextout | citextrecv | citextsend
+row: hstore | hstore_in | hstore_out | hstore_recv | hstore_send
+row: lquery | lquery_in | lquery_out | lquery_recv | lquery_send
+row: ltree | ltree_in | ltree_out | ltree_recv | ltree_send
+row: ltxtquery | ltxtq_in | ltxtq_out | ltxtq_recv | ltxtq_send
+tag: SELECT 10
+
+=== #15 (line 16)
+SELECT count(*) FROM pg_type t WHERE oid < 10000 AND typtype = 'b' AND NOT EXISTS (SELECT FROM pg_proc p WHERE p.oid = t.typinput);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT t.typname, p.proname, p.pronargs, p.proargtypes, p.prorettype::regtype, p.provolatile, p.proisstrict FROM pg_type t JOIN pg_proc p ON p.oid = t.typreceive WHERE t.typname IN ('int4','_int4','xml','timestamptz','tf_enum','_tf_enum') ORDER BY 1;
+--
+columns: typname (name 19) | proname (name 19) | pronargs (int2 21) | proargtypes (? 30) | prorettype (? 2206) | provolatile (char 18) | proisstrict (bool 16)
+row: _int4 | array_recv | 3 | 2281 26 23 | anyarray | s | t
+row: _tf_enum | array_recv | 3 | 2281 26 23 | anyarray | s | t
+row: int4 | int4recv | 1 | 2281 | integer | i | t
+row: tf_enum | enum_recv | 2 | 2281 26 | anyenum | s | t
+row: timestamptz | timestamptz_recv | 3 | 2281 26 23 | timestamp with time zone | i | t
+row: xml | xml_recv | 1 | 2281 | xml | s | t
+tag: SELECT 6
+
+=== #17 (line 18)
+SELECT typname FROM pg_type WHERE typinput = 'array_in'::regproc AND typname IN ('_int4','int4','_tf_enum') ORDER BY 1;
+--
+columns: typname (name 19)
+row: _int4
+row: _tf_enum
+tag: SELECT 2
+
+=== #18 (line 19)
+SELECT typname FROM pg_type WHERE typinput = 'array_in(cstring,oid,integer)'::regprocedure AND typname IN ('_int4','int4','_tf_enum') ORDER BY 1;
+--
+columns: typname (name 19)
+row: _int4
+row: _tf_enum
+tag: SELECT 2
+
+=== #19 (line 20)
+SELECT typname FROM pg_type WHERE typreceive = 0 AND oid < 5000 AND typtype = 'b' ORDER BY oid;
+--
+columns: typname (name 19)
+row: aclitem
+row: gtsvector
+tag: SELECT 2
+
+=== #20 (line 21)
+SELECT 'array_recv'::regproc, 'xml_in'::regproc, 'xml_is_well_formed'::regproc, 'citextsend'::regproc, 'ltxtq_in(cstring)'::regprocedure;
+--
+columns: regproc (? 24) | regproc (? 24) | regproc (? 24) | regproc (? 24) | regprocedure (? 2202)
+row: array_recv | xml_in | xml_is_well_formed | citextsend | ltxtq_in(cstring)
+tag: SELECT 1
+
+=== #21 (line 22)
+SELECT proname, proargtypes::regtype[]::text, prorettype::regtype, provolatile, prosrc FROM pg_proc WHERE proname IN ('citextin','citextsend','hstore_recv','ltree_out','lquery_in') ORDER BY 1;
+--
+columns: proname (name 19) | proargtypes (text 25) | prorettype (? 2206) | provolatile (char 18) | prosrc (text 25)
+row: citextin | [0:0]={cstring} | citext | i | textin
+row: citextsend | [0:0]={citext} | bytea | s | textsend
+row: hstore_recv | [0:0]={internal} | hstore | i | hstore_recv
+row: lquery_in | [0:0]={cstring} | lquery | i | lquery_in
+row: ltree_out | [0:0]={ltree} | cstring | i | ltree_out
+tag: SELECT 5
+
+=== #22 (line 23)
+SELECT p.proname, pg_get_function_arguments(p.oid), pg_get_function_result(p.oid) FROM pg_proc p WHERE proname IN ('citextin','hstore_recv','ltxtq_send','array_in','xpath') ORDER BY 1, 2;
+--
+columns: proname (name 19) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: array_in | cstring, oid, integer | anyarray
+row: citextin | cstring | citext
+row: hstore_recv | internal | hstore
+row: ltxtq_send | ltxtquery | bytea
+row: xpath | text, xml | xml[]
+row: xpath | text, xml, text[] | xml[]
+tag: SELECT 6
+
+=== #23 (line 24)
+CREATE TABLE tf_t (id int, p ltree, c citext, h hstore, ps ltree[], cs citext[]);
+--
+tag: CREATE TABLE
+
+=== #24 (line 25)
+CREATE VIEW tf_a AS SELECT '{a,z}'::citext[] AS e, '{a=>1}'::hstore[] AS h, '{a}'::ltree[] AS l, p ~ 'b' AS f FROM tf_t;
+--
+tag: CREATE VIEW
+
+=== #25 (line 26)
+CREATE VIEW tf_b AS SELECT ARRAY[p] AS e, ARRAY[p] ? '{a}'::lquery[] AS f, ('{a}'::ltree[])[1] AS g, ps[1] ~ 'b' AS h FROM tf_t;
+--
+tag: CREATE VIEW
+
+=== #26 (line 27)
+CREATE VIEW tf_c AS SELECT p = ANY ('{a,b}'::ltree[]) AS e, p <> ALL (ps) AS f, p ~ ANY ('{a.*,b}') AS g FROM tf_t;
+--
+tag: CREATE VIEW
+
+=== #27 (line 28)
+CREATE VIEW tf_d AS SELECT c = ANY (cs) AS a, c = ANY ('{a,b}') AS b, c = ANY (ARRAY['a','b']::text[]) AS c, c LIKE ANY (ARRAY['a','b']::citext[]) AS d FROM tf_t;
+--
+tag: CREATE VIEW
+
+=== #28 (line 29)
+CREATE VIEW tf_e AS SELECT id FROM tf_t WHERE p IN ('a','b') AND c IN ('x','y') AND h NOT IN ('a=>1','b=>2');
+--
+tag: CREATE VIEW
+
+=== #29 (line 30)
+CREATE VIEW tf_f AS SELECT (array_agg(p))[1] AS e, min(id) + '1' AS f, array_agg(c) AS g FROM tf_t;
+--
+tag: CREATE VIEW
+
+=== #30 (line 31)
+CREATE VIEW tf_g AS SELECT unnest(ps) AS p, unnest(cs) AS c FROM tf_t;
+--
+tag: CREATE VIEW
+
+=== #31 (line 32)
+CREATE VIEW tf_h AS SELECT array_append(ps, 'a') AS a, array_length(cs, 1) AS b, ps || 'a'::ltree AS c, coalesce(cs, '{}') AS d FROM tf_t;
+--
+tag: CREATE VIEW
+
+=== #32 (line 33)
+SELECT relname, pg_get_viewdef(oid) FROM pg_class WHERE relname ~ '^tf_[a-h]$' ORDER BY 1;
+--
+columns: relname (name 19) | pg_get_viewdef (text 25)
+row: tf_a | " SELECT '{a,z}'::citext[] AS e,\n    '{\"\\\"a\\\"=>\\\"1\\\"\"}'::hstore[] AS h,\n    '{a}'::ltree[] AS l,\n    (p ~ 'b'::lquery) AS f\n   FROM tf_t;"
+row: tf_b | " SELECT ARRAY[p] AS e,\n    (ARRAY[p] ? '{a}'::lquery[]) AS f,\n    ('{a}'::ltree[])[1] AS g,\n    (ps[1] ~ 'b'::lquery) AS h\n   FROM tf_t;"
+row: tf_c | " SELECT (p = ANY ('{a,b}'::ltree[])) AS e,\n    (p <> ALL (ps)) AS f,\n    (p ~ ANY ('{a.*,b}'::lquery[])) AS g\n   FROM tf_t;"
+row: tf_d | " SELECT (c = ANY (cs)) AS a,\n    (c = ANY ('{a,b}'::citext[])) AS b,\n    ((c)::text = ANY (ARRAY['a'::text, 'b'::text])) AS c,\n    (c ~~ ANY (ARRAY['a'::citext, 'b'::citext])) AS d\n   FROM tf_t;"
+row: tf_e | " SELECT id\n   FROM tf_t\n  WHERE ((p = ANY (ARRAY['a'::ltree, 'b'::ltree])) AND (c = ANY (ARRAY['x'::citext, 'y'::citext])) AND (h <> ALL (ARRAY['\"a\"=>\"1\"'::hstore, '\"b\"=>\"2\"'::hstore])));"
+row: tf_f | " SELECT (array_agg(p))[1] AS e,\n    (min(id) + 1) AS f,\n    array_agg(c) AS g\n   FROM tf_t;"
+row: tf_g | " SELECT unnest(ps) AS p,\n    unnest(cs) AS c\n   FROM tf_t;"
+row: tf_h | " SELECT array_append(ps, 'a'::ltree) AS a,\n    array_length(cs, 1) AS b,\n    (ps || 'a'::ltree) AS c,\n    COALESCE(cs, '{}'::citext[]) AS d\n   FROM tf_t;"
+tag: SELECT 8
+
+=== #33 (line 34)
+INSERT INTO tf_t VALUES (1, 'a', 'X', 'a=>1', '{a,b}', '{x,y}'), (2, 'c.b', 'z', 'c=>1', '{b}', '{z}');
+--
+tag: INSERT 0 2
+
+=== #34 (line 35)
+SELECT a, b, c, d FROM tf_d; SELECT id FROM tf_e; SELECT f FROM tf_f; SELECT e, f, g FROM tf_c;
+--
+columns: a (bool 16) | b (bool 16) | c (bool 16) | d (bool 16)
+row: t | f | f | f
+row: t | f | f | f
+tag: SELECT 2
+columns: id (int4 23)
+tag: SELECT 0
+columns: f (int4 23)
+row: 2
+tag: SELECT 1
+columns: e (bool 16) | f (bool 16) | g (bool 16)
+row: t | f | t
+row: f | t | f
+tag: SELECT 2
+
+=== #35 (line 36)
+DROP VIEW tf_a, tf_b, tf_c, tf_d, tf_e, tf_f, tf_g, tf_h;
+--
+tag: DROP VIEW
+
+=== #36 (line 37)
+DROP TABLE tf_t; DROP TYPE tf_enum, tf_row; DROP DOMAIN tf_dom, tf_doms; DROP TYPE tf_range;
+--
+tag: DROP TABLE
+tag: DROP TYPE
+tag: DROP DOMAIN
+tag: DROP TYPE
+
+=== #37 (line 38)
+DROP EXTENSION ltree; DROP EXTENSION hstore; DROP EXTENSION citext;
+--
+tag: DROP EXTENSION
+tag: DROP EXTENSION
+tag: DROP EXTENSION

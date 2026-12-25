@@ -511,6 +511,12 @@ functions behind them
 reference server). The rows are for tools to read: nothing resolves or runs
 through them, so a listed function can't always be called by name.
 
+`pg_type` names each type's functions (`typinput`, `typreceive`, `typsend`,
+`typmodin`, `typanalyze`, `typsubscript` and the rest) as PostgreSQL does, also
+for arrays, enums, composites, ranges, domains and the types of extensions, and
+each has its row in `pg_proc`. Drivers join the two to learn what a type is:
+Npgsql finds arrays by `typreceive`, Rails by `typinput`.
+
 ## Extended statistics
 
 `CREATE STATISTICS` over columns and expressions of one table or

@@ -479,11 +479,15 @@ impl<'a> Reader<'a> {
     /// `left op ANY (array)`.
     fn each(&self, symbol: &str, all: bool, left: Node, right: Node) -> Option<Node> {
         let element = if right.ty == UNKNOWN { UNKNOWN } else { Some(self.db.element_of(self.db.under(right.ty).0)).filter(|e| *e != 0)? };
-        let found = self.db.builtin_operator(symbol,Some(left.ty),element)?;
-        let array = self.db.array_over(*found.args.get(1)?);
-        if array == 0 || found.result != 16 { return None; }
-        let args = self.every(vec![left,right],&[*found.args.first()?,array])?;
-        let symbol = self.shown_operator(symbol,&found.args);
+        let added = crate::extension_schemas::operator_types(symbol,Some(left.ty),element).filter(|f| self.db.extension_installed(f.0));
+        let (types,result) = match added {
+            Some((_,types,result)) => (types.to_vec(),result),
+            None => { let found = self.db.builtin_operator(symbol,Some(left.ty),element)?; (found.args,found.result) }
+        };
+        let array = self.db.array_over(*types.get(1)?);
+        if array == 0 || result != 16 { return None; }
+        let args = self.every(vec![left,right],&[*types.first()?,array])?;
+        let symbol = self.shown_operator(symbol,&types);
         Some(make(Form::Each { symbol,all,args },16))
     }
 

@@ -490,7 +490,7 @@ fn provides(ext: &str, ty: Type) -> bool {
 
 /// Whether an object with this OID can be an extension's function.
 pub(crate) fn member(oid: u32) -> bool {
-    OIDS.contains(&oid) || crate::ltree_ext::OIDS.contains(&oid) || crate::tablefunc::OIDS.contains(&oid)
+    OIDS.contains(&oid) || crate::ltree_ext::OIDS.contains(&oid) || system::type_io::OIDS.contains(&oid) || crate::tablefunc::OIDS.contains(&oid)
 }
 
 /// An object that holds back `DROP EXTENSION`.
@@ -774,12 +774,37 @@ impl Engine {
                 ("proparallel", text("s")), ("procost", Value::Int4(1)), ("prorows", Value::Int4(0)),
                 ("prosupport", id(0))]);
         }
+        for f in system::type_io::extension_functions() {
+            if !self.extension_installed(f.ext) { continue; }
+            // citext shares its functions with text.
+            let shared = f.ext == CITEXT;
+            let volatility = if shared && (f.name.ends_with("recv") || f.name.ends_with("send")) { "s" } else { "i" };
+            let source = if shared { f.name.replacen("citext", "text", 1) } else { f.name.to_string() };
+            rows.push(&[("oid", system::id(f.oid)), ("proname", system::text(f.name)),
+                ("pronamespace", system::id(self.extension_schema(f.ext))), ("proowner", system::id(10)),
+                ("prolang", system::id(if shared { 12 } else { 13 })), ("prokind", system::text("f")), ("prorettype", system::id(f.result)),
+                ("proargtypes", system::vector(Type::Int8, &f.arg.to_string())), ("pronargs", Value::Int4(1)),
+                ("pronargdefaults", Value::Int4(0)), ("provariadic", system::id(0)), ("prosrc", Value::Text(source)),
+                ("proisstrict", Value::Bool(true)), ("proretset", Value::Bool(false)), ("provolatile", system::text(volatility)),
+                ("prosecdef", Value::Bool(false)), ("proparallel", system::text("s")), ("procost", Value::Int4(1)),
+                ("prorows", Value::Int4(0)), ("prosupport", system::id(0))]);
+        }
         Ok(())
     }
 
     /// `pg_get_function_result` and `..._arguments` of an extension function.
     pub(super) fn extension_definition(&self, oid: u32, kind: &str) -> Option<String> {
         if crate::tablefunc::OIDS.contains(&oid) { return self.tablefunc_definition(oid, kind); }
+        if let Some(f) = system::type_io::extension_functions().into_iter().find(|f| f.oid == oid) {
+            if !self.extension_installed(f.ext) { return None; }
+            let (result, arg) = (self.reg_name(2206, f.result), self.reg_name(2206, f.arg));
+            return match kind {
+                "pg_get_function_result" => Some(result),
+                "pg_get_function_arguments" | "pg_get_function_identity_arguments" => Some(arg),
+                "pg_get_functiondef" => Some(self.extension_source(f.ext, f.name, &result, &arg, f.name, "i", true)),
+                _ => None,
+            };
+        }
         let (_, f) = numbered().find(|f| f.0 == oid)?;
         if !self.extension_installed(f.ext) { return None; }
         // uuid-ossp's two-argument functions declare their names.
@@ -799,26 +824,26 @@ impl Engine {
     pub(super) fn extension_type_rows(&self, rows: &mut system::Rows) {
         use Value::{Bool as B, Null as N};
         const LTREE: &str = crate::ltree_ext::NAME;
-        for (ext, base, type_name, input, output, category, collation) in [
-            (CITEXT, Type::Citext, "citext", "citextin", "citextout", "S", 100),
-            (HSTORE, Type::Hstore, "hstore", "hstore_in", "hstore_out", "U", 0),
-            (LTREE, Type::Ltree, "ltree", "ltree_in", "ltree_out", "U", 0),
-            (LTREE, Type::Lquery, "lquery", "lquery_in", "lquery_out", "U", 0),
-            (LTREE, Type::Ltxtquery, "ltxtquery", "ltxtq_in", "ltxtq_out", "U", 0)] {
+        for (ext, base, type_name, category, collation) in [
+            (CITEXT, Type::Citext, "citext", "S", 100),
+            (HSTORE, Type::Hstore, "hstore", "U", 0),
+            (LTREE, Type::Ltree, "ltree", "U", 0),
+            (LTREE, Type::Lquery, "lquery", "U", 0),
+            (LTREE, Type::Ltxtquery, "ltxtquery", "U", 0)] {
         if !self.extension_installed(ext) { continue; }
         let (ty, array) = (base.oid(), base.array().oid());
         let plural = format!("_{}", type_name);
         let text = |s: &str| Value::Text(s.to_string());
         let id = |n: u32| Value::Int8(i64::from(n));
-        for (oid, name, category, element, array, len, input, output) in [
-            (ty, type_name, category, 0, array, -1, input, output),
-            (array, plural.as_str(), "A", ty, 0, -1, "array_in", "array_out")] {
+        for (oid, name, category, element, array, len) in [
+            (ty, type_name, category, 0, array, -1),
+            (array, plural.as_str(), "A", ty, 0, -1)] {
             rows.push(&[("oid", id(oid)), ("typname", text(name)), ("typnamespace", id(self.extension_schema(ext))), ("typowner", id(10)),
                 ("typlen", Value::Int4(len)), ("typbyval", B(false)), ("typtype", text("b")),
                 ("typcategory", text(category)), ("typisdefined", B(true)), ("typdelim", text(",")),
                 ("typrelid", id(0)), ("typelem", id(element)), ("typarray", id(array)), ("typalign", text("i")),
-                ("typstorage", text("x")), ("typcollation", id(collation)), ("typinput", text(input)),
-                ("typoutput", text(output)), ("typbasetype", id(0)), ("typtypmod", Value::Int4(-1)),
+                ("typstorage", text("x")), ("typcollation", id(collation)),
+                ("typbasetype", id(0)), ("typtypmod", Value::Int4(-1)),
                 ("typndims", Value::Int4(0)), ("typdefault", N)]);
         }
         }
@@ -833,6 +858,9 @@ impl crate::Engine {
         if let Some(f) = at(crate::tablefunc::FIRST_OID).and_then(|n| crate::tablefunc::routines().into_iter().nth(n)) {
             return self.extension_installed(crate::tablefunc::NAME).then(|| (crate::tablefunc::NAME, f.name, oids(f.args)));
         }
+        if let Some(f) = system::type_io::extension_functions().into_iter().find(|f| f.oid == oid) {
+            return self.extension_installed(f.ext).then(|| (f.ext, f.name, vec![f.arg]));
+        }
         let (_, f) = numbered().find(|f| f.0 == oid)?;
         self.extension_installed(f.ext).then(|| (f.ext, f.name, oids(f.args)))
     }
@@ -843,6 +871,7 @@ impl crate::Engine {
         let table = count(crate::tablefunc::routines().len())?;
         (crate::tablefunc::FIRST_OID..).take(usize::try_from(table).ok()?)
             .chain(numbered().map(|f| f.0))
+            .chain(system::type_io::OIDS)
             .find(|&oid| self.extension_routine(oid).is_some_and(|(ext, own, args)|
                 own == name && args == wanted && self.extension_reached(ext, space)))
     }
