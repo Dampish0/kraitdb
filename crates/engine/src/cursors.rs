@@ -43,6 +43,8 @@ struct Cursor {
     pinned: bool,
     statement: String,
     created: i64,
+    /// Counts the rows against the server's memory until the cursor closes.
+    _memory: Arc<crate::memory::Meter>,
 }
 
 /// What `OPEN` and `DECLARE` choose for a cursor.
@@ -177,11 +179,13 @@ impl Cursors {
         if state.open.contains_key(name) {
             return Err(SqlError::new("42P03", format!("cursor \"{}\" already exists", name)));
         }
+        let memory = Arc::<crate::memory::Meter>::default();
+        memory.add(crate::memory::rows_bytes(&answer.values).saturating_add(crate::memory::text_bytes(&answer.text)))?;
         state.made = state.made.saturating_add(1);
         let made = state.made;
         let at = Position { row: 0, len: answer.values.len(), scroll: options.scroll };
         state.open.insert(name.to_string(), Cursor { answer: Arc::new(answer), at, hold: options.hold,
-            binary: options.binary, current: true, made, failed: false, pinned: false, statement: options.statement, created: options.created });
+            binary: options.binary, current: true, made, failed: false, pinned: false, statement: options.statement, created: options.created, _memory: memory });
         Ok(())
     }
 
@@ -365,7 +369,10 @@ impl Engine {
         if self.temporary.cursors.contains(&d.name) {
             return Err(SqlError::new("42P03", format!("cursor \"{}\" already exists", d.name)));
         }
+        // The cursor counts its rows itself.
+        let mark = self.memory.mark();
         let (answer, backward) = self.result_of(s)?;
+        self.memory.release(mark);
         let options = Options { scroll: d.scroll.unwrap_or(backward), hold: d.hold, binary: d.binary,
             statement: d.source.clone(), created: self.stmt_start };
         self.temporary.cursors.open(&d.name, answer, options)?;

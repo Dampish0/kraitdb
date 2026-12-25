@@ -470,6 +470,8 @@ impl Engine {
                     Some(values) => Some(self.assigned(&execution,values,&old,&input)?),
                     None => None,
                 };
+                self.memory.add(crate::memory::row_bytes(&old).saturating_add(crate::memory::row_bytes(source))
+                    .saturating_add(new.as_ref().map_or(0,|r| crate::memory::row_bytes(r))))?;
                 pending.push((tid.map(|id| (home,id)),old,new,source.clone()));
                 break;
             }

@@ -565,7 +565,11 @@ impl Source {
                 let c = seq.live(&db.tx()?)?;
                 Ok(vec![vec![Value::Int8(c.value),Value::Int8(c.log),Value::Bool(c.called)]])
             }
-            Source::Function(f) => f.rows(engine,outer),
+            Source::Function(f) => {
+                let rows = f.rows(engine,outer)?;
+                engine.hold(memory::rows_bytes(&rows))?;
+                Ok(rows)
+            }
             Source::Lateral(plan) => plan.execute(engine,outer),
             Source::Cte(id) => engine.cte(*id),
             Source::Before(id,who,system,image,only) => {
@@ -799,7 +803,10 @@ impl Step {
             for row in left {
                 let mut context = row.clone();
                 context.extend_from_slice(outer);
+                // The rows of one row on the left are dropped after its join.
+                let mark = engine.engine.memory.mark();
                 let right = self.right.rows(engine, &context)?;
+                engine.engine.memory.release(mark);
                 joined.extend(self.execute(engine, outer, &[row.clone()], &right)?);
             }
             return Ok(joined);
@@ -880,7 +887,9 @@ impl Step {
             for one in left {
                 let mut context = one.1.clone();
                 context.extend_from_slice(outer);
+                let mark = e.engine.memory.mark();
                 let right = self.right.tracked(e,&context,at,None,load,keep)?;
+                e.engine.memory.release(mark);
                 self.paired(e,outer,vec![one],right,before,&mut out)?;
             }
             return Ok(out);
@@ -959,6 +968,7 @@ impl Step {
                 }
             }
         }
+        e.engine.memory.sub(lookup.bytes);
         Ok(())
     }
 
@@ -996,6 +1006,7 @@ impl Step {
                 }
             }
         }
+        engine.engine.memory.sub(lookup.bytes);
         Ok(output)
     }
 }
@@ -1083,6 +1094,9 @@ pub(super) struct Input {
 }
 
 impl Input {
+    /// Whether this is one table and nothing joined to it.
+    pub(super) fn stored(&self) -> bool { self.steps.is_empty() && matches!(self.first,Source::Table(..)) }
+
     /// Whether this is one source that can be read backwards, with no join.
     pub(super) fn backward(&self) -> bool {
         self.steps.is_empty() && match &self.first {
@@ -1402,15 +1416,19 @@ pub(super) struct Lookup<'a> {
     places: BTreeMap<Vec<u8>,Vec<usize>>,
     /// Every row, when no such values are known.
     every: Vec<usize>,
+    /// What it has counted as held.
+    pub bytes: usize,
 }
 
 impl<'a> Lookup<'a> {
     /// `on` and `pairs` read `left` columns followed by those of `rows`.
     pub fn new(engine: &Execution, on: Option<&'a Bound>, pairs: &'a [(Bound,Bound,bool)], left: usize, width: usize, rows: &[Row]) -> Result<Lookup<'a>,SqlError> {
-        let mut lookup = Lookup { keys:Vec::new(),places:BTreeMap::new(),every:Vec::new() };
+        let mut lookup = Lookup { keys:Vec::new(),places:BTreeMap::new(),every:Vec::new(),bytes:0 };
         // Looking a few rows up costs more than comparing them.
         if rows.len() > 4 && !on.map_or(false,Bound::can_call) { lookup.keys = Self::equal(on,pairs,left,left.saturating_add(width)); }
         if lookup.keys.is_empty() {
+            lookup.bytes = rows.len().saturating_mul(std::mem::size_of::<usize>());
+            engine.hold(lookup.bytes)?;
             lookup.every = (0..rows.len()).collect();
             return Ok(lookup);
         }
@@ -1418,7 +1436,12 @@ impl<'a> Lookup<'a> {
             engine.engine.check_cancel()?;
             let mut row = vec![Value::Null; left];
             row.extend_from_slice(b);
-            if let Some(key) = Self::key(engine,lookup.keys.iter().map(|k| k.1),&row)? { lookup.places.entry(key).or_default().push(n); }
+            if let Some(key) = Self::key(engine,lookup.keys.iter().map(|k| k.1),&row)? {
+                let bytes = key.len().saturating_add(crate::query::KEY + std::mem::size_of::<usize>());
+                engine.hold(bytes)?;
+                lookup.bytes = lookup.bytes.saturating_add(bytes);
+                lookup.places.entry(key).or_default().push(n);
+            }
         }
         Ok(lookup)
     }
@@ -1515,10 +1538,12 @@ pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value], filter
             for a in &rows {
                 let mut context = a.get(ahead..).unwrap_or_default().to_vec();
                 context.extend_from_slice(outer);
+                let mark = engine.engine.memory.mark();
                 let mut part = input.first.rows(engine,&context)?;
                 for step in &input.steps {
                     part = step.join(engine, outer, &part)?;
                 }
+                engine.engine.memory.release(mark);
                 for b in part {
                     let mut row = a.clone();
                     row.extend(b);

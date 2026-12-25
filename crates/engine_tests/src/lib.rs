@@ -6,6 +6,8 @@ mod cursors;
 #[cfg(test)]
 mod databases;
 #[cfg(test)]
+mod memory;
+#[cfg(test)]
 mod routines;
 #[cfg(test)]
 mod sequences;

@@ -12,6 +12,9 @@ SET LOCAL statement_timeout = '5s';         -- until the transaction ends
 SELECT set_config('app.user_id', '7', true); -- custom settings have a dot
 ```
 
+Limits of the whole server are environment variables, such as
+[`RATTLEDB_QUERY_MEMORY`](query.md#memory) for the memory of statements.
+
 ## What a setting does
 
 A setting is one of four kinds, given by `effect` in

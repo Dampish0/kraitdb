@@ -79,7 +79,8 @@ running state. Identical frames reuse the previous answer. Wide moving
 frames with mergeable states combine a tree of 32-row blocks, scanning
 the two partial blocks directly. Collections still have to construct the
 individual output values and can require quadratic total output space.
-Sorting and intermediate results currently reside in memory.
+Sorting and intermediate results reside in memory, within the limits of
+[Memory](#memory).
 
 ## CTEs and FROM
 
@@ -195,8 +196,8 @@ ALL and DISCARD ALL close all.
 DECLARE runs the whole query and keeps the result in the session until the
 cursor closes, so the rows are those of DECLARE's snapshot. Consequences:
 
-- The whole result is in memory. There is no limit on it, as for any other
-  result, and `work_mem` does not apply.
+- The whole result is in memory, within the limits of [Memory](#memory), until
+  the cursor closes. `work_mem` does not apply.
 - An error in any row (`1/(a-1)`) is reported by DECLARE, not by the FETCH
   that would reach it. Volatile functions have all run by then.
 - `FOR UPDATE` and `FOR SHARE` lock every row at DECLARE, not as it is
@@ -222,6 +223,33 @@ alone (`UPDATE 0`), also when another transaction changed it, where PostgreSQL
 under READ COMMITTED may follow it to its new version. A cursor over a view
 is not updatable, and PostgreSQL may refuse or accept an `ORDER BY` query
 differently, as its plan decides.
+
+## Memory
+
+PostgreSQL spills large sorts and hashes to disk. rattleDB keeps them in
+memory and limits them, so that one statement can't use up the machine and
+take every session down with it. A statement over a limit fails with `53200`
+"out of memory" and a DETAIL that names the limit. It fails like any other
+statement: its transaction is aborted and the other sessions go on.
+
+`RATTLEDB_QUERY_MEMORY` is the limit in bytes for all statements of the server
+together. The default is half of `MemTotal`, or 4 GB where `/proc/meminfo`
+can't be read. No statement gets more than three quarters of it. When the
+total is reached, statements that hold less than 16 MB still run.
+
+The count is an estimate from the sizes of the values, for the rows that a
+statement keeps: rows of scans and joins, results, sorts, groups and what
+their aggregates collect, keys of joins, DISTINCT and set operations, windows,
+subquery and CTE results, rows that a write keeps for triggers, RETURNING or
+its own second pass, the rows of PL/pgSQL's query loops and `RETURN NEXT`, and
+open cursors. A statement that runs a subquery or a function for every row
+counts what that holds only while it runs.
+
+Not counted: the rows that a transaction has written and not yet committed,
+PL/pgSQL variables, the state of a user-defined aggregate, the rows of a table
+while a join reads it from storage, and a result while it is sent to a slow
+client. `work_mem` does not apply. `WITH RECURSIVE` also has its own limit of
+128 MB, with the error "recursive query exceeded working memory limit".
 
 ## TABLESAMPLE
 

@@ -6,6 +6,7 @@ use types::{arithmetic, codes, compare, negate, Numeric, SqlError, Type, Value};
 
 use crate::bind::{AggFunc, AggSpec, Bound, CmpOp, Func, Kind};
 use crate::SERVER_VERSION;
+use crate::memory;
 
 fn overflow() -> SqlError {
     SqlError::new(codes::NUMERIC_VALUE_OUT_OF_RANGE, String::from("value out of range: overflow"))
@@ -474,15 +475,26 @@ impl AggState {
             let mut key = Vec::new();
             crate::catalog::encode_key_part(&value, &mut key);
             crate::catalog::encode_key_part(&sep, &mut key);
+            let bytes = key.len().saturating_add(crate::query::KEY);
             if !self.seen.insert(key) { return Ok(()); }
+            engine.hold(bytes)?;
         }
         if !spec.order.is_empty() {
             let mut keys = Vec::new();
             for k in &spec.order {
                 keys.push(if spec.arg.as_ref() == Some(&k.bound) { value.clone() } else { eval(engine,&k.bound,row,finished)? });
             }
+            engine.hold(memory::row_bytes(&keys).saturating_add(std::mem::size_of::<crate::stats::Item>())
+                .saturating_add(memory::value_bytes(&value,0)).saturating_add(memory::value_bytes(&sep,0)))?;
             self.ordered.push((keys,value,sep));
             return Ok(());
+        }
+        // The other states have a size that the input doesn't change.
+        if let Accumulator::Collect(..) | Accumulator::Array(..) | Accumulator::Object(..) | Accumulator::Strings(_)
+            | Accumulator::Bytes(_) | Accumulator::Ranges(..) = &self.value {
+            let item = if matches!(self.value,Accumulator::Strings(_) | Accumulator::Bytes(_)) { 0 }
+                else { std::mem::size_of::<Value>() };
+            engine.hold(item.saturating_add(memory::value_bytes(&value,0)).saturating_add(memory::value_bytes(&sep,0)))?;
         }
         self.add(engine,spec,value,sep)
     }

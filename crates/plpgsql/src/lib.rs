@@ -113,6 +113,10 @@ pub trait Spi {
     /// A loop over a query opens a cursor without a name. Only the number in
     /// the names of later ones shows it.
     fn portal(&mut self) {}
+    /// Count rows that the function keeps against the statement's memory, and
+    /// give back what that took once a loop has dropped them.
+    fn hold(&mut self, _rows: &[Vec<Value>]) -> Result<usize> { Ok(0) }
+    fn release(&mut self, _bytes: usize) {}
     fn query(&mut self, sql: &str, vars: &[Var], dynamic: bool) -> Result<Rows>;
     /// The value of the variable `base` once `path`, the text of its fields and
     /// subscripts, is assigned the expression `value`.

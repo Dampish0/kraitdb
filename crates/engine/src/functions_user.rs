@@ -1105,6 +1105,8 @@ impl Engine {
         if matches!(id, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN) {
             return crate::search_triggers::run(self, id, &extra);
         }
+        // The caller counts the rows of the result that it keeps.
+        let _memory = crate::memory::scope(&self.memory);
         let marker = 0u8;
         let stack = self.stack.enter(&marker)?;
         self.check_cancel()?;
@@ -1140,6 +1142,7 @@ impl Engine {
         child.replication = self.replication.clone();
         child.admin = self.admin;
         child.cancel = self.cancel.clone();
+        child.memory = self.memory.clone();
         child.stack = stack;
         // What a routine does is not part of a rule's own rewriting.
         child.objects.rules.active.clear();
@@ -1530,6 +1533,7 @@ impl Engine {
     }
 
     fn spi_query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
+        let _memory = crate::memory::scope(&self.memory);
         let shape = self.parameters(vars);
         let key = (self.runtime.generation.load(Order::Relaxed),format!("{}:{:?}:{}\0{}",self.uid(),self.path_ids(true),self.transitions.shape(),text),shape);
         let cached = if dynamic { None } else {
@@ -1591,6 +1595,13 @@ impl Engine {
 }
 
 impl Spi for Engine {
+    fn hold(&mut self, rows: &[Vec<Value>]) -> Result<usize, SqlError> {
+        let bytes = crate::memory::rows_bytes(rows);
+        self.memory.add(bytes)?;
+        Ok(bytes)
+    }
+    fn release(&mut self, bytes: usize) { self.memory.sub(bytes); }
+
     fn portal(&mut self) { self.temporary.cursors.count_unnamed(); }
 
     type Mark = (store::Mark, Settings, constraints::Moment, (u64, signals::Mark, u64));

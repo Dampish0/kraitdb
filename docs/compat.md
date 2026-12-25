@@ -308,6 +308,12 @@ SQL cursors and PL/pgSQL cursors are in; see [queries](query.md#cursors) and
 The `cursors` case, the cursor transcripts and four isolation schedules cover
 them.
 
+## Memory
+
+PostgreSQL spills to disk. rattleDB holds a statement's rows in memory and
+refuses a statement over `RATTLEDB_QUERY_MEMORY` with `53200`; see
+[queries](query.md#memory). `work_mem` changes nothing.
+
 ## DISCARD
 
 `DISCARD ALL | PLANS | SEQUENCES | TEMP` follows PostgreSQL 17, including

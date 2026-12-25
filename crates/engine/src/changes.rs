@@ -118,6 +118,7 @@ impl Engine {
             }
             slots = Some(list);
         }
+        self.memory.add(crate::memory::rows_bytes(&rows))?;
         let mut frame = self.changes.try_borrow_mut().map_err(|_|no_transaction())?;
         if frame.results.insert(c.name.name.clone(),(slots,rows)).is_some() {
             return Err(SqlError::at("42712",format!("WITH query name \"{}\" specified more than once",c.name.name),c.name.position));

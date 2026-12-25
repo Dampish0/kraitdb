@@ -748,6 +748,12 @@ impl Events {
             Some(u) => (&u.triggers,u.op,u.foreign,u.keep),
             None => (&self.triggers,self.op,self.foreign,self.keep),
         };
+        // What the statement keeps of the row until it ends.
+        let waits = triggers.iter().any(|(t,_)| t.row && !t.before);
+        if keep.0 || keep.1 || waits {
+            db.memory.add(old.as_ref().map_or(0,|r| crate::memory::row_bytes(r))
+                .saturating_add(new.as_ref().map_or(0,|r| crate::memory::row_bytes(r))))?;
+        }
         if keep.0 || keep.1 {
             let width = db.tables.get(&self.table).ok_or_else(no_transaction)?.columns.len();
             let cut = |row: &Option<Row>, wanted: bool| row.as_ref().filter(|_| wanted)
@@ -776,7 +782,9 @@ impl Events {
                 let given = std::mem::take(&mut row);
                 for target in &list.targets { row.push(eval(&Execution::sharing(db,self.memo.clone()),&target.bound,&given,&[])?); }
             }
-            self.result.rows.extend(db.text_rows(self.result.columns.as_deref().unwrap_or_default(),std::slice::from_ref(&row)));
+            let text = db.text_rows(self.result.columns.as_deref().unwrap_or_default(),std::slice::from_ref(&row));
+            db.memory.add(crate::memory::row_bytes(&row).saturating_add(crate::memory::text_bytes(&text)))?;
+            self.result.rows.extend(text);
             self.result.typed_rows.push(row);
         }
         if foreign {
