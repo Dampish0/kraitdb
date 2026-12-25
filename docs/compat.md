@@ -155,7 +155,6 @@ Known differences, kept out of those files:
 | A select-list sub-query repeated through `GROUP BY`, `ORDER BY` or `WITH RECURSIVE`, nested until its copies hold more than 4,096 queries | accepted | 54001 |
 | `ALTER COLUMN TYPE` of a partitioned table's column that a foreign key references | changes both | 0A000 |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
-| The type of a parameter that is assigned or cast to a domain, in ParameterDescription and `pg_prepared_statements` | the domain | its base type; the domain's checks still run |
 | `select` of a constant that a domain's check refuses | the row description, then the error | the error alone |
 | tzdata | as built | host files under `--timezone-dir` |
 | SQL/JSON in a stored expression's text (`pg_get_constraintdef`, `pg_get_indexdef`, column defaults) | shows the types that literals and the context item are cast to, as in `JSON_VALUE('1'::text, …) = 'x'::mood` | leaves those casts out |
@@ -395,12 +394,7 @@ Both are in; see [advisory locks](mvcc.md#advisory-locks) and
   disconnected.
 - A statement that holds the schema lock or the writer reservation while
   waiting for an advisory lock can end in 40P01 where PostgreSQL would wait.
-  The same goes for `ANALYZE`, `VACUUM` or `CREATE INDEX` that waits for a
-  writer which itself waits for an advisory lock: when the lock's owner then
-  writes for the first time, one of the two gets 40P01. Automatic `ANALYZE`
-  can be that command. Run the transaction again.
-- Under `REPEATABLE READ`, a row whose foreign key refers to a row that was
-  deleted and committed after the snapshot is refused with 23503, not 40001.
+  Run the transaction again.
 - `pg_locks.virtualtransaction` is null.
 - There is no `void` type: the functions that return it send its OID, but
   `pg_typeof` says `text`.
