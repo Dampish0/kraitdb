@@ -75,8 +75,24 @@ fn utf8(bytes: &[u8]) -> Result<&str, SqlError> {
     std::str::from_utf8(bytes).map_err(|_| invalid())
 }
 
+/// An xml value declares its own encoding, whatever the client's is: UTF8
+/// unless it says otherwise.
+fn xml_text(bytes: &[u8]) -> Vec<u8> {
+    let end = bytes.windows(2).position(|w| w == b"?>").map_or(0,|at| at.saturating_add(2));
+    let head = bytes.get(..end).and_then(|b| std::str::from_utf8(b).ok()).unwrap_or("");
+    let latin1 = match xml::declaration(head) {
+        Ok(Some(d)) => d.encoding.and_then(builtins::encoding::Encoding::parse) == Some(builtins::encoding::Encoding::Latin1),
+        _ => false,
+    };
+    if latin1 { builtins::encoding::latin1_to_utf8(bytes) } else { bytes.to_vec() }
+}
+
+/// An xml value for a client whose encoding isn't UTF8.
+pub fn labelled_xml(text: &str, encoding: &str) -> String { xml::labelled(text,encoding) }
+
 pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
     match ty {
+        Type::Xml => parse_text(ty,utf8(&xml_text(bytes))?),
         Type::Numeric => Numeric::recv(bytes).map(Value::Number),
         Type::Timetz => {
             let t = Temporal::recv(TimeKind::Time,bytes.get(..8).ok_or_else(invalid)?)?;
@@ -104,7 +120,7 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::Int8 => Ok(Value::Int8(i64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Float4 => Ok(Value::Float4(f32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Float8 => Ok(Value::Float8(f64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
-        Type::Named(_) | Type::Text | Type::Varchar | Type::Bpchar | Type::Citext | Type::Xml => parse_text(ty,utf8(bytes)?),
+        Type::Named(_) | Type::Text | Type::Varchar | Type::Bpchar | Type::Citext => parse_text(ty,utf8(bytes)?),
         Type::Bytea => builtins::bytea::recv(bytes).map(Value::Bytea),
         Type::Uuid => Uuid::recv(bytes).map(Value::Uuid),
         Type::Inet => Inet::recv(NetKind::Inet,bytes).map(Value::Inet),

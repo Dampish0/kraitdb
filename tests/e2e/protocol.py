@@ -301,6 +301,8 @@ def cases():
     yield from cursors()
     yield from latin1()
     yield from orm()
+    yield from xml()
+    yield from binary_copy()
 
 
 def latin1():
@@ -435,9 +437,97 @@ def orm():
     yield 'cached plan prepare', parse('select * from proto_orm.plan', 'star'), sync
     yield 'cached plan changed', simple('alter table proto_orm.plan add b int; begin')
     yield 'cached plan error', bind(stmt='star'), execute(), sync
-    yield 'cached plan rollback', simple('rollback'), (b'C', b'Sstar\0'), sync
-    yield 'cached plan closed', (b'S', b'')
+    yield 'cached plan rollback', simple('rollback')
+    yield 'cached plan closed', (b'C', b'Sstar\0'), sync
     yield 'error fields cleanup', simple('drop schema proto_orm cascade')
+
+
+def xml():
+    """xml in both formats, with and without a declaration."""
+    texts = [b'<a>x</a>', b'x<b/>', '<a>\u00e5</a>'.encode(), b'<?xml version="1.0"?><a/>', b'<?xml version="1.0" encoding="UTF-8"?><a/>',
+             b'<?xml version="1.1" standalone="yes"?><a/>', b'']
+    yield 'xml setup', simple('create table proto_xml(n int, d xml)')
+    for fmt in (0, 1):
+        for i, text in enumerate(texts):
+            yield 'xml parameter %d %d' % (fmt, i), parse('select $1::xml, $1::xml::text', types=[142]), describe, \
+                bind([text], formats=[fmt], results=[fmt]), portal, execute(), sync
+    yield 'xml latin1 parameter', parse('select $1::xml::text', types=[142]), \
+        bind([b'<?xml version="1.0" encoding="ISO-8859-1"?><a>\xe5</a>'], formats=[1]), execute(), sync
+    rows = b''.join(pack('!hii', 2, 4, n) + pack('!i', len(t)) + t for n, t in enumerate(texts))
+    yield 'xml copy in', simple('copy proto_xml from stdin binary'), \
+        (b'd', b'PGCOPY\n\xff\r\n\0' + pack('!ii', 0, 0) + rows + pack('!h', -1)), (b'c', b'')
+    yield 'xml copy out', simple('copy (select * from proto_xml order by n) to stdout binary')
+    yield 'xml copy text', simple('copy (select * from proto_xml order by n) to stdout')
+    yield 'xml array', parse('select array_agg(d order by n) from proto_xml'), bind(results=[1]), execute(), sync
+    yield 'xml latin1', simple("set client_encoding = 'latin1'")
+    for i, text in enumerate([b'<a>\xe5</a>', b'<a>\xc3\xa5</a>', b'<?xml version="1.0" encoding="LATIN1"?><a>\xe5</a>', b'<?xml version="1.0" standalone="no"?><a/>']):
+        for fmt in (0, 1):
+            yield 'xml latin1 session %d %d' % (fmt, i), parse('select $1::xml, length($1::xml::text), array[$1::xml]', types=[142]), \
+                bind([text], formats=[fmt], results=[fmt]), execute(), sync
+    yield 'xml latin1 end', simple('reset client_encoding')
+    yield 'xml cleanup', simple('drop table proto_xml')
+
+
+def binary_copy():
+    """COPY in the binary format, as pgx and Npgsql load rows."""
+    head = b'PGCOPY\n\xff\r\n\0' + pack('!ii', 0, 0)
+    end = pack('!h', -1)
+
+    def row(*fields):
+        return pack('!h', len(fields)) + b''.join(pack('!i', -1) if f is None else pack('!i', len(f)) + f for f in fields)
+
+    def number(n):
+        return pack('!i', n)
+
+    def load(*frames, into='proto_bin(a, b)'):
+        return (simple('copy %s from stdin (format binary)' % into),) + tuple((b'd', f) for f in frames) + (done,)
+
+    yield 'binary setup', simple("create type proto_mood as enum ('sad', 'glad'); create domain proto_even as int check (value % 2 = 0); "
+                                 'create type proto_pair as (x int, y text); create table proto_bin(a int primary key, b varchar(5) not null)')
+    one, two = row(number(1), b'one'), row(number(2), b'two')
+    yield ('binary in',) + load(head + one + two + end)
+    yield ('binary in bytes',) + load(*[bytes([c]) for c in head + row(number(3), b'') + end])
+    yield ('binary in extension',) + load(b'PGCOPY\n\xff\r\n\0' + pack('!ii', 7, 5) + b'ab', b'cde' + row(number(4), b'\xc3\xa5')[:9], row(number(4), b'\xc3\xa5')[9:])
+    yield 'binary out', simple('copy proto_bin to stdout binary')
+    yield 'binary out columns', simple('copy binary proto_bin (b) to stdout')
+    yield 'binary out query', simple('copy (select null::int, * from proto_bin where a = 1) to stdout with (format binary)')
+    yield 'binary out empty', simple("copy (select 1 where false) to stdout with (format 'binary')")
+    yield 'binary extended', parse('copy proto_bin from stdin with binary'), bind(), execute(), (b'd', head + row(number(5), b'x') + end), done, sync
+    for name, frames in [
+            ('nothing', []), ('text', [b'1\tone\n']), ('short text', [b'1\n']), ('no flags', [head[:13]]), ('no length', [head[:17]]),
+            ('flags', [head[:11] + pack('!ii', 1 << 20, 0)]), ('oids', [head[:11] + pack('!ii', 1 << 16, 0)]),
+            ('extension', [head[:15] + pack('!i', 9) + b'abc']), ('negative extension', [head[:15] + pack('!i', -2)]),
+            ('few fields', [head + row(number(6)) + end]), ('many fields', [head + one.replace(b'one', b'six') + row(number(6), b'', b'')]),
+            ('cut field', [head + row(number(6), b'six')[:-1]]), ('cut length', [head + row(number(6), b'six')[:12]]), ('cut row', [head + b'\0\2']),
+            ('one byte', [head + b'\0']), ('field size', [head + pack('!hii', 2, -2, 0)]), ('after the end', [head + end + b'x']),
+            ('frame after the end', [head + end, b'x']), ('long integer', [head + row(b'12345', b'x')]), ('no text', [head + row(number(6), b'\xff')]),
+            ('duplicate', [head + row(number(7), b'x') + one]), ('null', [head + row(number(7), None)]), ('too long', [head + row(number(7), b'123456')])]:
+        yield ('binary ' + name,) + load(*frames)
+    yield 'binary fail', simple('copy proto_bin from stdin binary'), (b'd', head + one), (b'f', z('stop'))
+    yield 'binary left', simple('select * from proto_bin order by a')
+    for options in ("format binary, delimiter ','", "format binary, null 'x'", 'format binary, header', 'format binary, quote \'"\'',
+                    'format binary, escape \'"\'', 'format binary, force_quote *', "format 'BINARY'", 'format xyz', 'format binary, format csv'):
+        yield 'binary option ' + options, simple('copy proto_bin to stdout (%s)' % options)
+    yield 'binary option csv', simple('copy proto_bin to stdout binary csv')
+    yield 'binary option twice', simple('copy binary proto_bin to stdout binary')
+    yield 'binary option query', simple('copy binary (select 1) to stdout')
+    yield 'binary types', simple('create table proto_kinds(n int, m proto_mood, e proto_even, p proto_pair, o oid, c regclass, s name, os oid[], ns name[], '
+                                 'v int2vector, r int4range, j jsonb, t timestamptz, q numeric(6,2), f char(3), y "char", l bool, i interval)')
+    pair = pack('!iiiiii', 2, 23, 4, 9, 25, 2) + b'hi'
+    kinds = [number(1), b'glad', number(4), pair, pack('!I', 4000000000), number(1259), b'a name', pack('!iiiiiiI', 1, 0, 26, 1, 1, 4, 3000000000),
+             pack('!iiiiii', 1, 0, 19, 1, 1, 2) + b'ab', None, b'\x02' + number(4) + number(1) + number(4) + number(5), b'\x01{"a": [1]}',
+             pack('!q', 86400000001), pack('!hhhhhh', 2, 0, 0, 2, 12, 5000), b'ab', b'z', b'\1', pack('!qii', 1500000, 2, 3)]
+    yield ('binary types in',) + load(head + row(*kinds) + row(*[None] * len(kinds)) + end, into='proto_kinds')
+    yield 'binary types text', simple('select n, m::text, e, p::text, o, c, s, os, ns, v, r, j, t, q, f, y, l, i from proto_kinds order by n')
+    yield 'binary types out', simple('copy proto_kinds to stdout binary')
+    yield ('binary enum label',) + load(head + row(number(2), b'mad'), into='proto_kinds(n, m)')
+    yield ('binary domain check',) + load(head + row(number(2), number(3)), into='proto_kinds(n, e)')
+    yield ('binary numeric',) + load(head + row(number(2), pack('!hhhhh', 1, 1, 0, 0, 5)), into='proto_kinds(n, q)')
+    yield 'binary latin1', simple("set client_encoding = 'latin1'")
+    yield ('binary latin1 in',) + load(head + row(number(8), b'\xe5\xe4') + end)
+    yield 'binary latin1 out', simple('copy (select a, b, array[b] from proto_bin where a in (4, 8) order by a) to stdout binary')
+    yield 'binary latin1 untranslatable', simple('copy (select chr(8364)) to stdout binary')
+    yield 'binary cleanup', simple('reset client_encoding; drop table proto_bin, proto_kinds; drop type proto_pair, proto_mood; drop domain proto_even')
 
 
 def transcript(conn, messages):

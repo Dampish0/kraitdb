@@ -29,6 +29,8 @@ impl<'a> Parser<'a> {
 
     pub(super) fn copy_statement(&mut self) -> Result<Statement, SqlError> {
         self.bump();
+        let mut binary = self.eat_kw("binary");
+        if binary && self.is(&TokenKind::LParen) { return Err(self.unexpected()); }
         let source = if self.eat(&TokenKind::LParen) {
             CopySource::Query(self.subquery().map_err(|e| if e.message == "SELECT ... INTO is not allowed here" {
                 SqlError::new("0A000", String::from("COPY (SELECT INTO) is not supported"))
@@ -55,19 +57,24 @@ impl<'a> Parser<'a> {
         let mut null = None;
         let mut force = None;
         let mut seen = std::collections::BTreeSet::new();
+        if binary { seen.insert(String::from("format")); }
         while modern || !(self.at_eof() || self.is(&TokenKind::Semicolon)) {
             let at = self.start();
             let option = self.keyword().ok_or_else(|| self.unexpected())?.to_string();
             self.bump();
-            if !seen.insert(option.clone()) {
+            // The old spellings name a format by itself.
+            let format = option == "csv" || option == "binary";
+            if !seen.insert(if format && !modern { String::from("format") } else { option.clone() }) {
                 return Err(SqlError::at("42601", String::from("conflicting or redundant options"), at));
             }
             match option.as_str() {
                 "csv" if !modern => csv = true,
-                "format" => match self.copy_value()?.to_ascii_lowercase().as_str() {
+                "binary" if !modern => binary = true,
+                "format" => match self.copy_value()?.as_str() {
                     "csv" => csv = true,
-                    "text" => csv = false,
-                    _ => return Err(unsupported("COPY format", at)),
+                    "binary" => binary = true,
+                    "text" => {}
+                    other => return Err(SqlError::at("22023", format!("COPY format \"{}\" not recognized", other), at)),
                 },
                 "delimiter" => delimiter = Some(self.copy_byte("delimiter")?),
                 "null" => null = Some(self.copy_value()?),
@@ -103,11 +110,18 @@ impl<'a> Parser<'a> {
             }
             if modern && !self.eat(&TokenKind::Comma) { self.expect(&TokenKind::RParen)?; break; }
         }
-        if !csv && (quote.is_some() || escape.is_some() || force.is_some()) {
-            return Err(SqlError::new("0A000", String::from("COPY option available only in CSV mode")));
+        if binary {
+            for (given, code, name) in [(delimiter.is_some(), "42601", "DELIMITER"), (null.is_some(), "42601", "NULL"), (header, "0A000", "HEADER")] {
+                if given { return Err(SqlError::new(code, format!("cannot specify {} in BINARY mode", name))); }
+            }
+        }
+        if !csv {
+            for (given, name) in [(quote.is_some(), "QUOTE"), (escape.is_some(), "ESCAPE"), (force.is_some(), "FORCE_QUOTE")] {
+                if given { return Err(SqlError::new("0A000", format!("COPY {} requires CSV mode", name))); }
+            }
         }
         if input && force.is_some() {
-            return Err(SqlError::new("0A000", String::from("COPY force quote only available using COPY TO")));
+            return Err(SqlError::new("0A000", String::from("COPY FORCE_QUOTE cannot be used with COPY FROM")));
         }
         let delimiter = delimiter.unwrap_or(if csv { b',' } else { b'\t' });
         let quote = quote.unwrap_or(b'"');
@@ -122,7 +136,7 @@ impl<'a> Parser<'a> {
         if null.bytes().any(|b| b == delimiter || b == b'\n' || b == b'\r' || (csv && b == quote)) {
             return Err(SqlError::new("0A000", String::from("invalid COPY null representation")));
         }
-        Ok(Statement::Copy(CopyStatement { source, input, csv, header, delimiter, quote, escape, null, force }))
+        Ok(Statement::Copy(CopyStatement { source, input, binary, csv, header, delimiter, quote, escape, null, force }))
     }
 
     pub(super) fn name_list(&mut self) -> Result<Vec<Ident>, SqlError> {

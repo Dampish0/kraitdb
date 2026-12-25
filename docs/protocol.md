@@ -152,7 +152,15 @@ record at a time across CopyData boundaries and inserts into the session's
 heap transaction under one statement mark. CopyFail, bad fields, constraints
 and disconnect roll back the load. COPY TO reads through the same transaction,
 materializes the query and emits one CopyData per record. Server
-files, programs and binary COPY are unsupported.
+files and programs are unsupported, and so are the options and the WHERE
+clause that [compat.md](compat.md) lists.
+
+`COPY ... BINARY`, `WITH BINARY` and `(FORMAT binary)` use PostgreSQL's
+binary file layout in both directions: the signature, flags and header
+extension, then per row its field count and each field after its length, and
+a count of -1 at the end. A field has the binary form that a parameter or a
+result of its type has. A malformed file is `22P04` with the line and column,
+and is reported before any row is written.
 
 ## Client encoding
 
@@ -166,6 +174,8 @@ ways, column names, row values, notices, errors and notification payloads.
 A character that LATIN1 lacks gives `22P05` in place of the message that
 holds it (rows sent before it stand); in a notification it closes the
 connection. `SQL_ASCII` converts nothing, and input must still be UTF8.
+A binary `xml` value is read in the encoding that its declaration names, or
+UTF8, whatever `client_encoding` is, and is sent declared as `LATIN1`.
 
 `convert`, `convert_from` and `convert_to` accept `UTF8`, `LATIN1` and
 `SQL_ASCII`. `pg_client_encoding()` gives the session's encoding.

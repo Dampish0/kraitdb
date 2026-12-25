@@ -145,11 +145,12 @@ pub fn put_parameters(out: &mut Vec<u8>, types: &[u32]) {
 }
 
 /// Text and CSV both use format zero for the stream and every column.
-pub fn put_copy_response(out: &mut Vec<u8>, input: bool, columns: usize) {
+pub fn put_copy_response(out: &mut Vec<u8>, input: bool, columns: usize, binary: bool) {
     let start = begin(out, if input { b'G' } else { b'H' });
-    out.push(0);
+    let format = u8::from(binary);
+    out.push(format);
     out.extend_from_slice(&count_i16(columns).to_be_bytes());
-    for _ in 0..columns { out.extend_from_slice(&[0, 0]); }
+    for _ in 0..columns { out.extend_from_slice(&[0, format]); }
     end(out, start);
 }
 
@@ -218,9 +219,9 @@ mod tests {
         put_parameters(&mut v, &[23]);
         assert!(v == b"t\0\0\0\x0a\0\x01\0\0\0\x17");
         v.clear();
-        put_copy_response(&mut v, true, 1);
-        put_copy_response(&mut v, false, 0);
+        put_copy_response(&mut v, true, 1, true);
+        put_copy_response(&mut v, false, 0, false);
         put_copy_data(&mut v, b"x");
-        assert!(v == b"G\0\0\0\x09\0\0\x01\0\0H\0\0\0\x07\0\0\0d\0\0\0\x05x");
+        assert!(v == b"G\0\0\0\x09\x01\0\x01\0\x01H\0\0\0\x07\0\0\0d\0\0\0\x05x");
     }
 }

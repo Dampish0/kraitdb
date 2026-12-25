@@ -211,8 +211,13 @@ impl Engine {
         let i = n.saturating_sub(1);
         let value = p.values.get(i).ok_or_else(|| missing(n,pos))?;
         let oid = p.oids.lock().unwrap_or_else(|e| e.into_inner()).get(i).copied().unwrap_or(0);
-        // A value from a client is still text or bytes; one that a routine
-        // passed down has its type already.
+        self.client_value(oid,value)
+    }
+
+    /// A value of the type `oid` as the engine keeps it. One from a client is
+    /// still text or bytes; one that a routine passed down has its type
+    /// already.
+    pub fn client_value(&self, oid: u32, value: &Value) -> Result<Value, SqlError> {
         let Some((ty,domain)) = self.user_parameter(oid) else {
             return match (crate::builtin_domains::of_wire(oid),value) {
                 (Some((id,array)),Value::Text(_)) => self.builtin_value(id,array,value),

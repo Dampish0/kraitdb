@@ -15,8 +15,8 @@ use types::Value;
 pub(super) fn receive(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch,
                       spec: &CopyStatement, context: &mut Option<String>) -> Result<Spool, Failure> {
     let (table, list) = source(spec)?;
-    let width = batch.acquire()?.copy_width(table,list)?;
-    wire::put_copy_response(out, true, width);
+    let columns = batch.acquire()?.copy_names(table,list)?;
+    wire::put_copy_response(out, true, columns.len(), spec.binary);
     stream.flush_batch(out,false)?;
     let path = format!("{}/copy_spool.{}", batch.settings.value("data_directory").unwrap_or("."), batch.settings.pid);
     let mut input = Input {
@@ -24,6 +24,7 @@ pub(super) fn receive(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Bat
         // One name for each session that the process serves.
         spool: Spool { memory: Vec::new(), file: None, records: 0, path },
         quoted: false, escaped: false, cr: false, ended: false,
+        columns, started: false, skip: 0,
     };
     input.read(stream)?;
     Ok(input.spool)
@@ -116,6 +117,42 @@ struct Input<'a, 'b> {
     escaped: bool,
     cr: bool,
     ended: bool,
+    columns: Vec<String>,
+    /// In the binary format: whether the header was read, and how much of
+    /// its extension is still to come.
+    started: bool,
+    skip: usize,
+}
+
+/// What a binary file starts with. Four bytes of flags and the length of the
+/// header's extension follow.
+const SIGNATURE: &[u8] = b"PGCOPY\n\xff\r\n\0";
+const HEADER: usize = 19;
+
+/// The length of the header's extension, or `None` if not all of the header
+/// is there.
+fn header(raw: &[u8]) -> Result<Option<usize>, SqlError> {
+    if raw.get(..SIGNATURE.len()).is_some_and(|s| s != SIGNATURE) { return Err(bad("COPY file signature not recognized")); }
+    let Some(flags) = encoding::int(raw, 11) else { return Ok(None) };
+    if flags & 0x1_0000 != 0 { return Err(bad("invalid COPY file header (WITH OIDS)")); }
+    if flags & !0xffff != 0 { return Err(bad("unrecognized critical flags in COPY file header")); }
+    let Some(length) = encoding::int(raw, 15) else { return Ok(None) };
+    usize::try_from(length).map(Some).map_err(|_| bad("invalid COPY file header (missing length)"))
+}
+
+/// A field, `None` if it is null, and what follows it.
+type Field<'a> = (Option<&'a [u8]>, &'a [u8]);
+
+/// The binary field at the start of `raw`, or `None` if not all of it is there.
+fn field(raw: &[u8]) -> Result<Option<Field<'_>>, SqlError> {
+    let Some(length) = encoding::int(raw, 0) else { return Ok(None) };
+    let rest = raw.get(4..).unwrap_or(&[]);
+    if length == -1 { return Ok(Some((None, rest))); }
+    let length = usize::try_from(length).map_err(|_| bad("invalid field size"))?;
+    Ok(match (rest.get(..length), rest.get(length..)) {
+        (Some(value), Some(after)) => Some((Some(value), after)),
+        _ => None,
+    })
 }
 
 impl Input<'_, '_> {
@@ -123,10 +160,15 @@ impl Input<'_, '_> {
         loop {
             let (tag, mut body) = protocol::frame(stream)?;
             self.batch.check_cancel()?;
-            if matches!(tag, b'd' | b'f') && encoding::latin1(&self.batch.settings) {
+            if (tag == b'f' || (tag == b'd' && !self.spec.binary)) && encoding::latin1(&self.batch.settings) {
                 body = encoding::request(tag, body);
             }
             match tag {
+                b'd' if self.spec.binary => {
+                    self.raw.extend_from_slice(&body);
+                    self.tuples()?;
+                }
+                b'c' if self.spec.binary && body.is_empty() => return self.finished(),
                 b'd' => {
                     for byte in body { self.byte(byte)?; }
                 }
@@ -145,6 +187,93 @@ impl Input<'_, '_> {
                 _ => return Err(SqlError::new("08P01", format!("unexpected message type 0x{:02X} during COPY from stdin", tag)).into()),
             }
         }
+    }
+
+    /// Moves the whole rows at the start of `raw` to the spool.
+    fn tuples(&mut self) -> Response {
+        let raw = std::mem::take(&mut self.raw);
+        let mut at = 0usize;
+        if !self.started {
+            if let Some(extension) = header(&raw)? {
+                self.started = true;
+                self.skip = extension;
+                at = HEADER;
+            }
+        }
+        if self.started {
+            let skipped = self.skip.min(raw.len().saturating_sub(at));
+            self.skip = self.skip.saturating_sub(skipped);
+            at = at.saturating_add(skipped);
+            while self.skip == 0 {
+                let Some(length) = self.tuple(raw.get(at..).unwrap_or(&[]))? else { break };
+                at = at.saturating_add(length);
+            }
+        }
+        self.raw = if at == 0 { raw } else { raw.get(at..).unwrap_or(&[]).to_vec() };
+        if self.raw.len() >= wire::MAX_MESSAGE_LENGTH as usize {
+            return Err(SqlError::new("54000", String::from("COPY row too long")).into());
+        }
+        Ok(())
+    }
+
+    /// Spools the row at the start of `raw` and gives its length, or `None` if
+    /// not all of it is there.
+    fn tuple(&mut self, raw: &[u8]) -> Result<Option<usize>, Failure> {
+        if self.ended {
+            if raw.is_empty() { return Ok(None); }
+            return Err(self.malformed("received copy data after EOF marker", None));
+        }
+        let (Some(&high), Some(&low)) = (raw.first(), raw.get(1)) else { return Ok(None) };
+        let count = i16::from_be_bytes([high, low]);
+        if count == -1 {
+            self.ended = true;
+            return Ok(Some(2));
+        }
+        let width = self.columns.len();
+        if usize::try_from(count).ok() != Some(width) {
+            return Err(self.malformed(&format!("row field count is {}, expected {}", count, width), None));
+        }
+        let start = raw.get(2..).unwrap_or(&[]);
+        let mut rest = start;
+        for i in 0..width {
+            match field(rest) {
+                Ok(Some((_, after))) => rest = after,
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(self.malformed(&e.message, Some(i))),
+            }
+        }
+        let length = start.len().saturating_sub(rest.len());
+        self.spool.push(start.get(..length).unwrap_or(&[]))?;
+        Ok(Some(length.saturating_add(2)))
+    }
+
+    /// The end of the data. The row count that ends a file may be missing.
+    fn finished(&mut self) -> Response {
+        if !self.started {
+            return Err(bad(match self.raw.len() {
+                0..=10 => "COPY file signature not recognized",
+                11..=14 => "invalid COPY file header (missing flags)",
+                _ => "invalid COPY file header (missing length)",
+            }).into());
+        }
+        if self.skip != 0 { return Err(bad("invalid COPY file header (wrong length)").into()); }
+        if self.raw.len() < 2 { return Ok(()); }
+        let raw = std::mem::take(&mut self.raw);
+        let mut rest = raw.get(2..).unwrap_or(&[]);
+        let mut column = 0usize;
+        while let Ok(Some((_, after))) = field(rest) {
+            rest = after;
+            column = column.saturating_add(1);
+        }
+        Err(self.malformed("unexpected EOF in COPY data", Some(column)))
+    }
+
+    /// An error in the row that comes after those in the spool.
+    fn malformed(&mut self, message: &str, column: Option<usize>) -> Failure {
+        let mut place = format!("COPY {}, line {}", self.name, self.spool.records.saturating_add(1));
+        if let Some(name) = column.and_then(|i| self.columns.get(i)) { place.push_str(&format!(", column {}", name)); }
+        *self.context = Some(place);
+        bad(message).into()
     }
 
     fn byte(&mut self, b: u8) -> Response {
@@ -207,6 +336,18 @@ fn rows(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine
 fn row(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine::CopyTarget,
        number: usize, raw: &[u8], context: &mut Option<String>) -> Result<bool, Failure> {
     let prefix = format!("COPY {}, line {}", name, number);
+    if spec.binary {
+        let row = received(batch, target, raw, &prefix, context)?;
+        return match batch.acquire()?.copy_row(target, row) {
+            Err(e) => {
+                if let Some((name, _)) = target.invalid_field.and_then(|i| target.columns.get(i)) {
+                    *context = Some(format!("{}, column {}", prefix, name));
+                }
+                Err(e.into())
+            }
+            Ok(written) => Ok(written),
+        };
+    }
     let text = wire::binary::text(raw)?;
     let line = format!("{}: \"{}\"", prefix, text.chars().take(100).collect::<String>());
     *context = Some(line);
@@ -249,6 +390,29 @@ fn row(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine:
     };
     *context = None;
     Ok(written)
+}
+
+/// The values of a row in the binary format.
+fn received(batch: &mut Batch, target: &engine::CopyTarget, raw: &[u8], prefix: &str,
+            context: &mut Option<String>) -> Result<Vec<Value>, Failure> {
+    let latin1 = encoding::latin1(&batch.settings);
+    let mut row = Vec::new();
+    let mut rest = raw;
+    for (i, (name, _)) in target.columns.iter().enumerate() {
+        *context = Some(format!("{}, column {}", prefix, name));
+        let Some((value, after)) = field(rest)? else { return Err(bad("unexpected EOF in COPY data").into()) };
+        rest = after;
+        let Some(bytes) = value else {
+            row.push(Value::Null);
+            continue;
+        };
+        let oid = target.wire(i);
+        let bytes = if latin1 { encoding::parameter(oid, 1, bytes)? } else { bytes.to_vec() };
+        let value = protocol::parameter(oid, &bytes, 1, batch.settings.clock()?)?;
+        row.push(batch.acquire()?.client_value(oid, &value)?);
+    }
+    *context = Some(prefix.to_string());
+    Ok(row)
 }
 
 /// Whether a CSV record ends inside quotes.
@@ -357,7 +521,7 @@ fn encode(s: &CopyStatement, out: &mut Vec<u8>, value: &str, force: bool, single
 }
 
 pub(super) fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &CopyStatement) -> Result<usize, Failure> {
-    let result = batch.acquire()?.copy_source(&s.source)?;
+    let result = batch.acquire()?.copy_source(&s.source, s.binary)?;
     let columns = result.columns.as_deref().unwrap_or_default();
     let mut force = vec![false; columns.len()];
     if let Some(names) = &s.force {
@@ -368,9 +532,34 @@ pub(super) fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batc
         }
         if names.is_empty() { for f in &mut force { *f = true; } }
     }
-    wire::put_copy_response(out, false, columns.len());
+    wire::put_copy_response(out, false, columns.len(), s.binary);
     let latin1 = encoding::latin1(&batch.settings);
     let mut line = Vec::new();
+    if s.binary {
+        line.extend_from_slice(SIGNATURE);
+        line.extend_from_slice(&[0; 8]);
+        for (index, row) in result.rows.iter().enumerate() {
+            batch.check_cancel()?;
+            line.extend_from_slice(&i16::try_from(row.len()).unwrap_or(i16::MAX).to_be_bytes());
+            for (i, (value, c)) in row.iter().zip(columns).enumerate() {
+                let Some(text) = value else {
+                    line.extend_from_slice(&(-1i32).to_be_bytes());
+                    continue;
+                };
+                let mut bytes = protocol::binary_field(&result, index, i, c.type_oid, text)?;
+                if latin1 { bytes = encoding::value(c.type_oid, c.type_size, 1, &bytes)?; }
+                line.extend_from_slice(&i32::try_from(bytes.len()).unwrap_or(i32::MAX).to_be_bytes());
+                line.extend_from_slice(&bytes);
+            }
+            wire::put_copy_data(out, &line);
+            line.clear();
+            flush_large(stream, out)?;
+        }
+        line.extend_from_slice(&(-1i16).to_be_bytes());
+        wire::put_copy_data(out, &line);
+        wire::put_empty(out, b'c');
+        return Ok(result.rows.len());
+    }
     if s.header {
         for (i,c) in columns.iter().enumerate() {
             if i != 0 { line.push(s.delimiter); }
@@ -400,4 +589,26 @@ pub(super) fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batc
     }
     wire::put_empty(out, b'c');
     Ok(result.rows.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_header_as_far_as_it_came() {
+        let whole = b"PGCOPY\n\xff\r\n\0\0\0\0\0\0\0\0\x03";
+        assert!(header(whole).is_ok_and(|n| n == Some(3)));
+        assert!(header(whole.get(..18).unwrap_or(&[])).is_ok_and(|n| n.is_none()));
+        assert!(header(b"PGCOPY\n\xff\n\n\0").is_err());
+        assert!(header(b"PGCOPY\n\xff\r\n\0\0\x01\0\0").is_err());
+    }
+
+    #[test]
+    fn splits_fields() {
+        assert!(field(b"\0\0\0\x02abc").is_ok_and(|f| f == Some((Some(b"ab".as_slice()), b"c".as_slice()))));
+        assert!(field(b"\xff\xff\xff\xffc").is_ok_and(|f| f == Some((None, b"c".as_slice()))));
+        assert!(field(b"\0\0\0\x02a").is_ok_and(|f| f.is_none()));
+        assert!(field(b"\xff\xff\xff\xfe").is_err());
+    }
 }

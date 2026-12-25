@@ -7,6 +7,7 @@ use crate::{is_char, is_name_char, is_name_start, Cursor};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Declaration<'a> {
     pub version: &'a str,
+    pub encoding: Option<&'a str>,
     pub standalone: Option<bool>,
     /// Bytes of the declaration.
     pub length: usize,
@@ -27,8 +28,9 @@ pub fn declaration(text: &str) -> Result<Option<Declaration<'_>>, &'static str> 
     }
     let version = value(&mut input)?;
     let mut spaced = input.space();
+    let mut encoding = None;
     if spaced && input.eat("encoding") {
-        value(&mut input)?;
+        encoding = Some(value(&mut input)?);
         spaced = input.space();
     }
     let mut standalone = None;
@@ -41,13 +43,14 @@ pub fn declaration(text: &str) -> Result<Option<Declaration<'_>>, &'static str> 
         input.space();
     }
     if !input.eat("?>") { return Err("malformed declaration: '?>' expected"); }
-    Ok(Some(Declaration { version, standalone, length: input.at }))
+    Ok(Some(Declaration { version, encoding, standalone, length: input.at }))
 }
 
 /// The declaration that PostgreSQL writes; nothing when it says nothing new.
-fn print_declaration(version: Option<&str>, standalone: Option<bool>) -> String {
-    if !version.is_some_and(|v| v != "1.0") && standalone.is_none() { return String::new(); }
+fn print_declaration(version: Option<&str>, encoding: Option<&str>, standalone: Option<bool>) -> String {
+    if !version.is_some_and(|v| v != "1.0") && encoding.is_none() && standalone.is_none() { return String::new(); }
     let mut out = format!("<?xml version=\"{}\"", version.unwrap_or("1.0"));
+    if let Some(name) = encoding { out.push_str(&format!(" encoding=\"{}\"", name)); }
     if let Some(yes) = standalone { out.push_str(if yes { " standalone=\"yes\"" } else { " standalone=\"no\"" }); }
     out.push_str("?>");
     out
@@ -67,8 +70,16 @@ fn split(text: &str) -> (Option<Declaration<'_>>, &str) {
 /// `xml_out`: the text as written, without the encoding in its declaration.
 pub fn output(text: &str) -> String {
     let (Some(d), rest) = split(text) else { return text.to_string(); };
-    let mut out = print_declaration(Some(d.version), d.standalone);
+    let mut out = print_declaration(Some(d.version), None, d.standalone);
     out.push_str(if out.is_empty() { rest.strip_prefix('\n').unwrap_or(rest) } else { rest });
+    out
+}
+
+/// A value that is about to be sent in `encoding`, declared so.
+pub fn labelled(text: &str, encoding: &str) -> String {
+    let (d, rest) = split(text);
+    let mut out = print_declaration(d.as_ref().map(|d| d.version), Some(encoding), d.as_ref().and_then(|d| d.standalone));
+    out.push_str(rest);
     out
 }
 
@@ -93,7 +104,7 @@ pub fn concat(values: &[&str]) -> String {
         body.push_str(rest);
     }
     let mut out = if !versions_differ || standalone.is_some() {
-        print_declaration(version.filter(|_| !versions_differ), standalone)
+        print_declaration(version.filter(|_| !versions_differ), None, standalone)
     } else {
         String::new()
     };
@@ -121,7 +132,7 @@ pub fn root(value: &str, version: Option<&str>, standalone: Standalone) -> Strin
         Standalone::No => Some(false),
         Standalone::Remove => None,
     };
-    let mut out = print_declaration(version, standalone);
+    let mut out = print_declaration(version, None, standalone);
     out.push_str(rest);
     out
 }

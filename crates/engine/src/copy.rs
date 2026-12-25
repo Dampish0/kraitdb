@@ -29,6 +29,12 @@ impl CopyTarget {
     pub fn unparsed(&self,field: usize) -> bool {
         self.domains.get(field).map_or(false,|&id| builtin_domains::is(id))
     }
+
+    /// The type that this field's binary form is read as.
+    pub fn wire(&self,field: usize) -> u32 {
+        let Some(&(_,ty)) = self.columns.get(field) else { return 0; };
+        self.domains.get(field).and_then(|&id| builtin_domains::column_wire(id,ty)).unwrap_or_else(|| ty.oid())
+    }
 }
 
 impl Engine {
@@ -56,9 +62,10 @@ impl Engine {
         Ok((table,slots))
     }
 
-    /// How many fields each row of COPY FROM has.
-    pub fn copy_width(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<usize, SqlError> {
-        Ok(self.copy_slots(name,list)?.1.len())
+    /// The columns that each row of COPY FROM has a field for.
+    pub fn copy_names(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<Vec<String>, SqlError> {
+        let (table,slots) = self.copy_slots(name,list)?;
+        Ok(slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| c.name.clone()).collect())
     }
 
     pub fn copy_target(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<CopyTarget, SqlError> {
@@ -142,9 +149,10 @@ impl Engine {
     }
 
     /// Convert table COPY TO to a projection, preserving order and column names.
-    pub fn copy_source(&self, source: &sql::CopySource) -> Result<QueryResult, SqlError> {
+    /// The binary format needs the values too.
+    pub fn copy_source(&self, source: &sql::CopySource, binary: bool) -> Result<QueryResult, SqlError> {
         match source {
-            sql::CopySource::Query(q) => self.select(q),
+            sql::CopySource::Query(q) => self.select_as(q,binary),
             sql::CopySource::Table(name, list) => {
                 self.known_schema(name)?;
                 let only = self.lookup(name)?.part.heirs;
@@ -175,7 +183,7 @@ impl Engine {
                         query.items.push(SelectItem::Expr {expr,alias:None});
                     }
                 }
-                self.select(&query)
+                self.select_as(&query,binary)
             }
         }
     }

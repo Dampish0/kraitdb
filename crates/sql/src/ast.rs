@@ -1071,6 +1071,7 @@ impl ExprKind {
 pub struct CopyStatement {
     pub source: CopySource,
     pub input: bool,
+    pub binary: bool,
     pub csv: bool,
     pub header: bool,
     pub delimiter: u8,

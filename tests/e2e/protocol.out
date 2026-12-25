@@ -1529,4 +1529,491 @@ Z 49
 3
 Z 49
 -- error fields cleanup
+N {'S': 'NOTICE', 'C': '00000', 'M': 'drop cascades to 4 other objects', 'D': 'drop cascades to type proto_orm.pos\ndrop cascades to table proto_orm.p\ndrop cascades to table proto_orm.ch\ndrop cascades to table proto_orm.plan'}
+C 44524f5020534348454d4100
+Z 49
+-- xml setup
+C 435245415445205441424c4500
+Z 49
+-- xml parameter 0 0
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 0002000000083c613e783c2f613e000000083c613e783c2f613e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 1
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 000200000005783c622f3e00000005783c622f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 2
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 0002000000093c613ec3a53c2f613e000000093c613ec3a53c2f613e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 3
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 0002000000043c612f3e000000193c3f786d6c2076657273696f6e3d22312e30223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 4
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 0002000000043c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 5
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 00020000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 6
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 00020000000000000000
+C 53454c454354203100
+Z 49
+-- xml parameter 1 0
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 0002000000083c613e783c2f613e000000083c613e783c2f613e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 1
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 000200000005783c622f3e00000005783c622f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 2
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 0002000000093c613ec3a53c2f613e000000093c613ec3a53c2f613e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 3
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 0002000000043c612f3e000000193c3f786d6c2076657273696f6e3d22312e30223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 4
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 0002000000043c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 5
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 00020000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 6
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 00020000000000000000
+C 53454c454354203100
+Z 49
+-- xml latin1 parameter
+1
+2
+D 0001000000343c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d2249534f2d383835392d31223f3e3c613ec3a53c2f613e
+C 53454c454354203100
+Z 49
+-- xml copy in
+G 01000200010001
+C 434f5059203700
+Z 49
+-- xml copy out
+H 01000200010001
+d 5047434f50590aff0d0a00000000000000000000020000000400000000000000083c613e783c2f613e
+d 0002000000040000000100000005783c622f3e
+d 00020000000400000002000000093c613ec3a53c2f613e
+d 00020000000400000003000000043c612f3e
+d 00020000000400000004000000043c612f3e
+d 000200000004000000050000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e
+d 0002000000040000000600000000
+d ffff
+c
+C 434f5059203700
+Z 49
+-- xml copy text
+H 00000200000000
+d 30093c613e783c2f613e0a
+d 3109783c622f3e0a
+d 32093c613ec3a53c2f613e0a
+d 33093c612f3e0a
+d 34093c612f3e0a
+d 35093c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e0a
+d 36090a
+c
+C 434f5059203700
+Z 49
+-- xml array
+1
+2
+D 00010000007800000001000000000000008e0000000700000001000000083c613e783c2f613e00000005783c622f3e000000093c613ec3a53c2f613e000000043c612f3e000000043c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e00000000
+C 53454c454354203100
+Z 49
+-- xml latin1
+C 53455400
+S 636c69656e745f656e636f64696e67004c4154494e3100
+Z 49
+-- xml latin1 session 0 0
+1
+2
+D 0003000000083c613ee53c2f613e00000001380000000a7b3c613ee53c2f613e7d
+C 53454c454354203100
+Z 49
+-- xml latin1 session 1 0
+1
+E {'S': 'ERROR', 'C': '2200N', 'M': 'invalid XML content', 'D': 'line 1: Invalid bytes in character encoding\n<a>\n   ^', 'W': 'unnamed portal parameter $1'}
+Z 49
+-- xml latin1 session 0 1
+1
+2
+D 0003000000093c613ec3a53c2f613e00000001390000000b7b3c613ec3a53c2f613e7d
+C 53454c454354203100
+Z 49
+-- xml latin1 session 1 1
+1
+2
+D 00030000002f3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e31223f3e3c613ee53c2f613e00000004000000080000004700000001000000000000008e00000001000000010000002f3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e31223f3e3c613ee53c2f613e
+C 53454c454354203100
+Z 49
+-- xml latin1 session 0 2
+1
+2
+D 0003000000083c613ee53c2f613e0000000234370000000a7b3c613ee53c2f613e7d
+C 53454c454354203100
+Z 49
+-- xml latin1 session 1 2
+1
+2
+D 00030000002f3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e31223f3e3c613ee53c2f613e000000040000002f0000004700000001000000000000008e00000001000000010000002f3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e31223f3e3c613ee53c2f613e
+C 53454c454354203100
+Z 49
+-- xml latin1 session 0 3
+1
+2
+D 0003000000293c3f786d6c2076657273696f6e3d22312e3022207374616e64616c6f6e653d226e6f223f3e3c612f3e000000023431000000317b223c3f786d6c2076657273696f6e3d5c22312e305c22207374616e64616c6f6e653d5c226e6f5c223f3e3c612f3e227d
+C 53454c454354203100
+Z 49
+-- xml latin1 session 1 3
+1
+2
+D 00030000003b3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e3122207374616e64616c6f6e653d226e6f223f3e3c612f3e00000004000000290000005300000001000000000000008e00000001000000010000003b3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e3122207374616e64616c6f6e653d226e6f223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml latin1 end
+C 524553455400
+S 636c69656e745f656e636f64696e67005554463800
+Z 49
+-- xml cleanup
+C 44524f50205441424c4500
+Z 49
+-- binary setup
+C 435245415445205459504500
+C 43524541544520444f4d41494e00
+C 435245415445205459504500
+C 435245415445205441424c4500
+Z 49
+-- binary in
+G 01000200010001
+C 434f5059203200
+Z 49
+-- binary in bytes
+G 01000200010001
+C 434f5059203100
+Z 49
+-- binary in extension
+G 01000200010001
+C 434f5059203100
+Z 49
+-- binary out
+H 01000200010001
+d 5047434f50590aff0d0a00000000000000000000020000000400000001000000036f6e65
+d 000200000004000000020000000374776f
+d 0002000000040000000300000000
+d 0002000000040000000400000002c3a5
+d ffff
+c
+C 434f5059203400
+Z 49
+-- binary out columns
+H 0100010001
+d 5047434f50590aff0d0a0000000000000000000001000000036f6e65
+d 00010000000374776f
+d 000100000000
+d 000100000002c3a5
+d ffff
+c
+C 434f5059203400
+Z 49
+-- binary out query
+H 010003000100010001
+d 5047434f50590aff0d0a0000000000000000000003ffffffff0000000400000001000000036f6e65
+d ffff
+c
+C 434f5059203100
+Z 49
+-- binary out empty
+H 0100010001
+d 5047434f50590aff0d0a000000000000000000ffff
+c
+C 434f5059203000
+Z 49
+-- binary extended
+1
+2
+G 01000200010001
+C 434f5059203100
+Z 49
+-- binary nothing
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'COPY file signature not recognized'}
+Z 49
+-- binary text
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'COPY file signature not recognized'}
+Z 49
+-- binary short text
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'COPY file signature not recognized'}
+Z 49
+-- binary no flags
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (missing flags)'}
+Z 49
+-- binary no length
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (missing length)'}
+Z 49
+-- binary flags
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unrecognized critical flags in COPY file header'}
+Z 49
+-- binary oids
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (WITH OIDS)'}
+Z 49
+-- binary extension
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (wrong length)'}
+Z 49
+-- binary negative extension
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (missing length)'}
+Z 49
+-- binary few fields
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'row field count is 1, expected 2', 'W': 'COPY proto_bin, line 1'}
+Z 49
+-- binary many fields
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'row field count is 3, expected 2', 'W': 'COPY proto_bin, line 2'}
+Z 49
+-- binary cut field
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unexpected EOF in COPY data', 'W': 'COPY proto_bin, line 1, column b'}
+Z 49
+-- binary cut length
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unexpected EOF in COPY data', 'W': 'COPY proto_bin, line 1, column b'}
+Z 49
+-- binary cut row
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unexpected EOF in COPY data', 'W': 'COPY proto_bin, line 1, column a'}
+Z 49
+-- binary one byte
+G 01000200010001
+C 434f5059203000
+Z 49
+-- binary field size
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid field size', 'W': 'COPY proto_bin, line 1, column a'}
+Z 49
+-- binary after the end
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'received copy data after EOF marker', 'W': 'COPY proto_bin, line 1'}
+Z 49
+-- binary frame after the end
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'received copy data after EOF marker', 'W': 'COPY proto_bin, line 1'}
+Z 49
+-- binary long integer
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P03', 'M': 'incorrect binary data format', 'W': 'COPY proto_bin, line 1, column a'}
+Z 49
+-- binary no text
+G 01000200010001
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'COPY proto_bin, line 1, column b'}
+Z 49
+-- binary duplicate
+G 01000200010001
+E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_bin_pkey"', 'D': 'Key (a)=(1) already exists.', 'W': 'COPY proto_bin, line 2', 's': 'public', 't': 'proto_bin', 'n': 'proto_bin_pkey'}
+Z 49
+-- binary null
+G 01000200010001
+E {'S': 'ERROR', 'C': '23502', 'M': 'null value in column "b" of relation "proto_bin" violates not-null constraint', 'D': 'Failing row contains (7, null).', 'W': 'COPY proto_bin, line 1', 's': 'public', 't': 'proto_bin', 'c': 'b'}
+Z 49
+-- binary too long
+G 01000200010001
+E {'S': 'ERROR', 'C': '22001', 'M': 'value too long for type character varying(5)', 'W': 'COPY proto_bin, line 1, column b'}
+Z 49
+-- binary fail
+G 01000200010001
+E {'S': 'ERROR', 'C': '57014', 'M': 'COPY from stdin failed: stop', 'W': 'COPY proto_bin, line 2'}
+Z 49
+-- binary left
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 1043, -1, 9, 0)]
+D 00020000000131000000036f6e65
+D 000200000001320000000374776f
+D 0002000000013300000000
+D 0002000000013400000002c3a5
+D 000200000001350000000178
+C 53454c454354203500
+Z 49
+-- binary option format binary, delimiter ','
+E {'S': 'ERROR', 'C': '42601', 'M': 'cannot specify DELIMITER in BINARY mode'}
+Z 49
+-- binary option format binary, null 'x'
+E {'S': 'ERROR', 'C': '42601', 'M': 'cannot specify NULL in BINARY mode'}
+Z 49
+-- binary option format binary, header
+E {'S': 'ERROR', 'C': '0A000', 'M': 'cannot specify HEADER in BINARY mode'}
+Z 49
+-- binary option format binary, quote '"'
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY QUOTE requires CSV mode'}
+Z 49
+-- binary option format binary, escape '"'
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY ESCAPE requires CSV mode'}
+Z 49
+-- binary option format binary, force_quote *
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY FORCE_QUOTE requires CSV mode'}
+Z 49
+-- binary option format 'BINARY'
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY format "BINARY" not recognized', 'P': '27'}
+Z 49
+-- binary option format xyz
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY format "xyz" not recognized', 'P': '27'}
+Z 49
+-- binary option format binary, format csv
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '42'}
+Z 49
+-- binary option csv
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '33'}
+Z 49
+-- binary option twice
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '33'}
+Z 49
+-- binary option query
+E {'S': 'ERROR', 'C': '42601', 'M': 'syntax error at or near "("', 'P': '13'}
+Z 49
+-- binary types
+C 435245415445205441424c4500
+Z 49
+-- binary types in
+G 010012000100010001000100010001000100010001000100010001000100010001000100010001
+C 434f5059203200
+Z 49
+-- binary types text
+T [('n', True, 1, 23, 4, -1, 0), ('m', False, 0, 25, -1, -1, 0), ('e', True, 3, 23, 4, -1, 0), ('p', False, 0, 25, -1, -1, 0), ('o', True, 5, 26, 4, -1, 0), ('c', True, 6, 2205, 4, -1, 0), ('s', True, 7, 19, 64, -1, 0), ('os', True, 8, 1028, -1, -1, 0), ('ns', True, 9, 1003, -1, -1, 0), ('v', True, 10, 22, -1, -1, 0), ('r', True, 11, 3904, -1, -1, 0), ('j', True, 12, 3802, -1, -1, 0), ('t', True, 13, 1184, 8, -1, 0), ('q', True, 14, 1700, -1, 393222, 0), ('f', True, 15, 1042, -1, 7, 0), ('y', True, 16, 18, 1, -1, 0), ('l', True, 17, 16, 1, -1, 0), ('i', True, 18, 1186, 16, -1, 0)]
+D 0012000000013100000004676c616400000001340000000628392c6869290000000a343030303030303030300000000870675f636c6173730000000661206e616d650000000c7b333030303030303030307d000000047b61627dffffffff000000055b312c35290000000a7b2261223a205b315d7d0000001d323030302d30312d30322030303a30303a30302e3030303030312b30300000000531322e353000000003616220000000017a00000001740000001833206d6f6e73203220646179732030303a30303a30312e35
+D 0012ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+C 53454c454354203200
+Z 49
+-- binary types out
+H 010012000100010001000100010001000100010001000100010001000100010001000100010001
+d 5047434f50590aff0d0a0000000000000000000012000000040000000100000004676c616400000004000000040000001a000000020000001700000004000000090000001900000002686900000004ee6b280000000004000004eb0000000661206e616d650000001c00000001000000000000001a000000010000000100000004b2d05e000000001a0000000100000000000000130000000100000001000000026162ffffffff0000001102000000040000000100000004000000050000000b017b2261223a205b315d7d00000008000000141dd760010000000c0002000000000002000c138800000003616220000000017a000000010100000010000000000016e3600000000200000003
+d 0012ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+d ffff
+c
+C 434f5059203200
+Z 49
+-- binary enum label
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input value for enum proto_mood: "mad"', 'W': 'COPY proto_kinds, line 1, column m'}
+Z 49
+-- binary domain check
+G 01000200010001
+E {'S': 'ERROR', 'C': '23514', 'M': 'value for domain proto_even violates check constraint "proto_even_check"', 'W': 'COPY proto_kinds, line 1, column e', 's': 'public', 'd': 'proto_even', 'n': 'proto_even_check'}
+Z 49
+-- binary numeric
+G 01000200010001
+E {'S': 'ERROR', 'C': '22003', 'M': 'numeric field overflow', 'D': 'A field with precision 6, scale 2 must round to an absolute value less than 10^4.', 'W': 'COPY proto_kinds, line 1, column q'}
+Z 49
+-- binary latin1
+C 53455400
+S 636c69656e745f656e636f64696e67004c4154494e3100
+Z 49
+-- binary latin1 in
+G 01000200010001
+C 434f5059203100
+Z 49
+-- binary latin1 out
+H 010003000100010001
+d 5047434f50590aff0d0a0000000000000000000003000000040000000400000001e500000019000000010000000000000413000000010000000100000001e5
+d 0003000000040000000800000002e5e40000001a000000010000000000000413000000010000000100000002e5e4
+d ffff
+c
+C 434f5059203200
+Z 49
+-- binary latin1 untranslatable
+H 0100010001
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- binary cleanup
+C 524553455400
+C 44524f50205441424c4500
+C 44524f50205459504500
+C 44524f5020444f4d41494e00
+S 636c69656e745f656e636f64696e67005554463800
 Z 49

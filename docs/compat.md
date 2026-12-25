@@ -148,6 +148,8 @@ Known differences, kept out of those files:
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
 | `pg_get_viewdef` of a view with SQL/JSON aggregates, `row(t.*)`, a SEARCH or CYCLE clause or a VARIADIC argument | prints the parsed query | prints the source text |
 | `AT TIME ZONE`, `TRIM` and `SUBSTRING ... FROM` in a stored CHECK, default or index expression, printed back | SQL syntax | the plain function call |
+| `COPY FROM ... WHERE`, `HEADER MATCH`, and the COPY options `FORCE_NULL`, `FORCE_NOT_NULL`, `DEFAULT`, `ENCODING`, `ON_ERROR` and `LOG_VERBOSITY` | supported | 42601 |
+| A server file or program in COPY | superusers | 0A000 |
 | `XMLTABLE`, `XMLSERIALIZE ... INDENT`, the `table_to_xml` family, XPath's `namespace` axis and `id()` ([XML](xml.md#xpath)) | supported | 0A000, or 42883 for the family |
 | `'z'::"char"` | type `"char"` | bpchar |
 | `coalesce(name_column, "char_column")` | 42804 | the `name` value |

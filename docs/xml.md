@@ -5,7 +5,8 @@
 
 `xml` and `xml[]` (OIDs 142 and 143) work as in PostgreSQL 17 for tables,
 drivers and `COPY`. A value is kept as the text that was written; output drops
-the encoding from an XML declaration. The parser is in `crates/xml`. It
+the encoding from an XML declaration. A binary value that declares
+`ISO-8859-1` is converted from it. The parser is in `crates/xml`. It
 checks that a value is well formed, never expands a declared entity and never
 reads a file or a URL. Elements may nest 256 deep.
 

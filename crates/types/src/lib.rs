@@ -24,7 +24,7 @@ pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Style, Dates, O
 pub use datetime::{interval_fields, temporal_modify, from_unix_micros, INTERVAL_ALL_FIELDS, INTERVAL_ANY_PRECISION};
 pub use json::{Json, Jsonb, JsonPath};
 pub use sqlbase::{codes, SqlError, format_float8};
-pub use payload::{receive, send, record};
+pub use payload::{receive, send, record, labelled_xml};
 pub use arrays::hstore_from_array;
 
 pub use ops::{timetz_key, round_half_even, arithmetic, cast, cast_in, type_of, compare, negate, ArithmeticOp};

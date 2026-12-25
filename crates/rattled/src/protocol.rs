@@ -245,7 +245,7 @@ fn builtin_array_bytes(element: u32, value: &Value) -> Result<Vec<u8>, Failure> 
     Ok(bytes)
 }
 
-fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result<Value, Failure> {
+pub(super) fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result<Value, Failure> {
     if oid >= 16384 {
         if format == 1 { return Ok(Value::Bytea(bytes.to_vec())); }
         if format == 0 { return Ok(Value::Text(wire::binary::text(bytes)?)); }
@@ -282,6 +282,22 @@ fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result
     Ok(value)
 }
 
+/// The binary form of the value whose text is `s`.
+pub(super) fn binary_field(result: &QueryResult, index: usize, i: usize, oid: u32, s: &str) -> Result<Vec<u8>, Failure> {
+    let typed = result.typed_rows.get(index).and_then(|r| r.get(i));
+    // A `reg*` value prints as a name and is sent as its number.
+    if let (Some(false),Some(types::Value::Int8(n))) = (engine::converted_parameter(oid),typed) {
+        return Ok((*n as u32).to_be_bytes().to_vec());
+    }
+    Ok(match typed {
+        Some(v) if oid >= 16384 || oid == 2249 || types::Type::extended(oid).is_some() => types::send(v)?,
+        typed => match (engine::element_parameter(oid),typed) {
+            (Some(element),Some(v)) => builtin_array_bytes(element,v)?,
+            _ => wire::binary::send(oid,s)?,
+        },
+    })
+}
+
 fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<String>], formats: &[i16], latin1: bool) -> Response {
     if !latin1 && (formats.is_empty() || formats == [0]) {
         let fields: Vec<Option<&[u8]>> = values.iter().map(|v| v.as_ref().map(|s| s.as_bytes())).collect();
@@ -293,21 +309,7 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<S
         let oid = result.columns.as_ref().and_then(|cols| cols.get(i)).map_or(0, |c| c.type_oid);
         encoded.push(match v {
             None => None,
-            Some(s) if wire::format_at(formats, i) == 1 => {
-                // A `reg*` value prints as a name and is sent as its number.
-                if let (Some(false),Some(types::Value::Int8(n))) = (engine::converted_parameter(oid),
-                    result.typed_rows.get(index).and_then(|r| r.get(i))) {
-                    encoded.push(Some((*n as u32).to_be_bytes().to_vec()));
-                    continue;
-                }
-                match result.typed_rows.get(index).and_then(|r| r.get(i)) {
-                    Some(v) if oid >= 16384 || oid == 2249 || types::Type::extended(oid).is_some() => Some(types::send(v)?),
-                    typed => match (engine::element_parameter(oid),typed) {
-                        (Some(element),Some(v)) => Some(builtin_array_bytes(element,v)?),
-                        _ => Some(wire::binary::send(oid,s)?),
-                    },
-                }
-            }
+            Some(s) if wire::format_at(formats, i) == 1 => Some(binary_field(result, index, i, oid, s)?),
             Some(s) => Some(s.as_bytes().to_vec()),
         });
     }
