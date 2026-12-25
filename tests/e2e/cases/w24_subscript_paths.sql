@@ -1,0 +1,40 @@
+-- Assignment through a subscript inside a path, and subscripts as INSERT targets.
+-- setup
+DROP SCHEMA IF EXISTS w24_sub CASCADE;
+CREATE SCHEMA w24_sub;
+SET search_path TO w24_sub, public;
+CREATE TYPE c1 AS (j jsonb, h int[], n int);
+CREATE TABLE t(id int, c c1, j jsonb, a c1[]);
+INSERT INTO t VALUES (1, row('{"a":1}', null, 1), '{}', null);
+UPDATE t SET c.j['k'] = '5' WHERE id = 1 RETURNING c::text;
+UPDATE t SET c.j['k']['z'] = '"s"', c.j['m'] = '2' RETURNING c::text;
+UPDATE t SET c.j['n'] = '{}', c.j['n']['z'] = '"s"' RETURNING c::text;
+UPDATE t SET c.j['k'] = null RETURNING c::text;
+UPDATE t SET a[2].j['x'] = '1' RETURNING a::text;
+UPDATE t SET c.j['k'].x = '1';
+UPDATE t SET c.j[1:2] = '1';
+UPDATE t SET c.j['k'] = 5;
+UPDATE t SET c.j['k'] = DEFAULT;
+UPDATE t SET c.j[1.5] = '1';
+UPDATE t SET c.j[null] = '1';
+INSERT INTO t(id, j['a'], j['b']) VALUES (2,'1','2'), (3,'3','4') RETURNING j;
+INSERT INTO t(id, j['a'], j['b']) SELECT 4,'1','"x"' RETURNING j;
+INSERT INTO t(id, j['a']) SELECT g, to_jsonb(g) FROM generate_series(5,6) g RETURNING j;
+INSERT INTO t(id, c.j['a']) VALUES (7,'1'), (8,'2') RETURNING c::text;
+INSERT INTO t(id, c.j['a'], c.n) SELECT 9, '1', 2 RETURNING c::text;
+INSERT INTO t(id, j['a']['b']) VALUES (10,'1'), (11,'2') RETURNING j;
+INSERT INTO t(id, j['a']) SELECT 12, 1;
+DROP EXTENSION IF EXISTS hstore CASCADE;
+CREATE EXTENSION hstore WITH SCHEMA public;
+CREATE TABLE th(h hstore, i int);
+INSERT INTO th(h['a'], h['b']) VALUES ('1','2'), ('3',null) RETURNING h::text;
+INSERT INTO th(h['a']) SELECT 'z' RETURNING h::text;
+CREATE TYPE c2 AS (h hstore);
+CREATE TABLE th2(c c2);
+INSERT INTO th2 VALUES (null);
+UPDATE th2 SET c.h['q'] = 'v' RETURNING c::text;
+UPDATE th2 SET c.h['r'] = 'w', c.h['s'] = null RETURNING c::text;
+UPDATE th2 SET c.h['q']['r'] = 'v';
+-- teardown
+DROP SCHEMA w24_sub CASCADE;
+DROP EXTENSION hstore;

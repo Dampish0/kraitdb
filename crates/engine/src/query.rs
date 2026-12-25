@@ -815,6 +815,8 @@ impl Plan {
         }
         if !self.sort.is_empty() { ordered.sort_by(|a,b|compare_keys(&a.2,&b.2,&self.sort)); }
         let mut output = Vec::new();
+        // The sort keys of the last row returned, for WITH TIES.
+        let mut last: Vec<Value> = Vec::new();
         'candidate: for (mut parts,mut row,_) in ordered {
             db.check_cancel()?;
             let mut changed = false;
@@ -843,10 +845,17 @@ impl Plan {
                 row = fresh;
             }
             if offset != 0 { offset -= 1; continue; }
+            if self.with_ties {
+                let mut keys = Vec::new();
+                for k in &self.sort { keys.push(eval(e,&k.bound,&row,&[])?); }
+                // As in PostgreSQL, the row that ends the ties is locked too.
+                if output.len() >= limit && compare_keys(&last,&keys,&self.sort) != Ordering::Equal { break; }
+                last = keys;
+            }
             let mut values = Vec::new();
             for t in &self.targets { values.push(eval(e,&t.bound,&row,&[])?); }
             output.push(values);
-            if output.len() >= limit { break; }
+            if !self.with_ties && output.len() >= limit { break; }
         }
         Ok(output)
     }
@@ -1298,7 +1307,7 @@ impl Engine {
                         if schema.is_none() && scope.map_or(Ok(None), |s| s.entry(None, name, *position))?.is_none() {
                             let fields = self.local_star(name)?;
                             if !fields.is_empty() {
-                                targets.extend(fields.into_iter().map(|(name, bound)| Target { bound, name, origin:None, wire:None }));
+                                targets.extend(fields.into_iter().map(|(name, bound)| Target { bound, name, origin:None, wire:None, collation: 100 }));
                                 continue;
                             }
                         }
@@ -1334,7 +1343,8 @@ impl Engine {
                             if column.name == join::UNSEEN { continue; }
                             let bound = binder.column_at(i, *position)?;
                             let wire = column.origin.and_then(|(id,n)| system::wire(id,n)).or_else(|| column_wire(&bound));
-                            targets.push(Target { bound, name: column.name.clone(), origin: column.origin,wire });
+                            let collation = self.derived_collation(None,&bound,&collations::Read { columns: &namespace.columns, aggregates: &binder.aggregates, windows: &binder.windows });
+                            targets.push(Target { bound, name: column.name.clone(), origin: column.origin,wire,collation });
                         }
                     }
                 }
@@ -1343,7 +1353,7 @@ impl Engine {
                         if name == "#field*" {
                             let row = binder.bind(args.first().ok_or_else(no_transaction)?)?;
                             for (name, bound) in binder.fields(&row)? {
-                                targets.push(Target { bound, name, origin:None, wire:None });
+                                targets.push(Target { bound, name, origin:None, wire:None, collation: 100 });
                             }
                             continue;
                         }
@@ -1370,7 +1380,8 @@ impl Engine {
                         _ => origin.and_then(|(id,n)| system::wire(id,n)).or_else(|| builtin::wire(&bound))
                             .or_else(|| column_wire(&bound)),
                     };
-                    targets.push(Target { bound, name, origin,wire });
+                    let collation = self.derived_collation(Some(expr),&bound,&collations::Read { columns: &namespace.columns, aggregates: &binder.aggregates, windows: &binder.windows });
+                    targets.push(Target { bound, name, origin,wire,collation });
                 }
             }
         }
@@ -1472,7 +1483,6 @@ impl Engine {
                 else if !aggregates.is_empty() { "aggregate functions" } else if !windows.is_empty() { "window functions" }
                 else if !srfs.is_empty() { "set-returning functions in the target list" } else { "" };
             if !reason.is_empty() { return Err(SqlError::new("0A000",format!("{} is not allowed with {}",first,reason))); }
-            if s.with_ties { return Err(SqlError::new("0A000","row locking with WITH TIES is not supported".to_string())); }
             for c in &s.locks {
                 for id in &c.targets {
                     if !namespace.names.contains_key(&id.name) {
@@ -1607,6 +1617,8 @@ impl Engine {
                 .filter_map(|arm| arm.targets.get_mut(i)).collect();
             let bounds: Vec<Bound> = column.iter().map(|t| t.bound.clone()).collect();
             let wire = arms_wire(&column,name)?;
+            // The arms' collation, unless they name two that differ.
+            let collation = column.iter().map(|t| t.collation).reduce(collations::merged).unwrap_or(0);
             let ty = bind::common_type(&bounds, name)?;
             let (mut typmod, mut pos, mut called) = (-1, 0, String::new());
             for (n,t) in column.iter_mut().enumerate() {
@@ -1624,7 +1636,7 @@ impl Engine {
             if !(s.all && s.op == sql::SetOp::Union) { crate::geometry::equality(ty,pos)?; }
             types.push(ty);
             let bound = Bound { kind: Kind::Column(i), ty, typmod, pos };
-            targets.push(Target { bound, name: called, origin: None,wire });
+            targets.push(Target { bound, name: called, origin: None,wire,collation });
         }
         Ok((SetPlan { op: s.op, all: s.all, left, right, rows, types }, targets))
     }

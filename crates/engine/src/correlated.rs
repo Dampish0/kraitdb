@@ -130,7 +130,7 @@ impl Plan {
     /// Its sources' rows that pass `filter`, with every column.
     fn sources(&self, filter: Option<Bound>) -> Plan {
         let targets = (0..self.width).map(|i| Target { name: String::new(), bound: Bound::new(Kind::Column(i), Type::Text, 0),
-            wire: None, origin: None }).collect();
+            wire: None, origin: None, collation: 0 }).collect();
         Plan::reading(self.inputs.clone(), self.width, filter, targets)
     }
 

@@ -84,14 +84,7 @@ impl Binder<'_> {
         -> Result<Bound, SqlError> {
         match left {
             Some(l) => self.builtin_binary(&binary_op(symbol), l.clone(), right.clone(), at, at),
-            None if symbol == "-" && (right.ty.is_numeric() || right.ty == Type::Interval) => {
-                Ok(Bound::new(Kind::Neg(Box::new(right.clone())), right.ty, at))
-            }
-            None if symbol == "+" && right.ty.is_numeric() => Ok(right.clone()),
-            None if symbol == "@" && right.ty.is_numeric() => {
-                Ok(Bound::new(Kind::Func(bind::Func::Abs, vec![right.clone()]), right.ty, at))
-            }
-            None => Err(invalid()),
+            None => self.builtin_unary(&operators::unary_op(symbol), right.clone(), at, at),
         }
     }
 

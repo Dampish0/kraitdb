@@ -1,0 +1,155 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w24_lock CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA w24_lock;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path TO w24_lock;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TABLE l(a int, b int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+INSERT INTO l VALUES (1,1),(2,1),(3,2),(4,3),(5,3),(6,4);
+--
+tag: INSERT 0 6
+
+=== #6 (line 8)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #7 (line 9)
+SELECT * FROM l TABLESAMPLE bernoulli(100) ORDER BY a FOR UPDATE;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 3
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+transaction status: T
+
+=== #8 (line 10)
+SELECT * FROM l TABLESAMPLE system(100) ORDER BY a LIMIT 2 FOR SHARE SKIP LOCKED;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+tag: SELECT 2
+transaction status: T
+
+=== #9 (line 11)
+SELECT * FROM l TABLESAMPLE bernoulli(0) FOR UPDATE NOWAIT;
+--
+columns: a (int4 23) | b (int4 23)
+tag: SELECT 0
+transaction status: T
+
+=== #10 (line 12)
+SELECT l.a, m.b FROM l TABLESAMPLE bernoulli(100), l m WHERE l.a = m.a ORDER BY 1 FOR UPDATE OF l;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 3
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+transaction status: T
+
+=== #11 (line 13)
+SELECT * FROM l ORDER BY b FETCH FIRST 1 ROWS WITH TIES FOR UPDATE;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+tag: SELECT 2
+transaction status: T
+
+=== #12 (line 14)
+SELECT * FROM l ORDER BY b OFFSET 1 FETCH FIRST 2 ROWS WITH TIES FOR UPDATE NOWAIT;
+--
+columns: a (int4 23) | b (int4 23)
+row: 2 | 1
+row: 3 | 2
+tag: SELECT 2
+transaction status: T
+
+=== #13 (line 15)
+SELECT * FROM l ORDER BY b DESC FETCH FIRST 2 ROWS WITH TIES FOR NO KEY UPDATE;
+--
+columns: a (int4 23) | b (int4 23)
+row: 6 | 4
+row: 4 | 3
+row: 5 | 3
+tag: SELECT 3
+transaction status: T
+
+=== #14 (line 16)
+SELECT * FROM l ORDER BY b FETCH FIRST 0 ROWS WITH TIES FOR UPDATE;
+--
+columns: a (int4 23) | b (int4 23)
+tag: SELECT 0
+transaction status: T
+
+=== #15 (line 17)
+SELECT * FROM l ORDER BY b FETCH FIRST 9 ROWS WITH TIES FOR KEY SHARE;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+row: 4 | 3
+row: 5 | 3
+row: 6 | 4
+tag: SELECT 6
+transaction status: T
+
+=== #16 (line 18)
+SELECT * FROM l TABLESAMPLE bernoulli(100) ORDER BY b FETCH FIRST 3 ROWS WITH TIES FOR UPDATE;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 2
+tag: SELECT 3
+transaction status: T
+
+=== #17 (line 19)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #18 (line 20)
+SELECT * FROM l ORDER BY b FETCH FIRST 1 ROWS WITH TIES FOR UPDATE SKIP LOCKED;
+--
+ERROR 42601 SKIP LOCKED and WITH TIES options cannot be used together
+
+=== #19 (line 21)
+SELECT * FROM l ORDER BY b FOR UPDATE SKIP LOCKED FETCH FIRST 1 ROWS WITH TIES;
+--
+ERROR 42601 SKIP LOCKED and WITH TIES options cannot be used together
+
+=== #20 (line 23)
+DROP SCHEMA w24_lock CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table l
+tag: DROP SCHEMA

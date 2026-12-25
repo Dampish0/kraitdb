@@ -29,6 +29,21 @@ fn literal(e: &sql::Expr, ty: &str) -> Option<String> {
     Some(format!("'{}'::{}", value, ty))
 }
 
+/// The choice of one scan of a sample: its percentage and seed.
+pub(super) struct Drawn {
+    percent: f64,
+    seed: u64,
+    by_page: bool,
+}
+
+impl Drawn {
+    /// Whether the row at `slot` of this page of the table `part` is in it.
+    pub(super) fn keeps(&self, part: u32, page: u32, slot: u64) -> bool {
+        let hash = mix(mix(self.seed, u64::from(part)), u64::from(page));
+        chosen(if self.by_page { hash } else { mix(hash, slot) }, self.percent)
+    }
+}
+
 fn parameter_error(message: &str) -> SqlError { SqlError::new("2202H", message.to_string()) }
 
 /// Mix a value into a hash (the finalizer of SplitMix64).
@@ -76,7 +91,8 @@ impl Engine {
                 clause.repeatable.as_ref().and_then(|e| literal(e, "double precision"))) })
     }
 
-    pub(super) fn sample_rows(&self, exec: &Execution, sample: &Sample, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
+    /// Evaluate the arguments of the clause for one scan.
+    pub(super) fn draw_sample(&self, exec: &Execution, sample: &Sample, outer: &[Value]) -> Result<Drawn, SqlError> {
         let percent = match eval(exec, &sample.percent, outer, &[])? {
             Value::Float4(p) => f64::from(p),
             _ => return Err(parameter_error("TABLESAMPLE parameter cannot be null")),
@@ -92,15 +108,16 @@ impl Engine {
         if !(percent >= 0.0 && percent <= 100.0) {
             return Err(parameter_error("sample percentage must be between 0 and 100"));
         }
+        Ok(Drawn { percent, seed, by_page: sample.by_page })
+    }
+
+    pub(super) fn sample_rows(&self, exec: &Execution, sample: &Sample, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
+        let drawn = self.draw_sample(exec, sample, outer)?;
         let table = self.input_table(sample.table)?;
-        let keeps = |part: u32, page: u32, slot: u64| {
-            let hash = mix(mix(seed, u64::from(part)), u64::from(page));
-            chosen(if sample.by_page { hash } else { mix(hash, slot) }, percent)
-        };
         let mut rows = Vec::new();
         if table.oid < 16384 {
             for (at, mut row) in self.system_rows(table)?.into_iter().enumerate() {
-                if !keeps(table.oid, 0, u64::try_from(at).unwrap_or(0)) { continue; }
+                if !drawn.keeps(table.oid, 0, u64::try_from(at).unwrap_or(0)) { continue; }
                 if sample.system != 0 { system_columns::computed(table, std::slice::from_mut(&mut row)); }
                 rows.push(row);
             }
@@ -111,7 +128,7 @@ impl Engine {
             let stored = part.scan(&self.tx()?, self.cancel.as_deref())?;
             for (tid, mut row) in stored {
                 self.check_cancel()?;
-                if !keeps(part.table.oid, tid.0, u64::from(tid.1)) { continue; }
+                if !drawn.keeps(part.table.oid, tid.0, u64::from(tid.1)) { continue; }
                 if let Some(f) = &filter { if !f.passes(self, &row)? { continue; } }
                 system_columns::extend(&self.tx()?, part.table, sample.system, tid, &mut row)?;
                 exec.charge(&row)?;

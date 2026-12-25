@@ -1,0 +1,14 @@
+CREATE SCHEMA w24_int;
+SET search_path TO w24_int;
+SELECT "#item0/1"((SELECT 1));
+SELECT "#fieldb"(ROW(1, 2));
+SELECT "#collation_for"('a');
+SELECT pg_catalog."#collation_for"('a');
+SELECT "#geti"(ARRAY[1], 1);
+SELECT "#seti"(ARRAY[1], 1, 2);
+SELECT "#anyb"(1, ARRAY[1]);
+CREATE FUNCTION "#mine"(x int) RETURNS int LANGUAGE sql AS 'SELECT x + 1';
+SELECT "#mine"(1);
+CREATE VIEW v AS SELECT "#mine"(2) AS two, collation FOR ('a'::text) AS c;
+SELECT * FROM v;
+DROP SCHEMA w24_int CASCADE;

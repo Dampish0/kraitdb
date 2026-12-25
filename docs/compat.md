@@ -117,7 +117,6 @@ Known differences, kept out of those files:
 | `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
 | `CASE ... THEN NULL ELSE name_col END` over a system catalog's column | name | text |
 | pg_attribute system columns (ctid, xmin, ...) | listed | absent (the columns themselves are readable) |
-| LATERAL inside a parenthesized join | sees the tables left of the whole join | sees those inside the parentheses |
 | More than 500 `UNION`s in a chain, 128 queries nested in each other, or nested expressions over 5,000 operators deep in total | accepted while its stack allows | 54001; a VALUES list has no such limit |
 | A select-list sub-query repeated through `GROUP BY`, `ORDER BY` or `WITH RECURSIVE`, nested until its copies hold more than 4,096 queries | accepted | 54001 |
 | `ALTER COLUMN TYPE` of a partitioned table's column that a foreign key references | changes both | 0A000 |
@@ -137,10 +136,10 @@ Known differences, kept out of those files:
 | BEFORE STATEMENT triggers of several writers in one WITH | fire as each writer starts | may fire in another order |
 | AFTER ROW triggers of a writer in a WITH and of the query that reads its rows | fire in turns, row by row | the writer's fire first |
 | `login` event triggers | run at login | `CREATE EVENT TRIGGER ... ON login` returns `0A000` |
+| `CREATE LANGUAGE ... HANDLER` other than PL/pgSQL's own, and replacing PL/pgSQL without `TRUSTED`, `INLINE` or `VALIDATOR` | changes the languages | error `0A000` |
 | A user operator in a policy clause without a subquery | accepted | 42883 at CREATE POLICY |
 | Deferrable UNIQUE and exclusion constraints under `session_replication_role = replica` | not checked, since internal triggers do it | enforced |
 | `DROP TABLE a, b` in `pg_event_trigger_dropped_objects()` | lists `b` first | lists `a` first |
-| `DROP ROLE` of a role that owns an event trigger | refused (`2BP01`) | accepted |
 | `time(7)`, `timestamp(7)`, `interval(7)` | warns and uses 6 | uses 6 without the warning |
 | Type modifiers of composite type fields, `(v varchar(3))` | enforced | ignored |
 | A quoted name that starts with `#user:` or `#type:` | accepted | 42939; stored definitions use these |
@@ -148,7 +147,6 @@ Known differences, kept out of those files:
 | `CREATE INDEX ... USING` an index access method made with `CREATE ACCESS METHOD` | builds the index | 42704 |
 | `default_table_access_method` naming such a method, as `pg_dump` writes for its tables | accepted | refused; only `heap` |
 | `ALTER TABLE ... SET ACCESS METHOD` | rewrites | not supported |
-| `SET c.j['k'] = ...`, a jsonb or hstore subscript inside a path or from `INSERT ... SELECT` | accepted | 0A000 |
 | Column default of an interval type, printed back | `'...'::interval day to second` | the text as written, `::interval` |
 | `oid`, `name` and `reg*` values ([how they are stored](objects.md#object-identifier-types)): arithmetic and `sum` on `oid`; a composite field of these types; a domain over them; `RAISE` of a `reg*` variable | `42883`; own type; own type and input rules; prints the name | accepted; `bigint` or `text`; `bigint` or `text`; prints the number |
 | Row type of a relation as an array column (`orm_mv[]`) | accepted | 42704; the array type is only listed in `pg_type` |
@@ -157,14 +155,13 @@ Known differences, kept out of those files:
 | Type of `current_user`, `current_catalog` and the like | `name` | `text`, also from `SELECT * FROM current_user` |
 | The notice of `DROP EXTENSION ... CASCADE` | every object dropped | those that use the extension itself |
 | `TABLESAMPLE` | its own row choice | another; the same seed still repeats |
-| `FOR UPDATE` on a table with `TABLESAMPLE` | locks the sampled rows | error `0A000` |
 | Extended statistics | dependencies and MCV lists, used by the planner | `n_distinct` only, not used by the planner |
 | `pg_depend` for a user operator in a view | the operator | its function |
 | Counters of `pg_stat_io` | counted | 0 where PostgreSQL has a number; `stats_reset` is NULL |
 | Built-in rows of `pg_operator` | 799 | 753: not those of types that rattleDB lacks |
 | Built-in rows of `pg_conversion` | 128 | the two between UTF8 and LATIN1, with `conproc` 0 |
 | Descriptions of built-in operators and casts' functions, as `\do+` shows | present | NULL |
-| `pg_attribute.attcollation` of a column of a view or of `CREATE TABLE AS`, and its `pg_depend` row | the collation of the expression | the default |
+| A view or `CREATE TABLE AS` column computed in a subquery or CTE and passed through, and the `pg_depend` row of a column collation | the collation of the expression | the default |
 | `CREATE TABLE x AS` a query of `pg_class` | the query doesn't see `x` | it does; a materialized view's query doesn't, where PostgreSQL's does |
 | `pg_rewrite.ev_action` | the query as a node tree | `<>` |
 | `stxkeys` and `pg_ndistinct` numbers after `DROP COLUMN` | keep the columns' numbers | follow the columns' new places, as all `attnum`s here |
@@ -292,7 +289,6 @@ SELECT INTO, unlogged tables, index maintenance, CLUSTER and the
   table and its indexes. Both hold off writers, and `VACUUM FULL` waits for every open
   transaction of the database, not just those that used the table
   ([space](statistics.md#analyze-and-vacuum)).
-- A parenthesized `(SELECT ... INTO t) UNION ...` is refused.
 - [EXPLAIN](explain.md) takes every option and format, but has no costs and
   counts rows only for the whole statement.
 - `xmin` is per transaction, not per subtransaction. `ctid` stays where an

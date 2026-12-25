@@ -1,0 +1,198 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA w24_coll;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+SET search_path TO w24_coll;
+--
+tag: SET
+
+=== #3 (line 3)
+CREATE TABLE src(t text COLLATE "C", u text, n name, v varchar, p text COLLATE "POSIX");
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+INSERT INTO src VALUES ('b', 'c', 'n', 'v', 'p');
+--
+tag: INSERT 0 1
+
+=== #5 (line 5)
+CREATE VIEW v1 AS SELECT t, u, n, v, t || u AS tu, upper(t) AS up, 'k' COLLATE "POSIX" AS k, ARRAY[t] AS a, t::varchar AS tv, length(t) AS len, coalesce(u, p) AS cp, CASE WHEN t = 'b' THEN u ELSE p END AS cs, ARRAY['a'::name] AS an, u::text COLLATE "C" AS uc, (SELECT t FROM src) AS sub, max(t) OVER () AS w, min(u) OVER (ORDER BY t) AS w2, lag(t) OVER () AS lg FROM src;
+--
+tag: CREATE VIEW
+
+=== #6 (line 6)
+CREATE VIEW v4 AS SELECT max(t) AS mt, min(p) AS mp, string_agg(u, ',') AS su, array_agg(n) AS an, count(t) AS c FROM src;
+--
+tag: CREATE VIEW
+
+=== #7 (line 7)
+CREATE TABLE ctas AS SELECT * FROM v1;
+--
+tag: SELECT 1
+
+=== #8 (line 8)
+CREATE MATERIALIZED VIEW mv AS SELECT t, u, n, t || u AS tu FROM src;
+--
+tag: SELECT 1
+
+=== #9 (line 9)
+CREATE VIEW v2 AS SELECT * FROM mv;
+--
+tag: CREATE VIEW
+
+=== #10 (line 10)
+CREATE VIEW v3 AS SELECT t AS x, u AS y, n AS z FROM src UNION ALL SELECT u, u, u FROM src;
+--
+tag: CREATE VIEW
+
+=== #11 (line 11)
+SELECT t AS s, u INTO selinto FROM src;
+--
+tag: SELECT 1
+
+=== #12 (line 12)
+SELECT c.relname::text, a.attname::text, a.attcollation::int4 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'w24_coll' AND c.relname <> 'src' AND a.attnum > 0 ORDER BY c.relname, a.attnum;
+--
+columns: relname (text 25) | attname (text 25) | attcollation (int4 23)
+row: ctas | t | 950
+row: ctas | u | 100
+row: ctas | n | 950
+row: ctas | v | 100
+row: ctas | tu | 950
+row: ctas | up | 950
+row: ctas | k | 951
+row: ctas | a | 950
+row: ctas | tv | 950
+row: ctas | len | 0
+row: ctas | cp | 951
+row: ctas | cs | 951
+row: ctas | an | 950
+row: ctas | uc | 950
+row: ctas | sub | 950
+row: ctas | w | 950
+row: ctas | w2 | 100
+row: ctas | lg | 950
+row: mv | t | 950
+row: mv | u | 100
+row: mv | n | 950
+row: mv | tu | 950
+row: selinto | s | 950
+row: selinto | u | 100
+row: v1 | t | 950
+row: v1 | u | 100
+row: v1 | n | 950
+row: v1 | v | 100
+row: v1 | tu | 950
+row: v1 | up | 950
+row: v1 | k | 951
+row: v1 | a | 950
+row: v1 | tv | 950
+row: v1 | len | 0
+row: v1 | cp | 951
+row: v1 | cs | 951
+row: v1 | an | 950
+row: v1 | uc | 950
+row: v1 | sub | 950
+row: v1 | w | 950
+row: v1 | w2 | 100
+row: v1 | lg | 950
+row: v2 | t | 950
+row: v2 | u | 100
+row: v2 | n | 950
+row: v2 | tu | 950
+row: v3 | x | 950
+row: v3 | y | 100
+row: v3 | z | 950
+row: v4 | mt | 950
+row: v4 | mp | 951
+row: v4 | su | 100
+row: v4 | an | 950
+row: v4 | c | 0
+tag: SELECT 54
+
+=== #13 (line 13)
+SELECT table_name::text, column_name::text, collation_name::text FROM information_schema.columns WHERE table_schema = 'w24_coll' AND table_name <> 'mv' ORDER BY table_name, ordinal_position;
+--
+columns: table_name (text 25) | column_name (text 25) | collation_name (text 25)
+row: ctas | t | C
+row: ctas | u | NULL
+row: ctas | n | C
+row: ctas | v | NULL
+row: ctas | tu | C
+row: ctas | up | C
+row: ctas | k | POSIX
+row: ctas | a | C
+row: ctas | tv | C
+row: ctas | len | NULL
+row: ctas | cp | POSIX
+row: ctas | cs | POSIX
+row: ctas | an | C
+row: ctas | uc | C
+row: ctas | sub | C
+row: ctas | w | C
+row: ctas | w2 | NULL
+row: ctas | lg | C
+row: selinto | s | C
+row: selinto | u | NULL
+row: src | t | C
+row: src | u | NULL
+row: src | n | C
+row: src | v | NULL
+row: src | p | POSIX
+row: v1 | t | C
+row: v1 | u | NULL
+row: v1 | n | C
+row: v1 | v | NULL
+row: v1 | tu | C
+row: v1 | up | C
+row: v1 | k | POSIX
+row: v1 | a | C
+row: v1 | tv | C
+row: v1 | len | NULL
+row: v1 | cp | POSIX
+row: v1 | cs | POSIX
+row: v1 | an | C
+row: v1 | uc | C
+row: v1 | sub | C
+row: v1 | w | C
+row: v1 | w2 | NULL
+row: v1 | lg | C
+row: v2 | t | C
+row: v2 | u | NULL
+row: v2 | n | C
+row: v2 | tu | C
+row: v3 | x | C
+row: v3 | y | NULL
+row: v3 | z | C
+row: v4 | mt | C
+row: v4 | mp | POSIX
+row: v4 | su | NULL
+row: v4 | an | C
+row: v4 | c | NULL
+tag: SELECT 55
+
+=== #14 (line 14)
+SELECT x FROM v3 WHERE x < 'c' ORDER BY x;
+--
+columns: x (text 25)
+row: b
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT t < u, k < 'z' FROM v1;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #16 (line 16)
+DROP SCHEMA w24_coll CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 8 other objects
+tag: DROP SCHEMA

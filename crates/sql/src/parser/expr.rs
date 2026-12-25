@@ -492,6 +492,10 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        let last = name.rsplit('\0').next().unwrap_or("");
+        let name = if last.starts_with('#') && !last.starts_with(crate::lexer::PIN) {
+            format!("{}{}", crate::WRITTEN, name)
+        } else { name };
         let call = self.node(ExprKind::Function { name, args, star, distinct, builtin: false }, position)?;
         if self.eat_kw("within") {
             self.expect_kw("group")?;

@@ -126,6 +126,12 @@ an anonymous record.
 reads the column `f` when no function `f` takes the row. A column wins over a
 function in the first form and a function over a column in the second.
 
+## The languages
+
+The languages are `internal`, `c`, `sql` and `plpgsql`. `CREATE LANGUAGE x`
+without a `HANDLER` is `CREATE EXTENSION x`, with `OR REPLACE` as `IF NOT
+EXISTS`. None can be dropped. `COMMENT ON LANGUAGE` is kept.
+
 ## Procedural language
 
 * DECLARE with defaults, CONSTANT, NOT NULL, table.column%TYPE,

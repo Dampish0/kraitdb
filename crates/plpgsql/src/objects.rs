@@ -34,8 +34,19 @@ pub enum Target {
     EventTrigger(String),
     Statistics(String),
     LargeObject(u32),
+    Language(String),
     /// A kind that isn't stored here.
     Unsupported(String),
+}
+
+/// `CREATE LANGUAGE` with a HANDLER; names keep the schema before a NUL.
+pub struct LanguageDef {
+    pub replace: bool,
+    pub trusted: bool,
+    pub name: String,
+    pub handler: String,
+    pub inline: Option<String>,
+    pub validator: Option<String>,
 }
 
 pub enum ObjectCommand {
@@ -56,6 +67,9 @@ pub enum ObjectCommand {
     /// Whether `IF EXISTS` was written, and the source and target types.
     DropCast(bool, Box<(Argument, Argument)>),
     Collation(CollationCommand),
+    CreateLanguage(Box<LanguageDef>),
+    /// Whether `IF EXISTS` was written, and the names.
+    DropLanguage(bool, Vec<String>),
     CreateEventTrigger(Box<EventTriggerDef>),
     AlterEventTrigger(String, EventTriggerChange),
     /// Whether `IF EXISTS` was written, the names and whether `CASCADE` was.
@@ -123,9 +137,10 @@ impl Cursor<'_> {
                 self.need("object")?;
                 Target::LargeObject(self.large_object_id()?)
             }
-            "access" | "conversion" | "foreign" | "language" | "publication" | "rule"
-            | "server" | "subscription" | "tablespace" | "text" | "transform"
-            | "procedural" => {
+            "language" => Target::Language(self.id()?),
+            "procedural" => { self.need("language")?; Target::Language(self.id()?) }
+            "access" | "conversion" | "foreign" | "publication" | "rule"
+            | "server" | "subscription" | "tablespace" | "text" | "transform" => {
                 self.until(&["is"]);
                 Target::Unsupported(kind.to_ascii_uppercase())
             }
@@ -144,6 +159,29 @@ impl Cursor<'_> {
         }
         let replace = self.word(0) == "create" && self.word(1) == "or" && self.word(2) == "replace";
         let skip = if replace { 3 } else { 1 };
+        let mut at = skip;
+        while matches!(self.word(at), "trusted" | "procedural") { at = at.saturating_add(1); }
+        if self.word(at) == "language" && matches!(self.word(0), "create" | "drop") {
+            let create = self.word(0) == "create";
+            let trusted = self.word(skip) == "trusted";
+            for _ in 0..=at { self.bump(); }
+            if create {
+                let name = self.id()?;
+                self.need("handler")?;
+                let handler = self.object()?;
+                let inline = if self.eat("inline") { Some(self.object()?) } else { None };
+                let validator = if self.eat("validator") { Some(self.object()?) }
+                    else { if self.eat("no") { self.need("validator")?; } None };
+                return Ok(Some(ObjectCommand::CreateLanguage(Box::new(LanguageDef {
+                    replace, trusted, name, handler, inline, validator }))));
+            }
+            let missing = self.eat("if");
+            if missing { self.need("exists")?; }
+            let mut names = vec![self.id()?];
+            while self.eat(",") { names.push(self.id()?); }
+            if !self.eat("cascade") { self.eat("restrict"); }
+            return Ok(Some(ObjectCommand::DropLanguage(missing, names)));
+        }
         if self.word(skip) == "cast" && matches!(self.word(0), "create" | "drop") {
             let create = self.word(0) == "create";
             for _ in 0..=skip { self.bump(); }

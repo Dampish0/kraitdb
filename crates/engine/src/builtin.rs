@@ -40,6 +40,12 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
             let oid = builtin_domains::wire_oid(id,true);
             return Some((oid,builtin_domains::size(oid)));
         }
+        // A sub-query shows what its column does, and `ARRAY(...)` an array of it.
+        Kind::Scalar(plan) => return plan.targets.first().and_then(|t| t.seen()).map(|oid| (oid,builtin_domains::size(oid))),
+        Kind::ArrayQuery(plan) => {
+            let (id,array) = builtin_domains::of_wire(plan.targets.first().and_then(|t| t.seen())?)?;
+            return (!array).then(|| builtin_domains::wire_oid(id,true)).map(|oid| (oid,builtin_domains::size(oid)));
+        }
         Kind::Once { test,.. } => return wire(test),
         Kind::Held(_,seen) => return *seen,
         _ => {}
