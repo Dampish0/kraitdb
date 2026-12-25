@@ -27,6 +27,7 @@ use deparse::*;
 use relations::*;
 use routines::*;
 use activity::*;
+pub(crate) use activity::stamp;
 pub(super) use resolve::oid as type_oid;
 pub(super) use query_text::Printer;
 pub(super) use query_tree::Reader;
@@ -411,7 +412,7 @@ impl Engine {
                 rows.push(&[("name",text(&c.name)),("statement",text(&c.statement)),("is_holdable",B(c.hold)),
                     ("is_binary",B(c.binary)),("is_scrollable",B(c.scroll)),("creation_time",stamp(c.created))]);
             }
-            "pg_prepared_statements" => for row in self.statement_rows()? {
+            "pg_prepared_statements" => for row in self.prepared_statement_rows()? {
                 let named: Vec<(&str,Value)> = ["name","statement","prepare_time","parameter_types","result_types",
                     "from_sql","generic_plans","custom_plans"].into_iter().zip(row).collect();
                 rows.push(&named);

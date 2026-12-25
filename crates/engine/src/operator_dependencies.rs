@@ -49,14 +49,20 @@ impl Engine {
             let def = self.current_rule(rule)?;
             self.under_path(&Some(rule.path.clone()),|| self.check_rule(&def,rule.rel))
         });
+        facts.map_or(false,|f| f.operators().iter().chain(f.direct()).any(|&id| wanted(id)))
+    }
+
+    /// Whether a rule casts to a user type, which its source names by pin.
+    pub(super) fn rule_casts(&self, rule: &rules::Rule, wanted: &dyn Fn(u32) -> bool) -> bool {
+        if !rule.source.contains(sql::lexer::TYPE_PIN) { return false; }
         let mut casts = false;
         if let Ok(mut def) = rules::definition(&rule.source) {
             let read = rules::expressions(&mut def,&mut |e| if let sql::ExprKind::Cast { type_name,.. } = &e.kind {
                 casts |= stored_types::pin_of(&type_name.name).map_or(false,|pin| wanted(pin.oid));
             });
-            if read.is_err() { casts = false; }
+            if read.is_err() { return false; }
         }
-        casts || facts.map_or(false,|f| f.operators().iter().chain(f.direct()).any(|&id| wanted(id)))
+        casts
     }
 
     pub(super) fn condition_uses(&self, t: &plpgsql::Trigger, table: &Table, wanted: &dyn Fn(u32) -> bool) -> bool {

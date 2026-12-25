@@ -310,7 +310,7 @@ impl Function {
             ("pg_event_trigger_ddl_commands",_) => db.event_command_rows()?,
             ("pg_event_trigger_dropped_objects",_) => db.event_dropped_rows()?,
             ("pg_prepared_xact",_) => db.prepared_rows()?,
-            ("pg_prepared_statement",_) => db.statement_rows()?,
+            ("pg_prepared_statement",_) => db.prepared_statement_rows()?,
             ("pg_listening_channels",_) => db.temporary.signals.channels().into_iter().map(|c| vec![Text(c)]).collect(),
             ("generate_series",_) => {
                 // The caller counts the rows that it keeps.

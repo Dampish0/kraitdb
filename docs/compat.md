@@ -145,6 +145,7 @@ Known differences, kept out of those files:
 | `ALTER COLUMN TYPE` of a partitioned table's column that a foreign key references | changes both | 0A000 |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
 | tzdata | as built | host files under `--timezone-dir` |
+| SQL/JSON in a stored expression's text (`pg_get_constraintdef`, `pg_get_indexdef`, column defaults) | shows the types that literals and the context item are cast to, as in `JSON_VALUE('1'::text, …) = 'x'::mood` | leaves those casts out |
 | SQL/JSON in a view's text (`pg_get_viewdef`) | prints JSON_TABLE, the JSON aggregates and every PASSING path | prints scalar forms only; a view over JSON_TABLE has no definition text |
 | `JSON_ARRAY(query)` whose column is an array | nests each array | flattens the elements |
 | The path name `AS name` in JSON_TABLE | appears in plans and view text | only checked for duplicates |

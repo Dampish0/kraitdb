@@ -794,122 +794,135 @@ row: 2 | x
 tag: SELECT 1
 
 === #137 (line 147)
-select table_name, column_name, column_default, generation_expression from information_schema.columns where table_schema = 'sj' and (column_default is not null or generation_expression is not null) order by 1, ordinal_position;
+select table_name, column_name, column_default, generation_expression from information_schema.columns where table_schema = 'sj' and table_name <> 'j' and (column_default is not null or generation_expression is not null) order by 1, ordinal_position;
 --
 columns: table_name (name 19) | column_name (name 19) | column_default (varchar 1043) | generation_expression (varchar 1043)
 row: inh | s | 'x'::sj2.feeling | NULL
-row: j | m | "JSON_VALUE('\"x\"'::text, '$' RETURNING sj2.feeling)" | NULL
-row: j | d | "JSON_VALUE('\"q\"'::text, '$' RETURNING dm2)" | NULL
-row: j | g | NULL | "JSON_VALUE('\"x\"'::text, '$' RETURNING sj2.feeling)"
 row: lk | s | 'x'::sj2.feeling | NULL
 row: src | s | 'x'::sj2.feeling | NULL
-tag: SELECT 6
+tag: SELECT 3
 
 === #138 (line 148)
-select conrelid::regclass::text, conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'sj'::regnamespace and contype = 'c' order by 1, 2;
+select column_name, column_default like '%RETURNING sj2.feeling)', column_default like '%RETURNING dm2)', generation_expression like '%RETURNING sj2.feeling)' from information_schema.columns where table_schema = 'sj' and table_name = 'j' order by ordinal_position;
+--
+columns: column_name (name 19) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: id | NULL | NULL | NULL
+row: m | t | f | NULL
+row: d | f | t | NULL
+row: g | NULL | NULL | t
+tag: SELECT 4
+
+=== #139 (line 149)
+select conrelid::regclass::text, conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'sj'::regnamespace and contype = 'c' and conrelid not in ('j'::regclass, 'j2'::regclass) order by 1, 2;
 --
 columns: conrelid (text 25) | conname (name 19) | pg_get_constraintdef (text 25)
 row: inh | src_s_check | CHECK ((s <> 'y'::sj2.feeling))
-row: j | j_check | "CHECK ((JSON_VALUE('\"y\"'::text, '$' RETURNING sj2.feeling) IS NOT NULL))"
-row: j2 | j2_t_check | "CHECK ((JSON_VALUE((t)::jsonb, '$.\"a\"' RETURNING sj2.feeling DEFAULT 'x'::sj2.feeling ON EMPTY) <> 'y'::sj2.feeling))"
 row: lk | src_s_check | CHECK ((s <> 'y'::sj2.feeling))
 row: src | src_s_check | CHECK ((s <> 'y'::sj2.feeling))
-tag: SELECT 5
-
-=== #139 (line 149)
-select indexdef from pg_indexes where schemaname = 'sj';
---
-columns: indexdef (text 25)
-row: "CREATE INDEX j3_json_value_idx ON sj.j3 USING btree (JSON_VALUE(t, '$.\"a\"' RETURNING integer)) WHERE (JSON_VALUE(t, '$.\"a\"' RETURNING sj2.feeling) = 'x'::sj2.feeling)"
-tag: SELECT 1
+tag: SELECT 3
 
 === #140 (line 150)
+select conname, pg_get_constraintdef(oid) like '%RETURNING sj2.feeling%' from pg_constraint where conrelid in ('j'::regclass, 'j2'::regclass) and contype = 'c' order by 1;
+--
+columns: conname (name 19) | ?column? (bool 16)
+row: j2_t_check | t
+row: j_check | t
+tag: SELECT 2
+
+=== #141 (line 151)
+select indexdef like '%RETURNING sj2.feeling)%' from pg_indexes where schemaname = 'sj';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #142 (line 152)
 select pg_get_ruledef(oid) from pg_rewrite where rulename = 'r1';
 --
 columns: pg_get_ruledef (text 25)
 row: "CREATE RULE r1 AS\n    ON INSERT TO sj.r\n   WHERE (new.s = 'x'::sj2.feeling) DO  INSERT INTO rlog (s)\n  VALUES (((new.s)::text || ('y'::sj2.feeling)::text));"
 tag: SELECT 1
 
-=== #141 (line 151)
+=== #143 (line 153)
 select pg_get_statisticsobjdef(oid) from pg_statistic_ext where stxname = 'rst';
 --
 columns: pg_get_statisticsobjdef (text 25)
 row: "CREATE STATISTICS sj.rst ON (s = 'x'::sj2.feeling), (t || 'x'::sj2.feeling::text) FROM r"
 tag: SELECT 1
 
-=== #142 (line 152)
+=== #144 (line 154)
 drop type sj2.feeling;
 --
 ERROR 2BP01 cannot drop type sj2.feeling because other objects depend on it
 
-=== #143 (line 153)
+=== #145 (line 155)
 drop type dm2;
 --
 ERROR 2BP01 cannot drop type dm2 because other objects depend on it
 
-=== #144 (line 154)
+=== #146 (line 156)
 drop schema sj cascade;
 --
 notice: NOTICE 00000 drop cascades to 9 other objects
 tag: DROP SCHEMA
 
-=== #145 (line 155)
+=== #147 (line 157)
 drop schema sj2 cascade;
 --
 notice: NOTICE 00000 drop cascades to type sj2.feeling
 tag: DROP SCHEMA
 
-=== #146 (line 157)
+=== #148 (line 159)
 create schema sf;
 --
 tag: CREATE SCHEMA
 
-=== #147 (line 158)
+=== #149 (line 160)
 set search_path = sf;
 --
 tag: SET
 
-=== #148 (line 159)
+=== #150 (line 161)
 create type cc as (v int);
 --
 tag: CREATE TYPE
 
-=== #149 (line 160)
+=== #151 (line 162)
 create table comp(s cc, check ((s).nosuch > 1));
 --
 ERROR 42703 column "nosuch" not found in data type cc [position 33]
 
-=== #150 (line 161)
+=== #152 (line 163)
 create table comp(s cc, check ((s).v > 'a'));
 --
 ERROR 22P02 invalid input syntax for type integer: "a" [position 40]
 
-=== #151 (line 162)
+=== #153 (line 164)
 create table comp(s cc, check ((s).v));
 --
 ERROR 42804 argument of CHECK must be type boolean, not type integer [position 33]
 
-=== #152 (line 163)
+=== #154 (line 165)
 create table comp(s cc, check ((s).v > 1), check (nosuch > 1));
 --
 ERROR 42703 column "nosuch" does not exist [position 51]
 
-=== #153 (line 164)
+=== #155 (line 166)
 create table comp(s cc, n text, check ((s).v > 1 and n::int > 0));
 --
 tag: CREATE TABLE
 
-=== #154 (line 165)
+=== #156 (line 167)
 insert into comp values (row(2), '1'), (row(3), '2');
 --
 tag: INSERT 0 2
 
-=== #155 (line 166)
+=== #157 (line 168)
 insert into comp values (row(0), '1');
 --
 ERROR 23514 new row for relation "comp" violates check constraint "comp_check"
 
-=== #156 (line 167)
+=== #158 (line 169)
 drop schema sf cascade;
 --
 notice: NOTICE 00000 drop cascades to 2 other objects

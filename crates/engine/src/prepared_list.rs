@@ -48,13 +48,13 @@ impl PreparedList {
 
 impl Engine {
     /// The rows of `pg_prepared_statements`, in the view's column order.
-    pub(super) fn statement_rows(&self) -> Result<Vec<Vec<Value>>,SqlError> {
+    pub(super) fn prepared_statement_rows(&self) -> Result<Vec<Vec<Value>>,SqlError> {
         let types = |all: &[u32]| types::arrays::vector(types::Type::Int8,all.iter().map(|&t| Value::Int8(i64::from(t))).collect());
         let mut rows = Vec::new();
         for (name,p) in self.temporary.statements.list() {
             let (generic,custom) = p.plans();
             let results = match &p.results { Some(all) => types(all)?, None => Value::Null };
-            rows.push(vec![Value::Text(name),Value::Text(p.statement),Value::Timestamptz(p.prepared),types(&p.parameters)?,
+            rows.push(vec![Value::Text(name),Value::Text(p.statement),super::system::stamp(p.prepared),types(&p.parameters)?,
                 results,Value::Bool(p.from_sql),Value::Int8(generic),Value::Int8(custom)]);
         }
         Ok(rows)

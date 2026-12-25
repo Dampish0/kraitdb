@@ -652,12 +652,10 @@ impl Engine {
             add(id,Dependent::Trigger { table: t.table_oid,name: t.name.clone() },
                 format!("trigger {} on table {}",t.name,self.reg_name(2205,t.table_oid)),on);
         }
-        if operators {
-            for (&id,rule) in &self.objects.rules.list {
-                if gone.objects.contains(&rule.rel) || !self.rule_uses(rule,wanted) { continue; }
-                let Ok(t) = self.rule_table(rule.rel) else { continue; };
-                add(id,Dependent::Rule { id },format!("rule {} on {} {}",rule.name,t.kind(),self.reg_name(2205,t.oid)),on);
-            }
+        for (&id,rule) in &self.objects.rules.list {
+            if gone.objects.contains(&rule.rel) || !(self.rule_casts(rule,wanted) || operators && self.rule_uses(rule,wanted)) { continue; }
+            let Ok(t) = self.rule_table(rule.rel) else { continue; };
+            add(id,Dependent::Rule { id },format!("rule {} on {} {}",rule.name,t.kind(),self.reg_name(2205,t.oid)),on);
         }
         for (name,t) in &self.objects.events {
             if wanted(t.function) {
