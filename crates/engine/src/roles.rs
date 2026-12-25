@@ -290,7 +290,10 @@ impl Engine {
 
     /// SET ROLE and SET SESSION AUTHORIZATION. No value means RESET.
     pub(super) fn switch(&self,s: &mut Settings,command: &str,authorization: bool,name: Option<&str>) -> Result<QueryResult,SqlError> {
-        if s.restricted { return Err(denied("cannot set parameter \"role\" within security-definer function".to_string())); }
+        if s.restricted {
+            let place = if s.maintaining { "security-restricted operation" } else { "security-definer function" };
+            return Err(denied(format!("cannot set parameter \"role\" within {}",place)));
+        }
         let [login,session,_] = s.identities;
         let (id,name) = match name.filter(|n| authorization || *n != "none") {
             None => if authorization { (login,s.login.clone()) } else { (session,s.session.clone()) },

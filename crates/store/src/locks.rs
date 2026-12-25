@@ -240,6 +240,14 @@ impl Manager {
         Ok(self.image.lock().map_err(|_|offline())?.clone())
     }
 
+    /// Whether another session waits for a table-level lock that `pid` holds,
+    /// so work in the background can give way.
+    pub fn blocks(&self,pid:u32) -> bool {
+        let state = self.lock();
+        state.waiting.iter().any(|(who,(r,mode,_))| *who != pid && state.queues.get(r)
+            .map_or(false,|q| q.held.iter().any(|&(p,h)| p == pid && conflicts(h,*mode))))
+    }
+
     pub fn mark(&self,pid:u32) -> usize {
         self.lock().history.get(&pid).map_or(0,Vec::len)
     }
@@ -544,6 +552,24 @@ mod tests {
         m.rewind(1,mark);
         assert!(matches!(b.acquire(r.clone(),KEY_SHARE,SKIP,"t"),Ok(true)));
         assert!(matches!(b.acquire(r,SHARE,SKIP,"t"),Ok(false)));
+    }
+
+    #[test]
+    fn a_waiter_is_seen_by_the_holder() {
+        let m = Arc::new(Manager::default());
+        let a = Client { manager:m.clone(),pid:1,timeout:0,deadlock:1000,repeatable:false,check:None };
+        let b = Client { pid:2,timeout:1000,..a.clone() };
+        assert!(matches!(a.acquire(Resource::Schema,ACCESS,WAIT,"t"),Ok(true)));
+        assert!(!m.blocks(1));
+        let waiter = std::thread::Builder::new().spawn(move || b.acquire(Resource::Schema,EXCLUSIVE,WAIT,"t").is_ok());
+        let mut seen = false;
+        for _ in 0..500 {
+            if m.blocks(1) { seen = true; break; }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(seen && !m.blocks(2));
+        m.end(1);
+        assert!(matches!(waiter.map(|w| w.join()),Ok(Ok(true))));
     }
 
     #[test]

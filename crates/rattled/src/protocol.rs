@@ -1,5 +1,6 @@
 //! Each connection owns its statements, portals and store batch. Only
 //! materialized values and metadata survive suspension, never a heap pin.
+use crate::analyzing;
 use crate::encoding;
 use super::*;
 use engine::{Column, Description, QueryResult};
@@ -585,6 +586,9 @@ impl<'a> Session<'a> {
                 let oids = p.desc.parameters.as_slice();
                 let (result,_) = self.execute(stream, out, &explain, &sql, None, Some(args), Some((oids, Vec::new())))?;
                 return Ok(result);
+            }
+            Statement::Maintenance { vacuum: false, spec, .. } if analyzing::beside_writers(&self.batch) => {
+                return Ok(analyzing::command(&mut self.batch, stream, stmt, spec)?);
             }
             Statement::Execute(id, args) => {
                 let (p, sql) = self.executed(id, args, source)?;

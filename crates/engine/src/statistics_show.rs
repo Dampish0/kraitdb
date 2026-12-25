@@ -3,7 +3,7 @@
 //! `pg_stats_ext` and the `pg_get_statisticsobjdef` functions show of them.
 use super::*;
 use functions_user::invalid;
-use statistics_objects::{all_kinds, text_array, Item, MOST_ITEMS};
+use statistics_objects::{all_kinds, text_array, Item, StatisticsObject, MOST_ITEMS};
 
 /// The rows that ANALYZE looks at, at most.
 const SAMPLE: usize = 30_000;
@@ -25,11 +25,13 @@ fn combinations(n: usize) -> Vec<u8> {
 
 impl Engine {
     /// Count the distinct values of every set of items, for the objects that
-    /// ask for it, from one sample of the table.
-    pub(super) fn analyze_extended(&mut self, table: u32) -> Result<(), SqlError> {
+    /// ask for it, from one sample of the table. `store_extended` saves them.
+    pub(super) fn measure_extended(&mut self, table: u32, pause: &dyn Fn() -> Result<(), SqlError>)
+        -> Result<Vec<StatisticsObject>, SqlError> {
+        let mut measured = Vec::new();
         for key in self.statistics_on(table) {
             let Some(mut s) = self.objects.extended.get(&key).cloned() else { continue; };
-            let Some(t) = self.tables.of(table).cloned() else { return Ok(()); };
+            let Some(t) = self.tables.of(table).cloned() else { break; };
             if s.target == 0 { continue; }
             let mut bound = Vec::new();
             for item in &s.items {
@@ -47,7 +49,10 @@ impl Engine {
             let mut state = 0x9E37_79B9_7F4A_7C15u64 ^ u64::from(table);
             self.tx()?.visit(table, |_, row| {
                 total = total.saturating_add(1);
-                if total % 256 == 0 { self.check_cancel()?; }
+                if total % 256 == 0 {
+                    self.check_cancel()?;
+                    pause()?;
+                }
                 if rows.len() < SAMPLE {
                     rows.push(row.to_vec());
                 } else {
@@ -86,9 +91,17 @@ impl Engine {
                 counts.push((mask, estimate.clamp(d, all).round_ties_even() as u64));
             }
             s.distinct = Some(counts);
-            self.save_statistics(s)?;
+            measured.push(s);
         }
-        Ok(())
+        Ok(measured)
+    }
+
+    /// Save the counts, unless the object was dropped meanwhile.
+    pub(super) fn store_extended(&mut self, measured: StatisticsObject) -> Result<(), SqlError> {
+        let key = namespace::key(measured.schema, &measured.name);
+        let Some(mut now) = self.objects.extended.get(&key).filter(|s| s.oid == measured.oid).cloned() else { return Ok(()) };
+        now.distinct = measured.distinct;
+        self.save_statistics(now)
     }
 
     /// `pg_get_statisticsobjdef`, `_columns` and `_expressions`.

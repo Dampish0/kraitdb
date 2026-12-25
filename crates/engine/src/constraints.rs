@@ -312,6 +312,11 @@ impl Engine {
     /// Include statement and queued AFTER triggers in the same restricted
     /// frame as the child write. Pop one frame even on errors and recursion.
     fn as_referencing_owner(&mut self, table:u32, action:impl FnOnce(&mut Engine) -> Result<(),SqlError>) -> Result<(),SqlError> {
+        self.as_owner(table,action)
+    }
+
+    /// Run `action` with the rights of the table's owner, and no way out of them.
+    fn as_owner<T>(&mut self, table:u32, action:impl FnOnce(&mut Engine) -> Result<T,SqlError>) -> Result<T,SqlError> {
         let owner=self.owner_id(table);
         if !self.sec().roles.contains_key(&owner) { return Err(no_transaction()); }
         let saved=self.settings.clone();
@@ -320,9 +325,24 @@ impl Engine {
         self.settings.user=self.sec().name(owner).to_string();
         self.settings.is_superuser=self.sec().admin(owner);
         self.settings.restricted=true;
+        self.settings.maintaining=false;
         let result=action(self);
         self.settings=saved;
         result
+    }
+
+    /// Work on a whole table that runs functions of its index and statistics
+    /// expressions. They are the owner's choice, so they get the owner's
+    /// rights, not those of the superuser who maintains the table, and a safe
+    /// search_path, as in PostgreSQL.
+    pub(super) fn maintaining<T>(&mut self, table:u32, action:impl FnOnce(&mut Engine) -> Result<T,SqlError>) -> Result<T,SqlError> {
+        // A table that is being created belongs to the current user.
+        if self.owner_id(table) == 0 { return action(self); }
+        self.as_owner(table,|db| {
+            db.settings.maintaining=true;
+            db.settings.run("set","search_path",Some("pg_catalog, pg_temp"))?;
+            action(db)
+        })
     }
 
     /// PostgreSQL has a constraint of its own for every partition that a

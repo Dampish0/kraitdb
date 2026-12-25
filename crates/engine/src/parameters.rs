@@ -56,6 +56,9 @@ fn boolean(name: &str, value: &str) -> Result<bool,SqlError> {
     Err(invalid(format!("invalid value for boolean option \"{}\": {}",name,value)))
 }
 
+/// A boolean storage parameter as it was accepted.
+pub(super) fn enabled(value: &str) -> bool { boolean("",value) != Ok(false) }
+
 fn unrecognized(name: &str) -> SqlError { invalid(format!("unrecognized parameter \"{}\"",name)) }
 
 /// Check one storage parameter of a table.

@@ -38,6 +38,9 @@ pub struct TableCount {
     pub last_analyze: i64,
     pub vacuum_count: i64,
     pub analyze_count: i64,
+    /// Those of autovacuum, which the two above leave out.
+    pub last_autoanalyze: i64,
+    pub autoanalyze_count: i64,
 }
 
 /// One index's counters.
@@ -207,12 +210,17 @@ impl Counters {
     }
 
     /// ANALYZE finished: the live count is what it saw, the modification count restarts.
-    pub fn analyzed(&self, table: u32, live: i64, now: i64) {
+    pub fn analyzed(&self, table: u32, live: i64, now: i64, automatic: bool) {
         self.pend(|p| p.after.push((table, Box::new(move |t| {
             t.live = live;
             t.modified = 0;
-            t.last_analyze = now;
-            add(&mut t.analyze_count, 1);
+            if automatic {
+                t.last_autoanalyze = now;
+                add(&mut t.autoanalyze_count, 1);
+            } else {
+                t.last_analyze = now;
+                add(&mut t.analyze_count, 1);
+            }
         }))));
     }
 
@@ -387,7 +395,7 @@ mod tests {
         assert!(t.dead == 0);
         assert!(t.vacuum_count == 1);
         assert!(t.last_vacuum == 5);
-        c.analyzed(1, 9, 6);
+        c.analyzed(1, 9, 6, false);
         c.flush(true);
         let t = c.table(1).unwrap_or_default();
         assert!(t.live == 9);

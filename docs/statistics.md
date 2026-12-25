@@ -59,7 +59,55 @@ reads every row (memory stays bounded by the 300 x target reservoir) instead of
 sampling blocks, because `store` has no block-sampling API; (2) a database-wide
 run is one transaction with the writer lock held throughout, not one
 transaction per table, so a cancel in the middle discards the tables already
-done; (3) `ANALYZE` does not skip tables with a lock conflict.
+done; (3) `ANALYZE` does not skip tables with a lock conflict. Point (2) holds
+only for `VACUUM` and for an `ANALYZE` that runs inside a transaction block.
+
+### ANALYZE beside writers
+
+An `ANALYZE` that is a transaction of its own reads each table from a
+snapshot, while others go on writing, and takes the writer's place only to
+store what it measured: one transaction per table, as in PostgreSQL. A cancel
+or an error in the middle keeps the tables already done. A table that was
+dropped or changed its columns meanwhile is left alone.
+
+It still reads and stores in one transaction, holding off writers, in a
+transaction block or a pipeline with earlier statements, on a standby, under
+`default_transaction_read_only` and for temporary tables. A change of
+definitions (`ALTER TABLE`, `DROP TABLE`) waits for the read to end. A
+database that has outgrown the [snapshot image](mvcc.md) (256 MiB by default)
+has no snapshots to read from, so its tables are read in the writer's place.
+`VACUUM`, also `VACUUM ANALYZE`, holds off writers as before.
+
+### Automatic ANALYZE
+
+`--autovacuum on|off` (default on) starts one background worker. Every
+`autovacuum_naptime` (one minute) it goes through the databases that have been
+used since the start and analyzes each table whose
+`n_mod_since_analyze` is above
+
+    autovacuum_analyze_threshold + autovacuum_analyze_scale_factor * reltuples
+
+(50 and 0.1). The storage parameters `autovacuum_enabled`,
+`autovacuum_analyze_threshold` and `autovacuum_analyze_scale_factor` of a
+table come first. It counts in `autoanalyze_count` and `last_autoanalyze`.
+
+The worker runs as the bootstrap superuser with an empty `search_path`, and
+functions in expressions run [as the table's owner](roles.md#elevated-routines). It takes one
+table at a time, never on a standby. It waits 100 ms at most for a lock and
+skips the table until the next turn, and it gives up a table when a statement
+waits for a lock it holds. In a database without a snapshot image that means a
+busy one may not get a table analyzed until it is quieter. An error is written
+once to stderr.
+
+Differences from PostgreSQL:
+
+- There is no automatic `VACUUM`: `VACUUM` here holds off writers, so it is run
+  by hand. `autovacuum_count` and `last_autovacuum` stay 0 and NULL.
+- The counters are in memory, so changes made before a restart are not counted
+  after it.
+- The server-wide threshold, scale factor and naptime can't be changed, and
+  there is no `ALTER SYSTEM`.
+- System catalogs and partitioned tables are not analyzed. Partitions are.
 
 VACUUM sets `last_vacuum`, `vacuum_count`, `n_dead_tup` (to 0) and
 `n_ins_since_vacuum`, and with `ANALYZE` also the analyze fields. `VERBOSE`
@@ -147,7 +195,8 @@ Deviations:
 - `pg_statio_*` views are all zeros; there is no shared buffer accounting.
 - System catalogs are not in `pg_stat_all_tables`/`pg_stat_sys_tables`.
 - Savepoint rollbacks do not adjust live/dead counts.
-- `autovacuum_count`, `autoanalyze_count` and their timestamps stay 0/NULL.
+- `autovacuum_count` and `last_autovacuum` stay 0/NULL: there is no automatic
+  `VACUUM`.
 - `pg_stat_reset()` also clears analyze/vacuum counts and times; PostgreSQL
   clears them too but keeps `pg_class` figures, as rattleDB does.
 - `pg_stat_database` belongs to the multi-database work and is not here.

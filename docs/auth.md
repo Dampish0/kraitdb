@@ -97,6 +97,23 @@ The optional UTF-8 users file bootstraps credentials before SQL configuration. E
 - The legacy MD5 field is `md5` followed by lowercase hexadecimal MD5 of the password bytes followed by the username bytes. A renamed user needs a new MD5 verifier.
 - `--authentication-timeout SECONDS` sets one budget for startup and login, from 1 to 600 seconds, default 60. A stalled connection is closed. Each frontend password or SASL response body is capped at 1000 bytes. Invalid authentication framing and malformed SCRAM messages give `08P01`.
 
+## Connection limit
+
+`--max-connections N` sets how many sessions there can be at once, 100 by
+default, and it must be more than 3. The last 3 are kept for superusers
+(`superuser_reserved_connections`, which is fixed). Past the limit a login
+fails after authentication with FATAL `53300`, `sorry, too many clients
+already`, and in the reserved slots a role that is no superuser gets `remaining
+connection slots are reserved for roles with the SUPERUSER attribute`. A
+slot is free again as soon as the session has ended, however it ended.
+Cancel requests and replication connections need no slot.
+
+Sockets that have not logged in are counted apart, so they can't use up the
+slots of sessions: at most 2 x N wait at once, each on a small stack. When one
+more arrives, the one that has waited longest is told `53300` and closed, so
+a flood of silent sockets does not keep a real client out.
+`--authentication-timeout` closes the rest.
+
 ## Settings at login
 
 A client can send settings in the startup packet, either by name

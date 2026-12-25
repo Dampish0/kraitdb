@@ -1337,6 +1337,7 @@ impl Engine {
             self.settings.user=self.sec().name(owner).to_string();
             self.settings.is_superuser=self.sec().admin(owner);
             self.settings.restricted=true;
+            self.settings.maintaining=false;
         }
         // Do not let an invoker supply the namespace of an elevated call.
         if elevated && !f.config.iter().any(|c| c.0 == "search_path") {

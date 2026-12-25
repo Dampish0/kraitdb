@@ -538,7 +538,7 @@ impl Engine {
         if general && index.routines() {
             return Err(SqlError::new("0A000","exclusion constraints on user-defined functions are not supported".to_string()));
         }
-        let entries = index.entries(table, self, &self.visibility(table,&[]))?;
+        let entries = self.maintaining(table.oid, |db| index.entries(table, db, &db.visibility(table,&[])))?;
         let rows: Vec<_> = entries.into_iter().map(|(_, tid, key)| (key, tid)).collect();
         // Like PostgreSQL, building an index is one sequential scan of the table.
         self.counters.scan_now(table.oid, crate::settings::micros().unwrap_or(0), i64::try_from(rows.len()).unwrap_or(i64::MAX));
@@ -714,7 +714,7 @@ impl Engine {
         let mut x = t.indexes.get(n).ok_or_else(invalid)?.clone();
         // Rebuilding an invalid index checks it as the unique index it was to be.
         if x.extra.invalid { x.extra.invalid = false; x.spec.unique = true; }
-        let entries = x.entries(t,self,&self.visibility(t,&[]))?;
+        let entries = self.maintaining(t.oid,|db| x.entries(t,db,&db.visibility(t,&[])))?;
         let rows: Vec<_> = entries.into_iter().map(|(_,tid,key)|(key,tid)).collect();
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         let oid = if t.schema==temporary::TEMP { tx.temp.build(x.spec.clone(),&rows)? }
