@@ -39,9 +39,10 @@ index.range(Bound::Included(&prefix), Bound::Included(&prefix),
   Hold a logical key lock across visibility checks, waits and retries.
   `force` has the same arguments and skips the probe. It preserves old versions.
 - `delete(&[Value], Tid, &mut append)` returns whether the pair existed.
-  Coordinate removal with MVCC and slot reuse. Empty pages remain routed and
-  take only keys of their own range: the file gets smaller again only when
-  `VACUUM FULL` or `REINDEX` builds the tree anew ([store](store.md#vacuum)).
+  Coordinate removal with MVCC and slot reuse. A page that becomes empty stays
+  in the tree, for keys of its own range, until a sweep.
+- `sweep(from, append)` frees the empty leaves below one inner page and says
+  where to go on ([Pages used again](#pages-used-again)). Only VACUUM calls it.
 - `rebuild(pairs, append)` is `bulk_build` from encoded keys, as `range` gives
   them, with new TIDs. It accepts equal keys: they were checked at insertion.
 - `lookup(&[Value])` returns all matching `Vec<Tid>` in TID order.
@@ -75,7 +76,7 @@ becomes a FullImage. For an existing index set the horizon before edits.
 Keep the usual dirty-page, flush and sync discipline in storage.md.
 
 PageRedo payloads start with one tag byte. Heap uses 1 through 6. Btree
-uses 32 through 42 decimal. All fields below are little endian.
+uses 32 through 42 and 44 through 47 decimal (43 is the store's). All fields below are little endian.
 
 | Tag | BtreeOp | Body |
 | --- | --- | --- |
@@ -90,6 +91,10 @@ uses 32 through 42 decimal. All fields below are little endian.
 | 40 | SetLeft | left block u32 |
 | 41 | SetRoot | root u32, height u8, clears pending |
 | 42 | FullImage | image |
+| 44 | BeginUnlink | metapage image including plan |
+| 45 | SetRight | right block u32 |
+| 46 | FreePage | next free block u32 |
+| 47 | SetFree | first free block u32 |
 
 Extend the file through the target. Decode exactly one payload with
 `BtreeOp::decode(&bytes)`, then `btree::apply(&mut page, &op, end_lsn)`
@@ -120,6 +125,41 @@ After any WAL prefix, a pending plan's LSN separates missing steps from
 completed ones. Readers project missing edits on private copies. The next
 mutation or initialize logs and installs just the missing steps and clears
 the plan. A second crash follows exactly the same rule.
+
+## Pages used again
+
+`sweep` takes empty leaves out of the tree and puts them on a list that splits
+take their new pages from. So an index whose rows come at one end and go at
+the other, as in a queue, keeps its size if VACUUM runs now and then. The file
+itself gets no smaller: only `VACUUM FULL` and `REINDEX` build a new one.
+
+A leaf goes in one plan, which is logged and finished like a split's:
+
+1. BeginUnlink on block zero names the leaf, both neighbors, the parent and
+   its slot, and the page that was first on the free list.
+2. SetRight on the left neighbor, SetLeft on the right one, Delete of the
+   parent's pivot (the left neighbor takes over the key range), and FreePage
+   on the leaf. Each target has exactly one edit.
+3. SetFree on block zero makes the leaf the first free page and clears the plan.
+
+A split first logs SetFree with the second page of the list, then writes the
+page. A crash between the two loses that one page until the index is rebuilt.
+
+- Each step holds the structure latch exclusively, for the leaves of one inner
+  page (at most a few hundred). Others can work on the index between steps.
+- The first child of an inner page stays, as its range has no left neighbor
+  under the same parent, and so do inner pages. After a queue has moved on,
+  one inner page and one leaf stay per few hundred freed leaves.
+- `check()` also follows the free list: every page on it is marked free, is
+  there once and is not in the tree.
+
+**Format.** A free page is a node of level 255 whose left link is the next free
+page. The metapage has an extra byte 16 and the first free block, before the
+byte that tells the kind of plan, only while there is a free page or an unlink
+in progress. Other metapages are as before, so older directories need no
+upgrade. An older server refuses to open a directory with that byte in any index
+(`XX001`) and changes nothing in it. `REINDEX` of the vacuumed tables before
+going back removes it.
 
 ## Layout and latches
 

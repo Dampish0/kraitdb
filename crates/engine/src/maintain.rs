@@ -17,6 +17,8 @@ struct Plan {
     verbose: bool,
     full: bool,
     skip_locked: bool,
+    /// INDEX_CLEANUP off: leave the indexes alone.
+    keep_indexes: bool,
 }
 
 fn boolean(name: &str, value: &Option<String>, position: usize) -> Result<bool, SqlError> {
@@ -60,6 +62,7 @@ fn plan(vacuum: bool, spec: &Maintain) -> Result<Plan, SqlError> {
                 if !matches!(v.as_deref(), None | Some("auto") | Some("true") | Some("on") | Some("1") | Some("false") | Some("off") | Some("0")) {
                     return Err(SqlError::new("42601", "index_cleanup requires a Boolean value".to_string()));
                 }
+                p.keep_indexes = matches!(v.as_deref(), Some("false") | Some("off") | Some("0"));
             }
             "parallel" if vacuum => {
                 let v = o.value.clone().ok_or_else(|| SqlError::at("42601", "parallel option requires a value between 0 and 1024".to_string(), pos))?;
@@ -277,7 +280,7 @@ impl Engine {
             if p.analyze { notices.push(Notice { severity: "INFO", error: SqlError::new("00000", format!("analyzing \"{}\"", display)) }); }
             if p.vacuum { notices.push(Notice { severity: "INFO", error: SqlError::new("00000", format!("vacuuming \"{}.{}\"", self.settings.database, display)) }); }
         }
-        if p.vacuum { self.reclaim(p.full, &target.key)?; }
+        if p.vacuum { self.reclaim(p, &target.key)?; }
         // One pass: count every row and keep a reservoir of the picked columns.
         let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ u64::from(relid));
         let mut total = 0usize;
@@ -364,7 +367,8 @@ impl Engine {
     }
 
     /// The physical part of VACUUM; see docs/store.md "VACUUM".
-    fn reclaim(&mut self, full: bool, key: &str) -> Result<(), SqlError> {
+    fn reclaim(&mut self, p: &Plan, key: &str) -> Result<(), SqlError> {
+        let full = p.full;
         let Some(table) = self.tables.get(key) else { return Ok(()) };
         let relid = table.oid;
         let indexes: Vec<(u32, btree::Spec)> = table.indexes.iter().map(|x| (x.oid, x.spec.clone())).collect();
@@ -381,7 +385,12 @@ impl Engine {
             params::check_cancel(cancel.as_deref())
         };
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
-        if full { tx.rewrite_relation(relid, &indexes, check) } else { tx.survey_relation(relid, check) }
+        if full { return tx.rewrite_relation(relid, &indexes, check); }
+        tx.survey_relation(relid, check)?;
+        if !p.keep_indexes {
+            for (index, _) in &indexes { tx.sweep_index(*index, check)?; }
+        }
+        Ok(())
     }
 
     pub(super) fn tx_mut(&mut self) -> Result<&mut Txn, SqlError> {

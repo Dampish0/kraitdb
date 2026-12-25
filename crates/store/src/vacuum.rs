@@ -1,4 +1,4 @@
-//! `VACUUM`: learn a heap's free space, or write a table and its indexes
+//! `VACUUM`: learn a heap's free space, free empty index pages, or write a table and its indexes
 //! again into new files. A rewrite is a drop and a create of relations that
 //! keep their OIDs, made of records that exist: rollback, recovery, standbys
 //! and backups treat it like any other change of relations. See
@@ -69,6 +69,30 @@ impl Txn {
             heap(&s, phys)?
         };
         found.survey(&mut check)
+    }
+
+    /// Free the pages of an index that deletions left empty, for its next page
+    /// splits. The store's lock is given up after each inner page. Returns how
+    /// many went. The caller excludes every other writer, so scans that take
+    /// no latch cannot meet a page on its way out.
+    pub fn sweep_index<F>(&mut self, rel: u32, mut check: F) -> Result<u32, SqlError>
+    where F: FnMut() -> Result<(), SqlError> {
+        if self.temp.contains(rel) { return Ok(0); }
+        let db = self.shared()?;
+        // The statement runs again as a writer.
+        if self.snapshot.is_some() { return Ok(0); }
+        let mut freed = 0u32;
+        let mut from: Option<Vec<u8>> = None;
+        loop {
+            check()?;
+            let mut s = db.lock()?;
+            let phys = self.resolve(&s, rel)?;
+            let tree = s.trees.get(&phys).cloned().ok_or_else(missing)?;
+            let step = tree.sweep(from.as_deref(), &mut |r, n, op| crate::index::append(&db, &mut s, r, n, op))?;
+            freed = freed.saturating_add(step.freed);
+            if step.next.is_none() { return Ok(freed); }
+            from = step.next;
+        }
     }
 
     /// Give an OID an empty file in place of the one it has, which goes when

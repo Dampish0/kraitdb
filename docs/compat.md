@@ -268,9 +268,10 @@ SELECT INTO, unlogged tables, index maintenance, CLUSTER and the
   VERBOSE, sends no INFO. REINDEX SYSTEM does nothing, and REINDEX DATABASE
   skips tables the role does not own.
 - `VACUUM` finds the free room of a table's pages and shrinks no file: empty
-  pages at the end of a heap stay (PostgreSQL cuts them off), and index pages
-  that became empty are not reused. `VACUUM FULL` rewrites the table and its
-  indexes. Both hold off writers, and `VACUUM FULL` waits for every open
+  pages at the end of a heap stay (PostgreSQL cuts them off). Index pages
+  that became empty are used again, apart from inner pages and the first leaf
+  under each ([btree](btree.md#pages-used-again)). `VACUUM FULL` rewrites the
+  table and its indexes. Both hold off writers, and `VACUUM FULL` waits for every open
   transaction of the database, not just those that used the table
   ([space](statistics.md#analyze-and-vacuum)).
 - A parenthesized `(SELECT ... INTO t) UNION ...` is refused.

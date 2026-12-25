@@ -649,6 +649,82 @@ def longrows():
     print(f"long rows: base backup during {moves} VACUUM FULL, streaming with 5 standby kills, undo, promotion and restart kept every value")
 
 
+def reuse():
+    """Index pages that VACUUM frees and later rows take again: streamed, in a
+    backup taken meanwhile, cut off by kills, and on the promoted standby."""
+    first, end = 0, 0
+
+    def move(p, rows):
+        """Add rows at the end of the queue, and take all but 30 away."""
+        nonlocal first, end
+        query(p, f"insert into q select lpad(n::text, 9, '0') || repeat('k', 600), n from generate_series({end}, {end + rows - 1}) n")
+        end += rows
+        first = max(first, end - 30)
+        query(p, f"delete from q where id < '{first:09}'")
+        query(p, "vacuum q")
+
+    def held(c):
+        """The queue by its index alone, both ways. The check at the start read the index too."""
+        query(c, "set enable_seqscan = off")
+        want = [[str(n)] for n in range(first, end)]
+        assert query(c, "select n from q where id >= '' order by id").rows == want, (first, end)
+        assert query(c, "select n from q where id >= '' order by id desc").rows == want[::-1], (first, end)
+
+    def size(c):
+        return int(scalar(c, "pg_relation_size('q_pkey')"))
+
+    with cluster() as (a, b, c):
+        a.start()
+        with connect(0) as p:
+            query(p, "create table q(id text primary key, n int)")
+            move(p, 200)
+            b.backup()
+            b.start(0)
+            for i in range(24):
+                move(p, rng.randrange(1, 200))
+                if i % 6 == 5:
+                    b.stop(True)
+                    b.start(0)
+            with connect(1) as r:
+                caught_up(p, r)
+                held(r)
+                assert size(r) == size(p)
+            with ThreadPoolExecutor(1) as pool:
+                copying = pool.submit(c.backup)
+                turns = 0
+                while not copying.done() or turns < 5:
+                    move(p, 100)
+                    turns += 1
+                copying.result()
+            c.start(0)
+            with connect(2) as r:
+                caught_up(p, r)
+                held(r)
+            c.stop()
+            c.start(0)
+            c.stop()
+            assert size(p) < end * 200, (size(p), end)
+            with connect(1) as r:
+                caught_up(p, r)
+        a.stop(True)
+        with connect(1) as r:
+            assert scalar(r, "pg_promote()") == "t"
+        with connect(1) as r:
+            held(r)
+            before, passed = size(r), end
+            for _ in range(20):
+                move(r, 100)
+            held(r)
+            grown = size(r) - before
+            assert grown < (end - passed) * 200, (grown, end - passed)
+        b.stop(True)
+        b.start()
+        with connect(1) as r:
+            held(r)
+        b.stop()
+    print(f"{end} rows went through a queue whose index grew to {before + grown} bytes: 4 standby kills, a backup during {turns} VACUUM, promotion")
+
+
 def failover():
     total = races = 0
     promoted = []
@@ -943,7 +1019,7 @@ def databases():
 
 
 if __name__ == "__main__":
-    cases = (baseline, wire, converge, restarts, longrows, failover, slots, databases, measure)
+    cases = (baseline, wire, converge, restarts, longrows, reuse, failover, slots, databases, measure)
     chosen = sys.argv[1:] or [f.__name__ for f in cases]
     for name in chosen:
         next(f for f in cases if f.__name__ == name)()
