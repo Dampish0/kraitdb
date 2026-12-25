@@ -105,7 +105,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | **SQL** | Joins, recursive and data-changing CTEs, window functions, grouping sets, `LATERAL`, upserts, `SELECT INTO`, [system columns](docs/query.md#system-columns), [EXPLAIN](docs/explain.md) and [more](docs/query.md) |
 | **Schema** | [Constraints, generated and identity columns](docs/dml.md), [views and named types](docs/objects.md), [rules](docs/rules.md), [partitioned tables](docs/partitioning.md), [table inheritance](docs/inheritance.md), [several databases per cluster](docs/databases.md) |
 | **Types** | [Numeric, temporal, JSON](docs/milestones/M3-types.md), [arrays](docs/array.md), [ranges](docs/range.md) including your own, [geometric types](docs/geometry.md), `money`, [network addresses](docs/net.md), [`oid`, `name` and `reg*`](docs/objects.md#object-identifier-types), [large objects](docs/large_objects.md) |
-| **Indexes** | [B-tree, hash, GIN and GiST](docs/indexes.md), with partial, expression and exclusion support |
+| **Indexes** | [B-tree, hash, GIN, GiST, SP-GiST and BRIN](docs/indexes.md), with partial, expression and exclusion support |
 | **Procedures** | [PL/pgSQL](docs/plpgsql.md) functions, procedures and triggers, deferrable constraint triggers included; [COMMIT and ROLLBACK](docs/procedures.md) in procedures and `DO` |
 | **Transactions** | [MVCC with true `SERIALIZABLE`](docs/mvcc.md), [row locks](docs/locks.md), savepoints and deadlock detection |
 | **Durability** | [Write-ahead log](docs/wal.md) with crash recovery, [archiving and point-in-time recovery](docs/backup.md) |
@@ -130,7 +130,7 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 
 The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
 
-**Not supported yet:** BRIN and SP-GiST indexes. The [compatibility report](docs/compat.md) lists the known differences.
+The [compatibility report](docs/compat.md) lists the known differences.
 
 ## Architecture
 

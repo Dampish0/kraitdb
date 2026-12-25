@@ -89,7 +89,7 @@ pub(crate) fn constraint(db: &Engine,t: &Table,x: &Index,pretty: bool) -> String
 /// Storage parameters as pg_get_indexdef prints them.
 pub(crate) fn storage(x: &Index) -> String {
     match &x.extra.access {
-        Some(a) if !a.options.is_empty() => methods::reloptions(&a.options),
+        Some(a) if !a.storage_options().is_empty() => methods::reloptions(&a.storage_options()),
         Some(_) => String::new(),
         None => {
             let list = parameters::btree_list(&x.extra);

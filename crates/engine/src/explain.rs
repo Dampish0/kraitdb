@@ -138,10 +138,10 @@ fn single(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, pat
     }
 }
 
-/// GIN and bloom paths print as PostgreSQL's bitmap scans; hash and GiST paths
+/// GIN, BRIN and bloom paths print as PostgreSQL's bitmap scans; hash and GiST paths
 /// as the plain index scans PostgreSQL prefers for selective queries.
 fn bitmap(db: &Engine, lines: &mut Vec<String>, depth: usize, table: &Table, index: &index::Index, path: &access::Path, filter: Option<&Bound>, name: &str) {
-    let gin = index.extra.access.as_ref().map_or(false, |a| matches!(a.method,am::Method::Gin | am::Method::Bloom));
+    let gin = index.extra.access.as_ref().map_or(false, |a| matches!(a.method,am::Method::Gin | am::Method::Bloom | am::Method::Brin));
     let partial: Vec<&Bound> = index.extra.predicate.as_ref().map(|(_,p)| access::terms(Some(p))).unwrap_or_default();
     let mut used = Vec::new();
     let mut conds = Vec::new();

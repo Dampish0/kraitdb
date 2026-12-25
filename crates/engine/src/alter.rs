@@ -657,11 +657,13 @@ impl Table {
                         types.push(b.ty);
                     } else { types.push(self.columns.get(k).ok_or_else(no_transaction)?.ty); }
                 }
+                let access = crate::methods::retyped(&access,&types)?;
                 if !crate::methods::stored(&access,&types) {
                     return Err(SqlError::new("0A000",format!("cannot change the type of a column used by {} index \"{}\"",
                         access.method.name(),x.spec.name)));
                 }
                 x.spec.columns = access.spec(&types);
+                x.extra.access = Some(std::sync::Arc::new(access));
                 continue;
             }
             for (n,(&k,col)) in x.keys.iter().zip(&mut x.spec.columns).enumerate() {

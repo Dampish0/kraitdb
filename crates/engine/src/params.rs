@@ -127,7 +127,7 @@ impl Engine {
         if let Some(t) = self.objects.types.get(&b.ty.oid()) {
             if matches!(t.kind,named::Data::Enum(_)) { return (b.ty.oid(),4); }
         }
-        if matches!(&b.kind, Kind::Call(name,_) if matches!(name.as_str(),"setseed"|"pg_sleep"|"pg_stat_reset"|"pg_stat_clear_snapshot"|"pg_stat_force_next_flush"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared")) { return (2278,4); }
+        if matches!(&b.kind, Kind::Call(name,_) if matches!(name.as_str(),"setseed"|"pg_sleep"|"pg_stat_reset"|"pg_stat_clear_snapshot"|"pg_stat_force_next_flush"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"brin_desummarize_range")) { return (2278,4); }
         if matches!(&b.kind, Kind::Call(name,_) if crate::signals::void(name) || name == "lo_put") { return (2278,4); }
         if let Kind::User(oid, _) = b.kind {
             if self.objects.functions.get(&oid).map_or(false, |f| f.outputs.is_empty()) { return (2278, 4); }

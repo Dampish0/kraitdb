@@ -1,0 +1,929 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS gm_t, gm_like, gm_part, gm_e, gm_e2, gm_e3, gm_e4;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+DROP EXTENSION IF EXISTS pg_trgm;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+SELECT c.opcname, c.opcintype, c.opcdefault, c.opckeytype, f.opfname FROM pg_opclass c JOIN pg_opfamily f ON f.oid = c.opcfamily WHERE c.oid IN (10060,10061,10062,10063,10072) ORDER BY c.oid;
+--
+columns: opcname (name 19) | opcintype (oid 26) | opcdefault (bool 16) | opckeytype (oid 26) | opfname (name 19)
+row: box_ops | 603 | t | 0 | box_ops
+row: point_ops | 600 | t | 603 | point_ops
+row: poly_ops | 604 | t | 603 | poly_ops
+row: circle_ops | 718 | t | 603 | circle_ops
+row: tsvector_ops | 3614 | t | 3642 | tsvector_ops
+tag: SELECT 5
+
+=== #4 (line 7)
+SELECT count(*), sum(a.amopopr::int8), sum(a.amopstrategy) FROM pg_amop a JOIN pg_opclass c ON c.opcfamily = a.amopfamily WHERE c.oid IN (10060,10061,10062,10063,10072);
+--
+columns: count (int8 20) | sum (numeric 1700) | sum (int8 20)
+row: 51 | 72979 | 531
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT count(*), sum(p.amprocnum) FROM pg_amproc p JOIN pg_opclass c ON c.opcfamily = p.amprocfamily WHERE c.oid IN (10060,10061,10062,10063,10072);
+--
+columns: count (int8 20) | sum (int8 20)
+row: 37 | 183
+tag: SELECT 1
+
+=== #6 (line 9)
+CREATE TABLE gm_t (id int, v tsvector, s text, p point, b box, c circle, y polygon);
+--
+tag: CREATE TABLE
+
+=== #7 (line 10)
+CREATE INDEX gm_bad ON gm_t USING gist (s gist_trgm_ops);
+--
+ERROR 42704 operator class "gist_trgm_ops" does not exist for access method "gist"
+
+=== #8 (line 11)
+CREATE EXTENSION pg_trgm;
+--
+tag: CREATE EXTENSION
+
+=== #9 (line 12)
+INSERT INTO gm_t SELECT g, to_tsvector('simple', 'common w' || (g % 23) || ' x' || (g % 7)), 'alpha' || (g % 37) || ' beta' || (g % 11), point(g % 17, g % 19), box(point(g % 13, g % 11), point(g % 13 + 2, g % 11 + 2)), circle(point(g % 13, g % 11), 1), polygon(box(point(g % 13, g % 11), point(g % 13 + 2, g % 11 + 2))) FROM generate_series(1, 400) g;
+--
+tag: INSERT 0 400
+
+=== #10 (line 13)
+INSERT INTO gm_t (id) VALUES (401), (402);
+--
+tag: INSERT 0 2
+
+=== #11 (line 14)
+CREATE INDEX gm_v ON gm_t USING gist (v);
+--
+tag: CREATE INDEX
+
+=== #12 (line 15)
+CREATE INDEX gm_v2 ON gm_t USING gist (v tsvector_ops (siglen = 100));
+--
+tag: CREATE INDEX
+
+=== #13 (line 16)
+CREATE INDEX gm_s ON gm_t USING gist (s gist_trgm_ops);
+--
+tag: CREATE INDEX
+
+=== #14 (line 17)
+CREATE INDEX gm_s2 ON gm_t USING gist (s gist_trgm_ops (siglen = 32)) WITH (fillfactor = 70, buffering = off);
+--
+tag: CREATE INDEX
+
+=== #15 (line 18)
+CREATE INDEX gm_p ON gm_t USING gist (p) INCLUDE (id);
+--
+tag: CREATE INDEX
+
+=== #16 (line 19)
+CREATE INDEX gm_b ON gm_t USING gist (b);
+--
+tag: CREATE INDEX
+
+=== #17 (line 20)
+CREATE INDEX gm_c ON gm_t USING gist (c);
+--
+tag: CREATE INDEX
+
+=== #18 (line 21)
+CREATE INDEX gm_y ON gm_t USING gist (y);
+--
+tag: CREATE INDEX
+
+=== #19 (line 22)
+CREATE INDEX gm_two ON gm_t USING gist (c, b);
+--
+tag: CREATE INDEX
+
+=== #20 (line 23)
+SELECT pg_get_indexdef(c.oid) FROM pg_class c JOIN pg_index x ON x.indexrelid = c.oid WHERE x.indrelid = 'gm_t'::regclass ORDER BY c.relname;
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX gm_b ON public.gm_t USING gist (b)
+row: CREATE INDEX gm_c ON public.gm_t USING gist (c)
+row: CREATE INDEX gm_p ON public.gm_t USING gist (p) INCLUDE (id)
+row: CREATE INDEX gm_s ON public.gm_t USING gist (s gist_trgm_ops)
+row: CREATE INDEX gm_s2 ON public.gm_t USING gist (s gist_trgm_ops (siglen='32')) WITH (fillfactor='70', buffering=off)
+row: CREATE INDEX gm_two ON public.gm_t USING gist (c, b)
+row: CREATE INDEX gm_v ON public.gm_t USING gist (v)
+row: CREATE INDEX gm_v2 ON public.gm_t USING gist (v tsvector_ops (siglen='100'))
+row: CREATE INDEX gm_y ON public.gm_t USING gist (y)
+tag: SELECT 9
+
+=== #21 (line 24)
+SELECT relname, reloptions FROM pg_class WHERE relname IN ('gm_v2','gm_s2') ORDER BY 1;
+--
+columns: relname (name 19) | reloptions (? 1009)
+row: gm_s2 | {fillfactor=70,buffering=off}
+row: gm_v2 | NULL
+tag: SELECT 2
+
+=== #22 (line 25)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #23 (line 26)
+SELECT count(*), sum(id) FROM gm_t WHERE v @@ 'w3';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 18 | 3573
+tag: SELECT 1
+
+=== #24 (line 27)
+SELECT count(*), sum(id) FROM gm_t WHERE v @@ 'w3 & x2';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 3 | 699
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT count(*), sum(id) FROM gm_t WHERE v @@ 'w3 | w4';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 36 | 7164
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT count(*), sum(id) FROM gm_t WHERE v @@ '!common';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #27 (line 30)
+SELECT count(*), sum(id) FROM gm_t WHERE v @@ 'w1:*';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 188 | 37282
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT count(*), sum(id) FROM gm_t WHERE v @@ 'common & !x1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 342 | 68571
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT count(*), sum(id) FROM gm_t WHERE v @@ 'absent';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT count(*), sum(id) FROM gm_t WHERE to_tsquery('simple','w5') @@ v;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 18 | 3609
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT count(*), sum(id) FROM gm_t WHERE s LIKE '%ha12 %';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 11 | 2167
+tag: SELECT 1
+
+=== #32 (line 35)
+SELECT count(*), sum(id) FROM gm_t WHERE s ILIKE 'ALPHA3 %';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 11 | 2068
+tag: SELECT 1
+
+=== #33 (line 36)
+SELECT count(*), sum(id) FROM gm_t WHERE s = 'alpha1 beta1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 1
+tag: SELECT 1
+
+=== #34 (line 37)
+SELECT count(*), sum(id) FROM gm_t WHERE s % 'alpha12 beta1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 400 | 80200
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT count(*), sum(id) FROM gm_t WHERE 'alpha12' <% s;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 400 | 80200
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT count(*), sum(id) FROM gm_t WHERE 'alpha12' <<% s;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 219 | 42790
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT count(*), sum(id) FROM gm_t WHERE s %> 'alpha12';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 400 | 80200
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT count(*), sum(id) FROM gm_t WHERE s %>> 'alpha12';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 219 | 42790
+tag: SELECT 1
+
+=== #39 (line 42)
+SELECT count(*), sum(id) FROM gm_t WHERE s LIKE '%zz%';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT count(*), sum(id) FROM gm_t WHERE s LIKE '%a%';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 400 | 80200
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT count(*), sum(id) FROM gm_t WHERE p ~= point '(3,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 2 | 329
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT count(*), sum(id) FROM gm_t WHERE p <@ box '((0,0),(3,3))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 21 | 3945
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT count(*), sum(id) FROM gm_t WHERE p <@ circle '<(5,5),3>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 38 | 7063
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT count(*), sum(id) FROM gm_t WHERE p <@ polygon '((0,0),(0,5),(5,5),(5,0))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 47 | 8985
+tag: SELECT 1
+
+=== #45 (line 48)
+SELECT count(*), sum(id) FROM gm_t WHERE p << point '(3,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 71 | 14148
+tag: SELECT 1
+
+=== #46 (line 49)
+SELECT count(*), sum(id) FROM gm_t WHERE p >> point '(13,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 69 | 13938
+tag: SELECT 1
+
+=== #47 (line 50)
+SELECT count(*), sum(id) FROM gm_t WHERE p <<| point '(3,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 64 | 12832
+tag: SELECT 1
+
+=== #48 (line 51)
+SELECT count(*), sum(id) FROM gm_t WHERE p |>> point '(13,15)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 63 | 13041
+tag: SELECT 1
+
+=== #49 (line 52)
+SELECT count(*), sum(id) FROM gm_t WHERE b && box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 46 | 8811
+tag: SELECT 1
+
+=== #50 (line 53)
+SELECT count(*), sum(id) FROM gm_t WHERE b @> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2199
+tag: SELECT 1
+
+=== #51 (line 54)
+SELECT count(*), sum(id) FROM gm_t WHERE b <@ box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #52 (line 55)
+SELECT count(*), sum(id) FROM gm_t WHERE b << box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 92 | 18228
+tag: SELECT 1
+
+=== #53 (line 56)
+SELECT count(*), sum(id) FROM gm_t WHERE b >> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37234
+tag: SELECT 1
+
+=== #54 (line 57)
+SELECT count(*), sum(id) FROM gm_t WHERE b &< box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 154 | 30535
+tag: SELECT 1
+
+=== #55 (line 58)
+SELECT count(*), sum(id) FROM gm_t WHERE b &> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 246 | 49665
+tag: SELECT 1
+
+=== #56 (line 59)
+SELECT count(*), sum(id) FROM gm_t WHERE b <<| box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 110 | 22089
+tag: SELECT 1
+
+=== #57 (line 60)
+SELECT count(*), sum(id) FROM gm_t WHERE b |>> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 144 | 28944
+tag: SELECT 1
+
+=== #58 (line 61)
+SELECT count(*), sum(id) FROM gm_t WHERE b &<| box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37000
+tag: SELECT 1
+
+=== #59 (line 62)
+SELECT count(*), sum(id) FROM gm_t WHERE b |&> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 216 | 43200
+tag: SELECT 1
+
+=== #60 (line 63)
+SELECT count(*), sum(id) FROM gm_t WHERE b ~= box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #61 (line 64)
+SELECT count(*), sum(id) FROM gm_t WHERE c && circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 83 | 16348
+tag: SELECT 1
+
+=== #62 (line 65)
+SELECT count(*), sum(id) FROM gm_t WHERE c @> circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #63 (line 66)
+SELECT count(*), sum(id) FROM gm_t WHERE c <@ circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 15 | 3078
+tag: SELECT 1
+
+=== #64 (line 67)
+SELECT count(*), sum(id) FROM gm_t WHERE c << circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 61 | 12121
+tag: SELECT 1
+
+=== #65 (line 68)
+SELECT count(*), sum(id) FROM gm_t WHERE c >> circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 122 | 24679
+tag: SELECT 1
+
+=== #66 (line 69)
+SELECT count(*), sum(id) FROM gm_t WHERE c &< circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 216 | 42966
+tag: SELECT 1
+
+=== #67 (line 70)
+SELECT count(*), sum(id) FROM gm_t WHERE c &> circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 277 | 55834
+tag: SELECT 1
+
+=== #68 (line 71)
+SELECT count(*), sum(id) FROM gm_t WHERE c <<| circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 73 | 14689
+tag: SELECT 1
+
+=== #69 (line 72)
+SELECT count(*), sum(id) FROM gm_t WHERE c |>> circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 72 | 14544
+tag: SELECT 1
+
+=== #70 (line 73)
+SELECT count(*), sum(id) FROM gm_t WHERE c &<| circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 256 | 51256
+tag: SELECT 1
+
+=== #71 (line 74)
+SELECT count(*), sum(id) FROM gm_t WHERE c |&> circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 253 | 50674
+tag: SELECT 1
+
+=== #72 (line 75)
+SELECT count(*), sum(id) FROM gm_t WHERE c ~= circle '<(5,5),2>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #73 (line 76)
+SELECT count(*), sum(id) FROM gm_t WHERE y && polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 46 | 8811
+tag: SELECT 1
+
+=== #74 (line 77)
+SELECT count(*), sum(id) FROM gm_t WHERE y @> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2199
+tag: SELECT 1
+
+=== #75 (line 78)
+SELECT count(*), sum(id) FROM gm_t WHERE y <@ polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #76 (line 79)
+SELECT count(*), sum(id) FROM gm_t WHERE y << polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 92 | 18228
+tag: SELECT 1
+
+=== #77 (line 80)
+SELECT count(*), sum(id) FROM gm_t WHERE y >> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37234
+tag: SELECT 1
+
+=== #78 (line 81)
+SELECT count(*), sum(id) FROM gm_t WHERE y &< polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 154 | 30535
+tag: SELECT 1
+
+=== #79 (line 82)
+SELECT count(*), sum(id) FROM gm_t WHERE y &> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 246 | 49665
+tag: SELECT 1
+
+=== #80 (line 83)
+SELECT count(*), sum(id) FROM gm_t WHERE y <<| polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 110 | 22089
+tag: SELECT 1
+
+=== #81 (line 84)
+SELECT count(*), sum(id) FROM gm_t WHERE y |>> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 144 | 28944
+tag: SELECT 1
+
+=== #82 (line 85)
+SELECT count(*), sum(id) FROM gm_t WHERE y &<| polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37000
+tag: SELECT 1
+
+=== #83 (line 86)
+SELECT count(*), sum(id) FROM gm_t WHERE y |&> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 216 | 43200
+tag: SELECT 1
+
+=== #84 (line 87)
+SELECT count(*), sum(id) FROM gm_t WHERE y ~= polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #85 (line 88)
+SELECT count(*), sum(id) FROM gm_t WHERE c && circle '<(5,5),2>' AND b && box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 46 | 8811
+tag: SELECT 1
+
+=== #86 (line 89)
+SELECT id FROM gm_t WHERE p IS NOT NULL ORDER BY p <-> point '(3.1,3.2)', id LIMIT 8;
+--
+columns: id (int4 23)
+row: 3
+row: 326
+row: 156
+row: 174
+row: 155
+row: 4
+row: 327
+row: 173
+tag: SELECT 8
+
+=== #87 (line 90)
+SELECT id, round((s <-> 'alpha12 beta1')::numeric, 4) FROM gm_t WHERE s IS NOT NULL ORDER BY s <-> 'alpha12 beta1', id LIMIT 8;
+--
+columns: id (int4 23) | round (numeric 1700)
+row: 12 | 0.0000
+row: 1 | 0.1429
+row: 197 | 0.1875
+row: 49 | 0.2500
+row: 56 | 0.2500
+row: 86 | 0.2500
+row: 89 | 0.2500
+row: 122 | 0.2500
+tag: SELECT 8
+
+=== #88 (line 91)
+UPDATE gm_t SET v = 'zz', s = 'omega', p = point(100, 100), c = circle '<(100,100),1>' WHERE id % 50 = 0;
+--
+tag: UPDATE 8
+
+=== #89 (line 92)
+UPDATE gm_t SET v = NULL, s = NULL, p = NULL, b = NULL WHERE id % 71 = 0;
+--
+tag: UPDATE 5
+
+=== #90 (line 93)
+DELETE FROM gm_t WHERE id % 13 = 0;
+--
+tag: DELETE 30
+
+=== #91 (line 94)
+SELECT count(*), sum(id) FROM gm_t WHERE v @@ 'zz';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #92 (line 95)
+SELECT count(*), sum(id) FROM gm_t WHERE s = 'omega';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #93 (line 96)
+SELECT count(*), sum(id) FROM gm_t WHERE p ~= point '(100,100)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #94 (line 97)
+SELECT count(*), sum(id) FROM gm_t WHERE c && circle '<(100,100),1>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #95 (line 98)
+SELECT count(*), sum(id) FROM gm_t WHERE b && box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 43 | 8172
+tag: SELECT 1
+
+=== #96 (line 99)
+REINDEX TABLE gm_t;
+--
+tag: REINDEX
+
+=== #97 (line 100)
+SELECT count(*), sum(id) FROM gm_t WHERE v @@ 'zz';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #98 (line 101)
+SELECT count(*), sum(id) FROM gm_t WHERE p <@ box '((99,99),(101,101))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #99 (line 102)
+DROP INDEX gm_v2, gm_s2, gm_two;
+--
+tag: DROP INDEX
+
+=== #100 (line 103)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #101 (line 104)
+EXPLAIN (COSTS OFF) SELECT * FROM gm_t WHERE v @@ 'w3';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using gm_v on gm_t
+row: "  Index Cond: (v @@ '''w3'''::tsquery)"
+tag: EXPLAIN
+
+=== #102 (line 105)
+EXPLAIN (COSTS OFF) SELECT * FROM gm_t WHERE s LIKE '%ha12 %';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using gm_s on gm_t
+row: "  Index Cond: (s ~~ '%ha12 %'::text)"
+tag: EXPLAIN
+
+=== #103 (line 106)
+RESET enable_bitmapscan;
+--
+tag: RESET
+
+=== #104 (line 107)
+CREATE TABLE gm_like (LIKE gm_t INCLUDING INDEXES);
+--
+tag: CREATE TABLE
+
+=== #105 (line 108)
+SELECT indexdef FROM pg_indexes WHERE tablename = 'gm_like' ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX gm_like_b_idx ON public.gm_like USING gist (b)
+row: CREATE INDEX gm_like_c_idx ON public.gm_like USING gist (c)
+row: CREATE INDEX gm_like_p_id_idx ON public.gm_like USING gist (p) INCLUDE (id)
+row: CREATE INDEX gm_like_s_idx ON public.gm_like USING gist (s gist_trgm_ops)
+row: CREATE INDEX gm_like_v_idx ON public.gm_like USING gist (v)
+row: CREATE INDEX gm_like_y_idx ON public.gm_like USING gist (y)
+tag: SELECT 6
+
+=== #106 (line 109)
+CREATE INDEX gm_bad ON gm_t USING gist (v tsvector_ops (siglen = 0));
+--
+ERROR 22023 value 0 out of bounds for option "siglen"
+
+=== #107 (line 110)
+CREATE INDEX gm_bad ON gm_t USING gist (v tsvector_ops (siglen = 3000));
+--
+ERROR 22023 value 3000 out of bounds for option "siglen"
+
+=== #108 (line 111)
+CREATE INDEX gm_bad ON gm_t USING gist (v tsvector_ops (siglen = x));
+--
+ERROR 22023 invalid value for integer option "siglen": x
+
+=== #109 (line 112)
+CREATE INDEX gm_bad ON gm_t USING gist (v tsvector_ops (bad = 1));
+--
+ERROR 22023 unrecognized parameter "bad"
+
+=== #110 (line 113)
+CREATE INDEX gm_bad ON gm_t USING gist (p point_ops (siglen = 1));
+--
+ERROR 22023 operator class point_ops has no options
+
+=== #111 (line 114)
+CREATE INDEX gm_bad ON gm_t USING gist (s);
+--
+ERROR 42704 data type text has no default operator class for access method "gist"
+
+=== #112 (line 115)
+CREATE UNIQUE INDEX gm_bad ON gm_t USING gist (p);
+--
+ERROR 0A000 access method "gist" does not support unique indexes
+
+=== #113 (line 116)
+CREATE INDEX gm_bad ON gm_t USING gist (b DESC);
+--
+ERROR 0A000 access method "gist" does not support ASC/DESC options
+
+=== #114 (line 117)
+CREATE TABLE gm_e (c circle, EXCLUDE USING gist (c WITH &&));
+--
+tag: CREATE TABLE
+
+=== #115 (line 118)
+INSERT INTO gm_e VALUES ('<(0,0),1>'), ('<(5,5),1>'), (NULL);
+--
+tag: INSERT 0 3
+
+=== #116 (line 119)
+INSERT INTO gm_e VALUES ('<(0,1),1>');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "gm_e_c_excl"
+
+=== #117 (line 120)
+UPDATE gm_e SET c = '<(5,4),1>' WHERE c ~= circle '<(0,0),1>';
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "gm_e_c_excl"
+
+=== #118 (line 121)
+CREATE TABLE gm_e2 (b box, y polygon, EXCLUDE USING gist (b WITH &&), EXCLUDE USING gist (y WITH &&));
+--
+tag: CREATE TABLE
+
+=== #119 (line 122)
+INSERT INTO gm_e2 VALUES ('(1,1),(0,0)', '((0,0),(0,1),(1,1))'), ('(3,3),(2,2)', '((2,2),(2,3),(3,3))');
+--
+tag: INSERT 0 2
+
+=== #120 (line 123)
+INSERT INTO gm_e2 VALUES ('(2.5,2.5),(0.5,0.5)', '((9,9),(9,10),(10,10))');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "gm_e2_b_excl"
+
+=== #121 (line 124)
+INSERT INTO gm_e2 VALUES ('(9,9),(8,8)', '((0,0),(0,1),(1,1))');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "gm_e2_y_excl"
+
+=== #122 (line 125)
+CREATE TABLE gm_e3 (p point, c circle, EXCLUDE USING gist (p WITH ~=), EXCLUDE USING gist (c WITH ~=) WHERE (c IS NOT NULL) DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #123 (line 126)
+INSERT INTO gm_e3 VALUES ('(1,1)', '<(1,1),1>');
+--
+tag: INSERT 0 1
+
+=== #124 (line 127)
+INSERT INTO gm_e3 VALUES ('(1,1)', NULL);
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "gm_e3_p_excl"
+
+=== #125 (line 128)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #126 (line 129)
+INSERT INTO gm_e3 VALUES ('(2,2)', '<(1,1),1>');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #127 (line 130)
+COMMIT;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "gm_e3_c_excl"
+
+=== #128 (line 131)
+SELECT conname, conexclop, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN ('gm_e'::regclass,'gm_e2'::regclass,'gm_e3'::regclass) ORDER BY 1;
+--
+columns: conname (name 19) | conexclop (? 1028) | pg_get_constraintdef (text 25)
+row: gm_e2_b_excl | {500} | EXCLUDE USING gist (b WITH &&)
+row: gm_e2_y_excl | {492} | EXCLUDE USING gist (y WITH &&)
+row: gm_e3_c_excl | {1512} | EXCLUDE USING gist (c WITH ~=) WHERE ((c IS NOT NULL)) DEFERRABLE INITIALLY DEFERRED
+row: gm_e3_p_excl | {510} | EXCLUDE USING gist (p WITH ~=)
+row: gm_e_c_excl | {1513} | EXCLUDE USING gist (c WITH &&)
+tag: SELECT 5
+
+=== #129 (line 132)
+ALTER TABLE gm_t ADD CONSTRAINT gm_bad EXCLUDE USING gist (p WITH ~=);
+--
+ERROR 23P01 could not create exclusion constraint "gm_bad"
+
+=== #130 (line 133)
+CREATE TABLE gm_x (b box, EXCLUDE USING gist (b WITH <<));
+--
+ERROR 42809 operator <<(box,box) is not commutative
+
+=== #131 (line 134)
+CREATE TABLE gm_x (b box, EXCLUDE USING gist (b WITH @>));
+--
+ERROR 42809 operator @>(box,box) is not commutative
+
+=== #132 (line 135)
+CREATE TABLE gm_x (p point, EXCLUDE USING gist (p WITH &&));
+--
+ERROR 42883 operator does not exist: point && point
+
+=== #133 (line 136)
+CREATE TABLE gm_x (b box, EXCLUDE USING gist (b WITH =));
+--
+ERROR 42809 operator =(box,box) is not a member of operator family "box_ops"
+
+=== #134 (line 137)
+CREATE TABLE gm_part (id int, c circle) PARTITION BY RANGE (id);
+--
+tag: CREATE TABLE
+
+=== #135 (line 138)
+CREATE TABLE gm_part1 PARTITION OF gm_part FOR VALUES FROM (0) TO (100);
+--
+tag: CREATE TABLE
+
+=== #136 (line 139)
+CREATE INDEX gm_part_c ON gm_part USING gist (c);
+--
+tag: CREATE INDEX
+
+=== #137 (line 140)
+CREATE TABLE gm_part2 PARTITION OF gm_part FOR VALUES FROM (100) TO (200);
+--
+tag: CREATE TABLE
+
+=== #138 (line 141)
+INSERT INTO gm_part SELECT g, circle(point(g % 9, g % 5), 1) FROM generate_series(0, 199) g;
+--
+tag: INSERT 0 200
+
+=== #139 (line 142)
+SELECT indexdef FROM pg_indexes WHERE tablename IN ('gm_part','gm_part1','gm_part2') ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX gm_part1_c_idx ON public.gm_part1 USING gist (c)
+row: CREATE INDEX gm_part2_c_idx ON public.gm_part2 USING gist (c)
+row: CREATE INDEX gm_part_c ON ONLY public.gm_part USING gist (c)
+tag: SELECT 3
+
+=== #140 (line 143)
+SELECT count(*), sum(id) FROM gm_part WHERE c && circle '<(4,2),1>';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 57 | 5588
+tag: SELECT 1
+
+=== #141 (line 144)
+DROP EXTENSION pg_trgm;
+--
+ERROR 2BP01 cannot drop extension pg_trgm because other objects depend on it
+
+=== #142 (line 146)
+-- setup
+DROP TABLE gm_t, gm_like, gm_part, gm_e, gm_e2, gm_e3;
+--
+(setup: output not checked)
+
+=== #143 (line 148)
+-- setup
+DROP EXTENSION pg_trgm;
+--
+(setup: output not checked)

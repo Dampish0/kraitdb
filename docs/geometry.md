@@ -28,11 +28,10 @@ the binary wire form. Older servers cannot read such rows.
 
 ## Differences
 
-- No GiST or SP-GiST operator class (`CREATE INDEX ... USING gist` on a
-  `point`, `box`, `polygon` or `circle` is 0A000).
-  The GiST framework buckets ranges by the length of a range and has no place
-  for a bounding box key. Queries scan, so there is no KNN ordering either.
-- Exclusion constraints over these types are refused for the same reason.
+- GiST and SP-GiST indexes over `point`, `box`, `polygon` and `circle`
+  ([indexes](indexes.md#gist-over-tsvector-pg_trgm-and-geometry)) hold no
+  bounding boxes: a query reads every indexed value and rechecks it, and
+  `ORDER BY <->` is a sort. Exclusion constraints work, at O(N) per row.
 - `IS DISTINCT FROM`, `IN (column)`, `GREATEST`, `LEAST`, `NULLIF` and array
   equality over these types are not refused as PostgreSQL refuses them.
 - A NaN coordinate compares as PostgreSQL's tolerance rules say for points

@@ -1,0 +1,868 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS sg_t, sg_like, sg_p, sg_e, sg_e2, sg_e3;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+SELECT c.opcname, c.opcintype, c.opcdefault, c.opckeytype, f.opfname FROM pg_opclass c JOIN pg_opfamily f ON f.oid = c.opcfamily WHERE c.opcmethod = 4000 ORDER BY c.oid;
+--
+columns: opcname (name 19) | opcintype (oid 26) | opcdefault (bool 16) | opckeytype (oid 26) | opfname (name 19)
+row: inet_ops | 869 | t | 0 | network_ops
+row: range_ops | 3831 | t | 0 | range_ops
+row: box_ops | 603 | t | 0 | box_ops
+row: quad_point_ops | 600 | t | 0 | quad_point_ops
+row: kd_point_ops | 600 | f | 0 | kd_point_ops
+row: text_ops | 25 | t | 0 | text_ops
+row: poly_ops | 604 | t | 603 | poly_ops
+tag: SELECT 7
+
+=== #3 (line 5)
+SELECT count(*), sum(a.amopopr::int8), sum(a.amopstrategy) FROM pg_amop a JOIN pg_opfamily f ON f.oid = a.amopfamily WHERE f.opfmethod = 4000;
+--
+columns: count (int8 20) | sum (numeric 1700) | sum (int8 20)
+row: 75 | 125465 | 809
+tag: SELECT 1
+
+=== #4 (line 6)
+SELECT count(*), sum(p.amprocnum) FROM pg_amproc p JOIN pg_opfamily f ON f.oid = p.amprocfamily WHERE f.opfmethod = 4000;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 36 | 111
+tag: SELECT 1
+
+=== #5 (line 7)
+CREATE TABLE sg_t (id int, s text, v varchar(20), r int4range, a inet, p point, b box, y polygon);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+INSERT INTO sg_t SELECT g, 'w' || (g % 53), 'v' || (g % 31), int4range(g % 61, g % 61 + 1 + g % 5), ('10.0.' || (g % 7) || '.' || (g % 250))::inet, point(g % 17, g % 19), box(point(g % 13, g % 11), point(g % 13 + 2, g % 11 + 2)), polygon(box(point(g % 13, g % 11), point(g % 13 + 2, g % 11 + 2))) FROM generate_series(1, 400) g;
+--
+tag: INSERT 0 400
+
+=== #7 (line 9)
+INSERT INTO sg_t (id) VALUES (401), (402);
+--
+tag: INSERT 0 2
+
+=== #8 (line 10)
+CREATE INDEX sg_s ON sg_t USING spgist (s) INCLUDE (id) WITH (fillfactor = 50);
+--
+tag: CREATE INDEX
+
+=== #9 (line 11)
+CREATE INDEX sg_v ON sg_t USING spgist (v text_ops);
+--
+tag: CREATE INDEX
+
+=== #10 (line 12)
+CREATE INDEX sg_r ON sg_t USING spgist (r);
+--
+tag: CREATE INDEX
+
+=== #11 (line 13)
+CREATE INDEX sg_a ON sg_t USING spgist (a);
+--
+tag: CREATE INDEX
+
+=== #12 (line 14)
+CREATE INDEX sg_pq ON sg_t USING spgist (p);
+--
+tag: CREATE INDEX
+
+=== #13 (line 15)
+CREATE INDEX sg_pk ON sg_t USING spgist (p kd_point_ops);
+--
+tag: CREATE INDEX
+
+=== #14 (line 16)
+CREATE INDEX sg_b ON sg_t USING spgist (b);
+--
+tag: CREATE INDEX
+
+=== #15 (line 17)
+CREATE INDEX sg_y ON sg_t USING spgist (y);
+--
+tag: CREATE INDEX
+
+=== #16 (line 18)
+SELECT pg_get_indexdef(c.oid) FROM pg_class c JOIN pg_index x ON x.indexrelid = c.oid WHERE x.indrelid = 'sg_t'::regclass ORDER BY c.relname;
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX sg_a ON public.sg_t USING spgist (a)
+row: CREATE INDEX sg_b ON public.sg_t USING spgist (b)
+row: CREATE INDEX sg_pk ON public.sg_t USING spgist (p kd_point_ops)
+row: CREATE INDEX sg_pq ON public.sg_t USING spgist (p)
+row: CREATE INDEX sg_r ON public.sg_t USING spgist (r)
+row: CREATE INDEX sg_s ON public.sg_t USING spgist (s) INCLUDE (id) WITH (fillfactor='50')
+row: CREATE INDEX sg_v ON public.sg_t USING spgist (v)
+row: CREATE INDEX sg_y ON public.sg_t USING spgist (y)
+tag: SELECT 8
+
+=== #17 (line 19)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #18 (line 20)
+SELECT count(*), sum(id) FROM sg_t WHERE s = 'w7';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1540
+tag: SELECT 1
+
+=== #19 (line 21)
+SELECT count(*), sum(id) FROM sg_t WHERE s < 'w1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 7 | 1484
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT count(*), sum(id) FROM sg_t WHERE s <= 'w1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 15 | 2976
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT count(*), sum(id) FROM sg_t WHERE s > 'w8';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1556
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT count(*), sum(id) FROM sg_t WHERE s >= 'w8';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 16 | 3104
+tag: SELECT 1
+
+=== #23 (line 25)
+SELECT count(*), sum(id) FROM sg_t WHERE s IN ('w1','w2');
+--
+columns: count (int8 20) | sum (int8 20)
+row: 16 | 2992
+tag: SELECT 1
+
+=== #24 (line 26)
+SELECT count(*), sum(id) FROM sg_t WHERE s LIKE 'w1%';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 88 | 17492
+tag: SELECT 1
+
+=== #25 (line 27)
+SELECT count(*), sum(id) FROM sg_t WHERE s = 'nothing';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #26 (line 28)
+SELECT count(*), sum(id) FROM sg_t WHERE v = 'v3';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 13 | 2457
+tag: SELECT 1
+
+=== #27 (line 29)
+SELECT count(*), sum(id) FROM sg_t WHERE v > 'v7';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 26 | 5057
+tag: SELECT 1
+
+=== #28 (line 30)
+SELECT count(*), sum(id) FROM sg_t WHERE r = '[3,5)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 186
+tag: SELECT 1
+
+=== #29 (line 31)
+SELECT count(*), sum(id) FROM sg_t WHERE r && '[10,12)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 28 | 5383
+tag: SELECT 1
+
+=== #30 (line 32)
+SELECT count(*), sum(id) FROM sg_t WHERE r @> '[10,11)'::int4range;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 21 | 4025
+tag: SELECT 1
+
+=== #31 (line 33)
+SELECT count(*), sum(id) FROM sg_t WHERE r @> 10;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 21 | 4025
+tag: SELECT 1
+
+=== #32 (line 34)
+SELECT count(*), sum(id) FROM sg_t WHERE r <@ '[10,20)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 56 | 11011
+tag: SELECT 1
+
+=== #33 (line 35)
+SELECT count(*), sum(id) FROM sg_t WHERE r << '[5,9)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 20 | 3871
+tag: SELECT 1
+
+=== #34 (line 36)
+SELECT count(*), sum(id) FROM sg_t WHERE r >> '[55,58)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 18 | 3807
+tag: SELECT 1
+
+=== #35 (line 37)
+SELECT count(*), sum(id) FROM sg_t WHERE r &< '[5,9)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 48 | 9119
+tag: SELECT 1
+
+=== #36 (line 38)
+SELECT count(*), sum(id) FROM sg_t WHERE r &> '[55,58)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 36 | 7560
+tag: SELECT 1
+
+=== #37 (line 39)
+SELECT count(*), sum(id) FROM sg_t WHERE r -|- '[5,9)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 14 | 2641
+tag: SELECT 1
+
+=== #38 (line 40)
+SELECT count(*), sum(id) FROM sg_t WHERE a = '10.0.1.8';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 8
+tag: SELECT 1
+
+=== #39 (line 41)
+SELECT count(*), sum(id) FROM sg_t WHERE a < '10.0.0.20';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 798
+tag: SELECT 1
+
+=== #40 (line 42)
+SELECT count(*), sum(id) FROM sg_t WHERE a > '10.0.6.200';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 7 | 1561
+tag: SELECT 1
+
+=== #41 (line 43)
+SELECT count(*), sum(id) FROM sg_t WHERE a <= '10.0.0.20';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 798
+tag: SELECT 1
+
+=== #42 (line 44)
+SELECT count(*), sum(id) FROM sg_t WHERE a >= '10.0.6.200';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 7 | 1561
+tag: SELECT 1
+
+=== #43 (line 45)
+SELECT count(*), sum(id) FROM sg_t WHERE a << '10.0.3.0/24';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 57 | 11343
+tag: SELECT 1
+
+=== #44 (line 46)
+SELECT count(*), sum(id) FROM sg_t WHERE a <<= '10.0.3.0/24';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 57 | 11343
+tag: SELECT 1
+
+=== #45 (line 47)
+SELECT count(*), sum(id) FROM sg_t WHERE a >> '10.0.3.10';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #46 (line 48)
+SELECT count(*), sum(id) FROM sg_t WHERE a >>= '10.0.3.10';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 10
+tag: SELECT 1
+
+=== #47 (line 49)
+SELECT count(*), sum(id) FROM sg_t WHERE a && '10.0.2.0/24';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 57 | 11286
+tag: SELECT 1
+
+=== #48 (line 50)
+SELECT count(*), sum(id) FROM sg_t WHERE p ~= point '(3,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 2 | 329
+tag: SELECT 1
+
+=== #49 (line 51)
+SELECT count(*), sum(id) FROM sg_t WHERE p <@ box '((0,0),(3,3))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 21 | 3945
+tag: SELECT 1
+
+=== #50 (line 52)
+SELECT count(*), sum(id) FROM sg_t WHERE p << point '(3,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 71 | 14148
+tag: SELECT 1
+
+=== #51 (line 53)
+SELECT count(*), sum(id) FROM sg_t WHERE p >> point '(13,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 69 | 13938
+tag: SELECT 1
+
+=== #52 (line 54)
+SELECT count(*), sum(id) FROM sg_t WHERE p <<| point '(3,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 64 | 12832
+tag: SELECT 1
+
+=== #53 (line 55)
+SELECT count(*), sum(id) FROM sg_t WHERE p |>> point '(13,15)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 63 | 13041
+tag: SELECT 1
+
+=== #54 (line 56)
+SELECT count(*), sum(id) FROM sg_t WHERE p <^ point '(3,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 64 | 12832
+tag: SELECT 1
+
+=== #55 (line 57)
+SELECT count(*), sum(id) FROM sg_t WHERE p >^ point '(13,15)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 63 | 13041
+tag: SELECT 1
+
+=== #56 (line 58)
+SELECT count(*), sum(id) FROM sg_t WHERE box '((0,0),(3,3))' @> p;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 21 | 3945
+tag: SELECT 1
+
+=== #57 (line 59)
+SELECT count(*), sum(id) FROM sg_t WHERE p IS NULL;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 2 | 803
+tag: SELECT 1
+
+=== #58 (line 60)
+SELECT count(*), sum(id) FROM sg_t WHERE b && box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 46 | 8811
+tag: SELECT 1
+
+=== #59 (line 61)
+SELECT count(*), sum(id) FROM sg_t WHERE b @> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2199
+tag: SELECT 1
+
+=== #60 (line 62)
+SELECT count(*), sum(id) FROM sg_t WHERE b <@ box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #61 (line 63)
+SELECT count(*), sum(id) FROM sg_t WHERE b << box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 92 | 18228
+tag: SELECT 1
+
+=== #62 (line 64)
+SELECT count(*), sum(id) FROM sg_t WHERE b >> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37234
+tag: SELECT 1
+
+=== #63 (line 65)
+SELECT count(*), sum(id) FROM sg_t WHERE b &< box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 154 | 30535
+tag: SELECT 1
+
+=== #64 (line 66)
+SELECT count(*), sum(id) FROM sg_t WHERE b &> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 246 | 49665
+tag: SELECT 1
+
+=== #65 (line 67)
+SELECT count(*), sum(id) FROM sg_t WHERE b <<| box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 110 | 22089
+tag: SELECT 1
+
+=== #66 (line 68)
+SELECT count(*), sum(id) FROM sg_t WHERE b |>> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 144 | 28944
+tag: SELECT 1
+
+=== #67 (line 69)
+SELECT count(*), sum(id) FROM sg_t WHERE b &<| box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37000
+tag: SELECT 1
+
+=== #68 (line 70)
+SELECT count(*), sum(id) FROM sg_t WHERE b |&> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 216 | 43200
+tag: SELECT 1
+
+=== #69 (line 71)
+SELECT count(*), sum(id) FROM sg_t WHERE b ~= box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #70 (line 72)
+SELECT count(*), sum(id) FROM sg_t WHERE y && polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 46 | 8811
+tag: SELECT 1
+
+=== #71 (line 73)
+SELECT count(*), sum(id) FROM sg_t WHERE y @> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2199
+tag: SELECT 1
+
+=== #72 (line 74)
+SELECT count(*), sum(id) FROM sg_t WHERE y <@ polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #73 (line 75)
+SELECT count(*), sum(id) FROM sg_t WHERE y << polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 92 | 18228
+tag: SELECT 1
+
+=== #74 (line 76)
+SELECT count(*), sum(id) FROM sg_t WHERE y >> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37234
+tag: SELECT 1
+
+=== #75 (line 77)
+SELECT count(*), sum(id) FROM sg_t WHERE y &< polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 154 | 30535
+tag: SELECT 1
+
+=== #76 (line 78)
+SELECT count(*), sum(id) FROM sg_t WHERE y &> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 246 | 49665
+tag: SELECT 1
+
+=== #77 (line 79)
+SELECT count(*), sum(id) FROM sg_t WHERE y <<| polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 110 | 22089
+tag: SELECT 1
+
+=== #78 (line 80)
+SELECT count(*), sum(id) FROM sg_t WHERE y |>> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 144 | 28944
+tag: SELECT 1
+
+=== #79 (line 81)
+SELECT count(*), sum(id) FROM sg_t WHERE y &<| polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37000
+tag: SELECT 1
+
+=== #80 (line 82)
+SELECT count(*), sum(id) FROM sg_t WHERE y |&> polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 216 | 43200
+tag: SELECT 1
+
+=== #81 (line 83)
+SELECT count(*), sum(id) FROM sg_t WHERE y ~= polygon '((5,5),(5,6),(6,6),(6,5))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #82 (line 84)
+SELECT id FROM sg_t WHERE p IS NOT NULL ORDER BY p <-> point '(3.1,3.2)', id LIMIT 8;
+--
+columns: id (int4 23)
+row: 3
+row: 326
+row: 156
+row: 174
+row: 155
+row: 4
+row: 327
+row: 173
+tag: SELECT 8
+
+=== #83 (line 85)
+SELECT count(*) FROM sg_t WHERE s = 'w7';
+--
+columns: count (int8 20)
+row: 8
+tag: SELECT 1
+
+=== #84 (line 86)
+SELECT count(*) FROM sg_t WHERE r && '[10,12)'::int4range;
+--
+columns: count (int8 20)
+row: 28
+tag: SELECT 1
+
+=== #85 (line 87)
+UPDATE sg_t SET s = 'zz', r = '[900,901)', p = point(100, 100) WHERE id % 50 = 0;
+--
+tag: UPDATE 8
+
+=== #86 (line 88)
+UPDATE sg_t SET s = NULL, p = NULL, b = NULL WHERE id % 71 = 0;
+--
+tag: UPDATE 5
+
+=== #87 (line 89)
+DELETE FROM sg_t WHERE id % 13 = 0;
+--
+tag: DELETE 30
+
+=== #88 (line 90)
+SELECT count(*), sum(id) FROM sg_t WHERE s = 'zz';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #89 (line 91)
+SELECT count(*), sum(id) FROM sg_t WHERE r && '[900,901)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #90 (line 92)
+SELECT count(*), sum(id) FROM sg_t WHERE p ~= point '(100,100)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #91 (line 93)
+SELECT count(*), sum(id) FROM sg_t WHERE b && box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 43 | 8172
+tag: SELECT 1
+
+=== #92 (line 94)
+REINDEX TABLE sg_t;
+--
+tag: REINDEX
+
+=== #93 (line 95)
+SELECT count(*), sum(id) FROM sg_t WHERE s = 'zz';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #94 (line 96)
+SELECT count(*), sum(id) FROM sg_t WHERE p <@ box '((99,99),(101,101))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #95 (line 97)
+DROP INDEX sg_pk;
+--
+tag: DROP INDEX
+
+=== #96 (line 98)
+SET enable_bitmapscan = off;
+--
+tag: SET
+
+=== #97 (line 99)
+EXPLAIN (COSTS OFF) SELECT * FROM sg_t WHERE s = 'w7';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using sg_s on sg_t
+row: "  Index Cond: (s = 'w7'::text)"
+tag: EXPLAIN
+
+=== #98 (line 100)
+EXPLAIN (COSTS OFF) SELECT * FROM sg_t WHERE r && '[10,12)'::int4range;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using sg_r on sg_t
+row: "  Index Cond: (r && '[10,12)'::int4range)"
+tag: EXPLAIN
+
+=== #99 (line 101)
+RESET enable_bitmapscan;
+--
+tag: RESET
+
+=== #100 (line 102)
+CREATE TABLE sg_like (LIKE sg_t INCLUDING INDEXES);
+--
+tag: CREATE TABLE
+
+=== #101 (line 103)
+SELECT indexdef FROM pg_indexes WHERE tablename = 'sg_like' ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX sg_like_a_idx ON public.sg_like USING spgist (a)
+row: CREATE INDEX sg_like_b_idx ON public.sg_like USING spgist (b)
+row: CREATE INDEX sg_like_p_idx ON public.sg_like USING spgist (p)
+row: CREATE INDEX sg_like_r_idx ON public.sg_like USING spgist (r)
+row: CREATE INDEX sg_like_s_id_idx ON public.sg_like USING spgist (s) INCLUDE (id) WITH (fillfactor='50')
+row: CREATE INDEX sg_like_v_idx ON public.sg_like USING spgist (v)
+row: CREATE INDEX sg_like_y_idx ON public.sg_like USING spgist (y)
+tag: SELECT 7
+
+=== #102 (line 104)
+CREATE INDEX sg_bad ON sg_t USING spgist (id);
+--
+ERROR 42704 data type integer has no default operator class for access method "spgist"
+
+=== #103 (line 105)
+CREATE INDEX sg_bad ON sg_t USING spgist (s, v);
+--
+ERROR 0A000 access method "spgist" does not support multicolumn indexes
+
+=== #104 (line 106)
+CREATE UNIQUE INDEX sg_bad ON sg_t USING spgist (s);
+--
+ERROR 0A000 access method "spgist" does not support unique indexes
+
+=== #105 (line 107)
+CREATE INDEX sg_bad ON sg_t USING spgist (s DESC);
+--
+ERROR 0A000 access method "spgist" does not support ASC/DESC options
+
+=== #106 (line 108)
+CREATE INDEX sg_bad ON sg_t USING spgist (s NULLS FIRST);
+--
+ERROR 0A000 access method "spgist" does not support NULLS FIRST/LAST options
+
+=== #107 (line 109)
+CREATE INDEX sg_bad ON sg_t USING spgist (s) WITH (fillfactor = 5);
+--
+ERROR 22023 value 5 out of bounds for option "fillfactor"
+
+=== #108 (line 110)
+CREATE INDEX sg_bad ON sg_t USING spgist (s) WITH (buffering = on);
+--
+ERROR 22023 unrecognized parameter "buffering"
+
+=== #109 (line 111)
+CREATE INDEX sg_bad ON sg_t USING spgist (s text_ops (siglen = 4));
+--
+ERROR 22023 operator class text_ops has no options
+
+=== #110 (line 112)
+CREATE INDEX sg_bad ON sg_t USING spgist (s quad_point_ops);
+--
+ERROR 42804 operator class "quad_point_ops" does not accept data type text
+
+=== #111 (line 113)
+CREATE INDEX sg_bad ON sg_t USING spgist (s no_such_ops);
+--
+ERROR 42704 operator class "no_such_ops" does not exist for access method "spgist"
+
+=== #112 (line 114)
+CLUSTER sg_t USING sg_s;
+--
+ERROR 0A000 cannot cluster on index "sg_s" because access method does not support clustering
+
+=== #113 (line 115)
+CREATE TABLE sg_e (r int4range, EXCLUDE USING spgist (r WITH &&));
+--
+tag: CREATE TABLE
+
+=== #114 (line 116)
+INSERT INTO sg_e VALUES ('[1,5)'), ('[5,9)'), (NULL);
+--
+tag: INSERT 0 3
+
+=== #115 (line 117)
+INSERT INTO sg_e VALUES ('[4,6)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "sg_e_r_excl"
+
+=== #116 (line 118)
+CREATE TABLE sg_e2 (p point, EXCLUDE USING spgist (p WITH ~=));
+--
+tag: CREATE TABLE
+
+=== #117 (line 119)
+INSERT INTO sg_e2 VALUES ('(1,1)'), ('(3,3)');
+--
+tag: INSERT 0 2
+
+=== #118 (line 120)
+INSERT INTO sg_e2 VALUES ('(1,1)');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "sg_e2_p_excl"
+
+=== #119 (line 121)
+CREATE TABLE sg_e3 (s text, a inet, EXCLUDE USING spgist (s WITH =), EXCLUDE USING spgist (a WITH &&));
+--
+tag: CREATE TABLE
+
+=== #120 (line 122)
+INSERT INTO sg_e3 VALUES ('a', '10.0.0.0/24'), ('b', '10.0.1.1');
+--
+tag: INSERT 0 2
+
+=== #121 (line 123)
+INSERT INTO sg_e3 VALUES ('a', '10.0.2.1');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "sg_e3_s_excl"
+
+=== #122 (line 124)
+INSERT INTO sg_e3 VALUES ('c', '10.0.0.7');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "sg_e3_a_excl"
+
+=== #123 (line 125)
+SELECT conname, conexclop, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN ('sg_e'::regclass,'sg_e2'::regclass,'sg_e3'::regclass) ORDER BY 1;
+--
+columns: conname (name 19) | conexclop (? 1028) | pg_get_constraintdef (text 25)
+row: sg_e2_p_excl | {510} | EXCLUDE USING spgist (p WITH ~=)
+row: sg_e3_a_excl | {3552} | EXCLUDE USING spgist (a WITH &&)
+row: sg_e3_s_excl | {98} | EXCLUDE USING spgist (s WITH =)
+row: sg_e_r_excl | {3888} | EXCLUDE USING spgist (r WITH &&)
+tag: SELECT 4
+
+=== #124 (line 126)
+CREATE TABLE sg_x (b box, EXCLUDE USING spgist (b WITH <<));
+--
+ERROR 42809 operator <<(box,box) is not commutative
+
+=== #125 (line 127)
+CREATE TABLE sg_x (p point, EXCLUDE USING spgist (p WITH &&));
+--
+ERROR 42883 operator does not exist: point && point
+
+=== #126 (line 128)
+CREATE TABLE sg_p (id int, s text) PARTITION BY RANGE (id);
+--
+tag: CREATE TABLE
+
+=== #127 (line 129)
+CREATE TABLE sg_p1 PARTITION OF sg_p FOR VALUES FROM (0) TO (100);
+--
+tag: CREATE TABLE
+
+=== #128 (line 130)
+CREATE INDEX sg_p_s ON sg_p USING spgist (s);
+--
+tag: CREATE INDEX
+
+=== #129 (line 131)
+CREATE TABLE sg_p2 PARTITION OF sg_p FOR VALUES FROM (100) TO (200);
+--
+tag: CREATE TABLE
+
+=== #130 (line 132)
+INSERT INTO sg_p SELECT g, 'k' || (g % 9) FROM generate_series(0, 199) g;
+--
+tag: INSERT 0 200
+
+=== #131 (line 133)
+SELECT indexdef FROM pg_indexes WHERE tablename IN ('sg_p','sg_p1','sg_p2') ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX sg_p1_s_idx ON public.sg_p1 USING spgist (s)
+row: CREATE INDEX sg_p2_s_idx ON public.sg_p2 USING spgist (s)
+row: CREATE INDEX sg_p_s ON ONLY public.sg_p USING spgist (s)
+tag: SELECT 3
+
+=== #132 (line 134)
+SELECT count(*), sum(id) FROM sg_p WHERE s = 'k4';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 22 | 2167
+tag: SELECT 1
+
+=== #133 (line 136)
+-- setup
+DROP TABLE sg_t, sg_like, sg_p, sg_e, sg_e2, sg_e3;
+--
+(setup: output not checked)

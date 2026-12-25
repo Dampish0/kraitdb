@@ -294,7 +294,8 @@ impl<'a> Path<'a> {
         // Like PostgreSQL, an access method index serving a term beats a
         // btree path that only bounds a range and provides no order.
         if !best_eq && !best.ordered {
-            if let Some((index,probe,used)) = methods::probe(engine,table,&tests) {
+            // BRIN, as PostgreSQL plans it, gives way to any btree path.
+            if let Some((index,probe,used)) = methods::probe(engine,table,&tests).filter(|p| best.index.is_none() || !methods::brin(p.0)) {
                 return Path { index: Some(index), used, probe: Some(probe), ..Path::default() };
             }
         }

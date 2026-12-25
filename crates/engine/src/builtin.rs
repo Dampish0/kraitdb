@@ -97,6 +97,8 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_event_trigger_table_rewrite_reason",0) => Int4,
         ("pg_get_statisticsobjdef"|"pg_get_statisticsobjdef_columns"|"pg_get_statisticsobjdef_expressions",1) => Text,
         ("pg_statistics_obj_is_visible",1) => Bool,
+        ("brin_summarize_new_values",1) | ("brin_summarize_range",2) => Int4,
+        ("brin_desummarize_range",2) => Text,
         ("ssl_is_used",0) => Bool,
         ("pg_backend_pid"|"inet_server_port",0) | ("pg_relation_is_updatable",2) => Int4,
         ("pg_postmaster_start_time",0) => Timestamptz,
@@ -492,6 +494,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_table_is_visible" => db.relation(oid).map_or(N,|_| B(db.visible(oid))),
         "pg_get_statisticsobjdef"|"pg_get_statisticsobjdef_columns"|"pg_get_statisticsobjdef_expressions" => db.statistics_text(name,oid),
         "pg_statistics_obj_is_visible" => db.statistics_visible(oid),
+        "brin_summarize_new_values"|"brin_summarize_range"|"brin_desummarize_range" => db.brin_call(name,a)?,
         "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.objects.types.get(&oid).is_some_and(|t| db.type_visible(oid,&t.name))),
         // The array types of named and relation row types.
         "pg_type_is_visible" if db.objects.types.contains_key(&oid.wrapping_sub(1)) => B(db.objects.types.get(&oid.wrapping_sub(1))

@@ -118,7 +118,8 @@ sequentially.
   [text search](search.md) dictionary, so `'unaccent'::regdictionary` fails.
 - A levenshtein distance over `levenshtein_less_equal`'s bound comes back as
   the bound plus one.
-- pg_trgm has no `gist_trgm_ops` (`0A000`), so no index orders by distance.
+- `gist_trgm_ops` narrows as `gin_trgm_ops` does, and no index orders by
+  distance. It has no `pg_amop` or `pg_amproc` rows.
   `~` and `~*` are not served by the index. The `*_op` functions behind the
   operators are not callable by name. The three thresholds are listed in
   `pg_settings` before the extension is used.
