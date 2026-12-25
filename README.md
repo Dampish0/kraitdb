@@ -124,9 +124,9 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 | Suite | Result on `main` |
 |---|---|
 | [Compatibility corpus](docs/compat.md) | 3,911 of 3,919 statements match |
-| [End-to-end SQL](tests/e2e) | 19,528 of 19,528 statements pass, including documented deviations |
-| Wire protocol | 216 of 216 transcripts pass |
-| [Isolation](tests/isolation) | 655 of 655 concurrent schedules match |
+| [End-to-end SQL](tests/e2e) | 21,144 of 21,144 statements pass, including documented deviations |
+| Wire protocol | 219 of 219 transcripts pass |
+| [Isolation](tests/isolation) | 771 of 771 concurrent schedules match |
 
 The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
 
@@ -157,6 +157,14 @@ Today each connection has its own thread and queries run one row at a time. The 
 Rattle is Anthropic's Rust-like language with formal verification. Every rattleDB release build is proved free of undefined behavior, such as out-of-bounds access, use-after-free and data races.
 
 For two small pieces the build also proves what they compute: the CRC32C checksum matches its textbook definition for every input, and the row address at the end of a B-tree key decodes to what was encoded. [Functional proofs](docs/proofs.md) states each claim and what it leaves out.
+
+The checksum's contract, from [`castagnoli.rt`](crates/crc32c/src/castagnoli.rt), says that the table-driven code returns what the [bit-at-a-time definition](crates/crc32c/specs/Lib.antt) returns. `#[total]` adds that it always ends and never panics:
+
+```rust
+#[total]
+pub fn extend(crc: u32, data: &[u8]) -> u32
+    ensures { result ≡ specs.extend crc data.now }
+```
 
 The proofs don't yet show that queries return correct results or that recovery never loses a commit. Tests against PostgreSQL and repeated crash runs check those today, and proofs of the larger parts are a [later milestone](#roadmap).
 
