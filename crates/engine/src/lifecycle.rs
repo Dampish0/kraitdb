@@ -17,7 +17,7 @@ impl Engine {
     pub fn with_logins(store:Store,replication:Option<std::sync::Arc<repl::Node>>,reserved:BTreeSet<String>) -> Result<Engine,SqlError> {
         let tx = store.begin()?;
         let (tables, spaces, objects) = definition::load(&tx, None)?;
-        let mut engine = Engine { temporary: Temporary::default(),returned: RefCell::default(),engine_checks: RefCell::default(),edits: 0,reading: Default::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),cleared: std::cell::Cell::new(false),path: RefCell::default(),
+        let mut engine = Engine { temporary: Temporary::default(),returned: RefCell::default(),engine_checks: RefCell::default(),edits: 0,reading: Default::default(),view_depth: std::cell::Cell::new(0),tallies: Default::default(),view_role: std::cell::Cell::new(None),cleared: std::cell::Cell::new(false),path: RefCell::default(),
             defining_view: std::cell::Cell::new(false),failed_build: None,bindings: RefCell::new(None),literals: RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), zone_memo: std::sync::Mutex::new(None), replication, reserved, admin: false, changed_catalog:false, counters: counters::Counters::default(),
             tables: tables.into(), spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),

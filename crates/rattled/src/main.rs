@@ -402,7 +402,7 @@ fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
 
 fn fatal_detail(stream: &mut TcpStream, code: &str, message: &str, detail: &str) -> io::Result<()> {
     let mut out = Vec::new();
-    wire::put_error(&mut out, &wire::Notice { severity: "FATAL", code, message, detail: Some(detail), hint: None, position: None });
+    wire::put_error(&mut out, &wire::Notice { severity: "FATAL", code, message, detail: Some(detail), hint: None, position: None, object: Default::default() });
     stream.write_all(&out)
 }
 
@@ -670,6 +670,9 @@ fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::N
             Some("You might be able to move the set-returning function into a LATERAL FROM item.")
         } else { None },
         position: error.position.map(|offset| session::character_position(text, offset)),
+        object: error.object.as_deref().map_or_else(Default::default, |o| wire::Objects {
+            schema: &o.schema, table: &o.table, column: &o.column, datatype: &o.datatype, constraint: &o.constraint, routine: &o.routine,
+        }),
     }
 }
 

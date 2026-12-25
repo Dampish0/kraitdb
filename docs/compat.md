@@ -193,6 +193,12 @@ Known differences, kept out of those files:
 | `stxkeys` and `pg_ndistinct` numbers after `DROP COLUMN` | keep the columns' numbers | follow the columns' new places, as all `attnum`s here |
 | A text, `bytea` or json value over 1,073,741,823 bytes | mostly XX000 "invalid memory alloc request size", 54000 in some functions | 54000 always |
 
+Error fields, type names, parameter types and these catalog rows are compared
+with PostgreSQL in `error_fields`, `reg_types`, `orm_catalog` and the protocol
+transcripts. Known differences: `timestamp(9)` is cut to 6 without the warning,
+`generic_plans` counts only statements without parameters, and EXPLAIN of a set
+operation has no `Subquery Scan` nodes.
+
 ## Two-phase commit
 
 [`PREPARE TRANSACTION`](mvcc.md#two-phase-commit), `COMMIT PREPARED` and

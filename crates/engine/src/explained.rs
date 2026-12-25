@@ -56,7 +56,7 @@ impl Engine {
         if blank { self.params = Some(params::Parameters::new(Vec::new(), Vec::new())); }
         let lines = self.analyze(&e.statement).and_then(|_| self.plan_lines(&e.statement));
         if blank { self.params = None; }
-        let lines = lines?;
+        let mut lines = lines?;
         let planning = started.elapsed();
         let mut notices = Vec::new();
         let mut run = None;
@@ -65,8 +65,18 @@ impl Engine {
                 return Err(SqlError::new("0A000", "EXPLAIN ANALYZE of a statement that creates a table is not supported".to_string()));
             }
             let started = Instant::now();
-            let result = self.run_statement(acting(&e.statement))?;
-            run = Some(Run { rows: result.rows.len(), time: started.elapsed() });
+            if let Ok(mut tallies) = self.tallies.try_borrow_mut() { *tallies = Some(Default::default()); }
+            let result = self.run_statement(acting(&e.statement));
+            let time = started.elapsed();
+            // The same plan again, now with what its arms returned.
+            let again = match (&result,&e.statement) {
+                (Ok(_),Statement::Select(_)) => Some(self.plan_lines(&e.statement)),
+                _ => None,
+            };
+            if let Ok(mut tallies) = self.tallies.try_borrow_mut() { *tallies = None; }
+            let result = result?;
+            if let Some(again) = again { lines = again?; }
+            run = Some(Run { rows: result.rows.len(), time });
             notices = result.notices;
         }
         let mut result = QueryResult::command("EXPLAIN".to_string());

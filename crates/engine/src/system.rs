@@ -59,7 +59,7 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                 let ty = match int(wire) {
                     24 if !matches!(name,"typinput"|"typoutput"|"amhandler"|"amproc") => Type::Int8,
                     22 => Type::Array(21),
-                    30 | 1028 => Type::Array(20),
+                    30 | 1028 | 2211 => Type::Array(20),
                     1002 | 1003 | 1009 | 1034 => Type::Array(25),
                     _ => parameter_type(int(wire)).unwrap_or(Type::Text),
                 };
@@ -410,6 +410,14 @@ impl Engine {
             "pg_cursors" => for c in self.temporary.cursors.list() {
                 rows.push(&[("name",text(&c.name)),("statement",text(&c.statement)),("is_holdable",B(c.hold)),
                     ("is_binary",B(c.binary)),("is_scrollable",B(c.scroll)),("creation_time",stamp(c.created))]);
+            }
+            "pg_prepared_statements" => for (statement_name,p) in self.temporary.statements.list() {
+                let types = |all: &[u32]| types::arrays::vector(Type::Int8,all.iter().map(|&t| Value::Int8(i64::from(t))).collect());
+                let (generic,custom) = p.plans();
+                rows.push(&[("name",text(&statement_name)),("statement",text(&p.statement)),("prepare_time",stamp(p.prepared)),
+                    ("parameter_types",types(&p.parameters)?),
+                    ("result_types",match &p.results { Some(all) => types(all)?, None => N }),
+                    ("from_sql",B(p.from_sql)),("generic_plans",Value::Int8(generic)),("custom_plans",Value::Int8(custom))]);
             }
             "pg_settings" => for (s,setting,reset,source) in self.settings.listed() {
                 let some = |t: &str| if t.is_empty() { N } else { text(t) };

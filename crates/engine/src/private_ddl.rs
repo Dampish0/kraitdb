@@ -173,7 +173,7 @@ impl Engine {
     }
 
     /// Whether the open transaction itself made this permanent table.
-    fn made(&self, table: &Table) -> bool {
+    pub(super) fn made(&self, table: &Table) -> bool {
         table.schema != temporary::TEMP && self.made_here(table.oid)
     }
 

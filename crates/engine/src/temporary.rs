@@ -22,6 +22,8 @@ pub struct Temporary {
     pub(super) referenced: std::cell::Cell<bool>,
     /// Open cursors, which travel with the session like temporary objects.
     pub(super) cursors: cursors::Cursors,
+    /// The session's named prepared statements.
+    pub(super) statements: prepared_list::PreparedList,
     /// Listened channels, pending notifications and advisory locks.
     pub(super) signals: signals::Signals,
     /// Open large object descriptors.
@@ -35,6 +37,7 @@ impl Temporary {
     /// that it has to run `DISCARD TEMP`.
     pub fn referenced(&self) -> bool { self.referenced.get() }
     pub fn cursors(&self) -> cursors::Cursors { self.cursors.clone() }
+    pub fn statements(&self) -> prepared_list::PreparedList { self.statements.clone() }
     pub fn signals(&self) -> signals::Signals { self.signals.clone() }
 }
 

@@ -55,6 +55,8 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
         "pg_event_trigger_table_rewrite_oid" => (26,4),
         "pg_get_statisticsobjdef_expressions" => (1009,-1),
         "pg_partition_root" => (2205,4),
+        "cast_int2vector" => (22,-1),
+        "cast_oidvector" => (30,-1),
         _ => {
             let oid = cast_alias(name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_"))?)?.1;
             (oid,if oid == 2204 { 4 } else { builtin_domains::size(oid) })
@@ -84,6 +86,7 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_stat_reset"|"pg_stat_clear_snapshot"|"pg_stat_force_next_flush",0) | ("pg_stat_reset_single_table_counters"|"pg_stat_reset_shared",1) => Text,
         ("pg_stat_statements_reset",0..=4) => Timestamptz,
         ("pg_my_temp_schema",0) => Int8,
+        ("to_regtypemod",1) => Int4,
         ("pg_event_trigger_table_rewrite_oid",0) => Int8,
         ("pg_event_trigger_table_rewrite_reason",0) => Int4,
         ("pg_get_statisticsobjdef"|"pg_get_statisticsobjdef_columns"|"pg_get_statisticsobjdef_expressions",1) => Text,
@@ -141,7 +144,7 @@ pub(crate) fn object(s: &str) -> Option<QualifiedName> {
     Some(QualifiedName { schema,name: name.clone(),position: 0 })
 }
 
-fn type_oid(s: &str) -> Option<u32> {
+pub(super) fn type_oid(s: &str) -> Option<u32> {
     let lower = s.trim().to_ascii_lowercase();
     let name = lower.strip_prefix("pg_catalog.").unwrap_or(&lower);
     let name = match name { "char" if !lower.starts_with("pg_catalog.") => "bpchar", "int" => "int4", "int[]" => "_int4", "decimal" => "numeric", "float" => "float8", _ => name };
@@ -217,11 +220,9 @@ impl Engine {
     /// to_regclass expressions retain PostgreSQL's runtime lookup.
     pub(super) fn literal_oid(&self,kind:&str,raw:&str,pos:usize) -> Result<u32,SqlError> {
         self.reg_oid(kind,raw).ok_or_else(|| {
-            let (code,label)=match kind {
-                "regprocedure"=>("42883","function"),"regrole"=>("42704","role"),"regtype"=>("42704","type"),"regnamespace"=>("3F000","schema"),
-                "regproc"=>("42883","function"),_=>("42P01","relation"),
-            };
-            SqlError::at(code,format!("{} \"{}\" does not exist",label,raw),pos)
+            let mut e = self.unfound(cast_alias(kind).map_or(2205,|t| t.1),raw);
+            e.position = Some(pos);
+            e
         })
     }
 
@@ -246,30 +247,7 @@ impl Engine {
             let name = match n.schema { Some(schema) => format!("{}\0{}",schema,n.name), None => n.name };
             return self.collation_oid(&name).ok();
         }
-        if kind == "regtype" && self.extension_installed("hstore") {
-            let lower = s.trim().to_ascii_lowercase();
-            match lower.strip_prefix("public.").unwrap_or(&lower) {
-                "hstore" => return Some(Type::Hstore.oid()),
-                "hstore[]" | "_hstore" => return Some(Type::Hstore.array().oid()),
-                _ => {}
-            }
-        }
-        if kind == "regtype" && self.extension_installed("citext") {
-            let lower = s.trim().to_ascii_lowercase();
-            match lower.strip_prefix("public.").unwrap_or(&lower) {
-                "citext" => return Some(Type::Citext.oid()),
-                "citext[]" | "_citext" => return Some(Type::Citext.array().oid()),
-                _ => {}
-            }
-        }
-        // A quoted name keeps its case, and its dots are part of it.
-        if kind == "regtype" && s.contains('"') {
-            let (inner,array) = s.trim().strip_suffix("[]").map_or((s,false),|t| (t,true));
-            let n = object(inner)?;
-            let name = match &n.schema { Some(s) => format!("{}.{}",s,n.name), None => n.name };
-            return type_oid(&name).or_else(|| self.named(&name).map(|(id,_)| id.saturating_add(u32::from(array))));
-        }
-        if kind == "regtype" { return type_oid(s).or_else(|| self.named(s).map(|(id,_)| id.saturating_add(u32::from(s.ends_with("[]"))))); }
+        if kind == "regtype" { return self.type_expression(s).ok().flatten().map(|t| t.0); }
         if kind == "regprocedure" { return self.procedure_oid(s); }
         let n = object(s)?;
         match kind {
@@ -413,8 +391,13 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
     if let Some(kind) = name.strip_prefix("regout_") {
         return db.builtin_names(kind.parse().unwrap_or(0),v);
     }
+    if let Some(wire) = name.strip_prefix("cast_").and_then(vectors::wire_of) { return db.vector_value(wire,v); }
     if let Some((id,array)) = name.strip_prefix("cast_").and_then(builtin_domains::lookup) {
         return db.builtin_value(id,array,v);
+    }
+    if matches!(name,"to_regtype"|"to_regtypemod") {
+        if s.trim().is_empty() { return Ok(N); }
+        return Ok(db.type_expression(&s)?.map_or(N,|(id,modifier)| if name == "to_regtype" { L(i64::from(id)) } else { I(modifier) }));
     }
     if let Some(kind) = name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_").filter(|k| k.starts_with("reg"))) {
         if let Some(id) = db.reg_oid(kind,&s) { return Ok(L(i64::from(id))); }
@@ -502,6 +485,10 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         // The array types of named and relation row types.
         "pg_type_is_visible" if db.objects.types.contains_key(&oid.wrapping_sub(1)) => B(db.objects.types.get(&oid.wrapping_sub(1))
             .is_some_and(|t| db.type_visible(oid.wrapping_sub(1),&t.name))),
+        // The row type of a table or view, and its array type.
+        "pg_type_is_visible" if db.tables.of(oid).is_some() && oid >= 16384 => B(db.visible(oid)),
+        "pg_type_is_visible" if oid & 0x4000_0000 != 0 && db.tables.of(oid & !0x4000_0000).is_some() =>
+            B(db.visible(oid & !0x4000_0000)),
         "pg_type_is_visible" => fields(metadata::TYPES,oid).or_else(|| fields(metadata::COMPOSITES,oid)).map_or(N,|_| B(true)),
         "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),
         "pg_function_is_visible" => system::proc_line(oid).map_or(N,|_| B(true)),

@@ -131,6 +131,10 @@ it are refused (42P17).
 
 ## Object identifier types
 
+`regtype` input, `to_regtype` and `to_regtypemod` read a type as SQL writes
+it: `character varying(10)`, `decimal[]`, `timestamp(3) with time zone`. A
+value cast to `oid`, `int4` or `int8` gives its number.
+
 `oid`, `name`, `regclass`, `regtype`, `regproc`, `regprocedure`, `regrole`,
 `regnamespace`, `regcollation`, `oid[]` and `name[]` (and the other arrays of these) work as
 types of columns, function arguments and results, PL/pgSQL variables and

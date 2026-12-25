@@ -11,23 +11,61 @@ pub struct SqlError {
     pub context: Option<String>,
     /// A user-supplied SQLSTATE in RAISE need not be a built-in code.
     /// Object names are captured before an exception rolls back its catalog.
-    pub constraint: Option<(String,String,String)>,
+    /// Boxed: most errors name no object, and errors are copied often.
+    pub object: Option<Box<ErrorObject>>,
     pub custom_code: Option<String>,
 }
 
+/// The objects that an error names: the wire fields `s`, `t`, `c`, `d` and
+/// `n`, and `R`, which drivers read for the one error where its value tells
+/// them what to do. An empty string is a field that is not sent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ErrorObject {
+    pub schema: String,
+    pub table: String,
+    pub column: String,
+    pub datatype: String,
+    pub constraint: String,
+    pub routine: String,
+}
+
 impl SqlError {
+    /// The named objects, to fill in.
+    pub fn object_mut(&mut self) -> &mut ErrorObject { self.object.get_or_insert_with(Default::default) }
+
     pub fn state(&self) -> &str { self.custom_code.as_deref().unwrap_or(self.code) }
 
     pub fn new(code: &'static str, message: String) -> SqlError {
-        SqlError { code, message, constraint: None, position: None, detail: None, hint: None, context: None, custom_code: None }
+        SqlError { code, message, object: None, position: None, detail: None, hint: None, context: None, custom_code: None }
     }
 
     pub fn at(code: &'static str, message: String, position: usize) -> SqlError {
-        SqlError { code, message, constraint: None, position: Some(position), detail: None, hint: None, context: None, custom_code: None }
+        SqlError { code, message, object: None, position: Some(position), detail: None, hint: None, context: None, custom_code: None }
     }
 
     pub fn with_constraint(mut self, schema:&str, table:&str, constraint:&str) -> Self {
-        self.constraint = Some((schema.to_string(),table.to_string(),constraint.to_string()));
+        let object = self.object_mut();
+        object.schema = schema.to_string();
+        object.table = table.to_string();
+        object.constraint = constraint.to_string();
+        self
+    }
+
+    /// Names the column of a table that the error is about.
+    pub fn with_column(mut self, schema:&str, table:&str, column:&str) -> Self {
+        let object = self.object_mut();
+        object.schema = schema.to_string();
+        object.table = table.to_string();
+        object.column = column.to_string();
+        self
+    }
+
+    /// Names a type, and the constraint of it that failed if there is one.
+    pub fn with_datatype(mut self, schema:&str, datatype:&str, constraint:&str) -> Self {
+        let object = self.object_mut();
+        object.schema = schema.to_string();
+        object.datatype = datatype.to_string();
+        object.constraint = constraint.to_string();
         self
     }
 

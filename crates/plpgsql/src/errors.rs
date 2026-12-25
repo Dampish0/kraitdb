@@ -85,9 +85,11 @@ impl<S: Spi> Frame<'_, S> {
         Ok(match key {
             "returned_sqlstate" => e.state().to_string(),
             "message_text" => e.message.clone(),
-            "schema_name" => e.constraint.as_ref().map(|x| x.0.clone()).unwrap_or_default(),
-            "table_name" => e.constraint.as_ref().map(|x| x.1.clone()).unwrap_or_default(),
-            "constraint_name" => e.constraint.as_ref().map(|x| x.2.clone()).unwrap_or_default(),
+            "schema_name" => e.object.as_ref().map(|o| o.schema.clone()).unwrap_or_default(),
+            "table_name" => e.object.as_ref().map(|o| o.table.clone()).unwrap_or_default(),
+            "constraint_name" => e.object.as_ref().map(|o| o.constraint.clone()).unwrap_or_default(),
+            "column_name" => e.object.as_ref().map(|o| o.column.clone()).unwrap_or_default(),
+            "pg_datatype_name" => e.object.as_ref().map(|o| o.datatype.clone()).unwrap_or_default(),
             "pg_exception_detail" => e.detail.clone().unwrap_or_default(),
             "pg_exception_hint" => e.hint.clone().unwrap_or_default(),
             "pg_exception_context" => e.context.clone().unwrap_or_default(),
@@ -136,11 +138,11 @@ impl<S: Spi> Frame<'_, S> {
                     "errcode" => e.custom_code = Some(code(&s).to_string()),
                     "detail" => e.detail = Some(s),
                     "hint" => e.hint = Some(s),
-                    "schema" => e.constraint.get_or_insert_with(Default::default).0 = s,
-                    "table" => e.constraint.get_or_insert_with(Default::default).1 = s,
-                    "constraint" => e.constraint.get_or_insert_with(Default::default).2 = s,
-                    // An error carries no column or data type here.
-                    "column" | "datatype" => {}
+                    "schema" => e.object_mut().schema = s,
+                    "table" => e.object_mut().table = s,
+                    "constraint" => e.object_mut().constraint = s,
+                    "column" => e.object_mut().column = s,
+                    "datatype" => e.object_mut().datatype = s,
                     _ => return Err(p.bad()),
                 }
                 if !p.eat(",") { break; }

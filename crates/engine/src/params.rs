@@ -107,7 +107,7 @@ impl Schema {
 impl Engine {
     /// Publish at DDL commit. No row or index contents enter this snapshot.
     pub fn schema(&self) -> Schema {
-        Schema(Engine { temporary: Temporary::default(),returned: RefCell::default(),engine_checks: RefCell::default(),edits: 0,reading: Default::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),cleared: std::cell::Cell::new(false),path: RefCell::default(),
+        Schema(Engine { temporary: Temporary::default(),returned: RefCell::default(),engine_checks: RefCell::default(),edits: 0,reading: Default::default(),view_depth: std::cell::Cell::new(0),tallies: Default::default(),view_role: std::cell::Cell::new(None),cleared: std::cell::Cell::new(false),path: RefCell::default(),
             defining_view: std::cell::Cell::new(false),failed_build: None,bindings: RefCell::new(None),literals:RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: Mutex::new(regex::Cache::new(32)), zone_memo: Mutex::new(None),
@@ -302,6 +302,10 @@ impl Engine {
                 if current_of::named(&s.filter).is_some() { self.bind_delete(&sql::Delete { filter:None,..s.clone() })?; }
                 else { self.bind_delete(s)?; }
                 return Ok(self.returning(&s.table, &s.from, &s.returning)?.map(|p| self.result_columns(&p)));
+            }
+            Statement::Update(s) if crate::sets_convalidated(s) => {
+                self.bind_convalidated(self.lookup(&s.table.name)?,s)?;
+                return Ok(None);
             }
             Statement::Update(s) => {
                 if let Some(rel) = self.ruled(&s.table.name,crate::rules::UPDATE)? {

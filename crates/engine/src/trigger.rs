@@ -107,10 +107,7 @@ fn refused(table:&Table, t:&Trigger, row:&str, column:Option<&str>) -> Option<Sq
 }
 
 impl Engine {
-    fn unique_schema(&self, schema:u32, mut error:SqlError) -> SqlError {
-        if let Some((s,_,_)) = &mut error.constraint { *s = self.space_name(schema).to_string(); }
-        error
-    }
+
 
     pub(super) fn trigger_table(&self, oid: u32) -> Result<&Table,SqlError> {
         self.tables.of(oid).ok_or_else(no_transaction)
@@ -727,7 +724,6 @@ impl Events {
     /// Keep a single ordered AFTER ROW queue for both actions of an upsert.
     fn apply(&mut self, db: &mut Engine, tid: Option<store::Tid>, old: Option<Row>, new: Option<Row>,
         source: &[Value], update: Option<&Events>) -> Result<Option<store::Tid>,SqlError> {
-        let schema = db.tables.get(&self.table).ok_or_else(no_transaction)?.schema;
         let visible = update.map_or(&self.visible,|u| &u.visible);
         // RETURNING may name system columns; a removed row's `xmin` is read first.
         let system = self.projection.as_ref().map_or(0,|p| p.system_columns());
@@ -742,8 +738,8 @@ impl Events {
             let tx = slot.as_mut().ok_or_else(no_transaction)?;
             table.reserve_keys(tx,db,before.as_ref(),after.as_ref())?;
             let live = match (tid,&before,&after) {
-                (None,None,Some(row)) => Some(table.insert(tx,db,row,visible).map_err(|e| db.unique_schema(schema,e))?),
-                (Some(id),Some(prev),Some(row)) => Some(table.update(tx,db,id,prev,row,visible).map_err(|e| db.unique_schema(schema,e))?),
+                (None,None,Some(row)) => Some(table.insert(tx,db,row,visible)?),
+                (Some(id),Some(prev),Some(row)) => Some(table.update(tx,db,id,prev,row,visible)?),
                 (Some(id),Some(prev),None) => {
                     if system != 0 { removed = Some(tx.stamp(table.oid,id)?); }
                     table.delete(tx,db,id,prev)?;

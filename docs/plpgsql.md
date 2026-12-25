@@ -149,10 +149,11 @@ function in the first form and a function over a column in the second.
 * PERFORM, SELECT INTO [STRICT], DML RETURNING INTO, EXECUTE with
   INTO and USING, FOUND and GET DIAGNOSTICS ROW_COUNT.
 * RAISE with levels, percent placeholders, SQLSTATE, named conditions
-  and USING MESSAGE, ERRCODE, DETAIL, HINT, CONSTRAINT, TABLE and SCHEMA
-  (COLUMN and DATATYPE are accepted and dropped). ASSERT and NULL statements.
+  and USING MESSAGE, ERRCODE, DETAIL, HINT, CONSTRAINT, TABLE, SCHEMA,
+  COLUMN and DATATYPE. ASSERT and NULL statements.
 * Nested EXCEPTION blocks with OR, OTHERS, SQLSTATE, SQLERRM and
-  GET STACKED DIAGNOSTICS for the state, message, detail, hint, context and constraint, table and schema names.
+  GET STACKED DIAGNOSTICS for the state, message, detail, hint, context and constraint, table, schema, column and
+  data type names.
 
 ## Cursors
 

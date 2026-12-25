@@ -46,6 +46,12 @@ mod literals;
 mod named;
 mod rows;
 mod record_call;
+mod regtype;
+mod convalidated;
+mod statements;
+pub use prepared_list::{PreparedList, PreparedRow};
+mod vectors;
+pub use convalidated::sets_convalidated;
 mod builtin_names;
 mod table_map;
 mod temporary;
@@ -127,7 +133,7 @@ mod cursors;
 pub use cursors::Cursors;
 mod signals;
 pub use signals::Signals;
-mod statements;
+mod prepared_list;
 mod functions;
 mod scalar;
 mod search;
@@ -239,6 +245,8 @@ pub struct Engine {
     /// Which commits the statements of the routine that runs here see.
     reading: advance::Reading,
     view_depth: std::cell::Cell<usize>,
+    /// While EXPLAIN ANALYZE runs: the rows that each arm of a set operation returned.
+    tallies: std::cell::RefCell<Option<std::collections::BTreeMap<(usize,usize),usize>>>,
     view_role: std::cell::Cell<Option<u32>>,
     /// The right to read what is being planned was checked before.
     cleared: std::cell::Cell<bool>,

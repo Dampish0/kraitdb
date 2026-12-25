@@ -7,6 +7,8 @@ use super::*;
 /// key, in contrast, must be readable in its entirety.
 #[derive(Default,Clone)]
 pub(crate) struct Visibility {
+    /// The table's schema, for the errors that name it.
+    pub(crate) schema: String,
     pub(crate) all: bool,
     pub(crate) readable: BTreeSet<usize>,
     pub(crate) written: BTreeSet<usize>,
@@ -14,8 +16,8 @@ pub(crate) struct Visibility {
 
 impl Engine {
     pub(crate) fn visibility(&self,t:&Table,written:&[String]) -> Visibility {
-        if self.protected(t) { return Visibility::default(); }
-        let mut v=Visibility::default();
+        let mut v=Visibility { schema: self.space_name(t.schema).to_string(), ..Visibility::default() };
+        if self.protected(t) { return v; }
         v.all=self.allowed(self.uid(),t.oid,"table","select","",false);
         if !v.all {
             for (i,c) in t.columns.iter().enumerate() {
@@ -63,7 +65,7 @@ pub(crate) fn check_row(table: &Table, mut row: Row, visible:&Visibility) -> Res
                     "null value in column \"{}\" of relation \"{}\" violates not-null constraint",
                     column.name, table.name
                 ),
-            ),table,&row));
+            ).with_column(&visible.schema,&table.name,&column.name),table,&row));
         }
     }
     Ok(row)

@@ -282,7 +282,7 @@ impl Engine {
                     } else { format!("column \"{}\" is in a primary key",id.name) }));
                 }
                 if *set && table.scan(&self.tx()?,self.cancel.as_deref())?.iter().any(|(_,row)| row.get(i).map_or(true,Value::is_null)) {
-                    return Err(table.contains_null(&id.name));
+                    return Err(self.contains_null(&table,&id.name));
                 }
                 table.columns.get_mut(i).ok_or_else(no_transaction)?.not_null = *set;
             }
@@ -495,7 +495,7 @@ impl Engine {
         for (tid, mut row) in rows {
             self.check_cancel()?;
             let value = eval(&Execution::new(self), &default, &[], &[])?;
-            if plain && value.is_null() && required { return Err(table.contains_null(&name)); }
+            if plain && value.is_null() && required { return Err(self.contains_null(table,&name)); }
             row.push(value);
             table.generate(self,&mut row)?;
             let row = check_row(table, row,&self.visibility(table,&[]))?;
@@ -523,10 +523,6 @@ impl Table {
     pub(super) fn required_column(&self, name: &str) -> Result<usize, SqlError> {
         self.column_index(name).ok_or_else(|| SqlError::new(codes::UNDEFINED_COLUMN,
             format!("column \"{}\" of relation \"{}\" does not exist", name, self.name)))
-    }
-
-    pub fn contains_null(&self, name: &str) -> SqlError {
-        SqlError::new(codes::NOT_NULL_VIOLATION, format!("column \"{}\" of relation \"{}\" contains null values", name, self.name))
     }
 
     pub(super) fn add_key(&mut self, name: Option<String>, columns: &[sql::Ident], at: usize) -> Result<(), SqlError> {
@@ -709,5 +705,13 @@ pub(super) fn rename_columns(expressions: Vec<&mut sql::Expr>, old: &str, new: &
             } else if name==old { *name = new.to_string(); }
         }
         views::children(e,&mut pending,&mut Vec::new());
+    }
+}
+
+impl Engine {
+    /// An existing row holds a NULL where a column may no longer have one.
+    pub(super) fn contains_null(&self, table: &Table, column: &str) -> SqlError {
+        SqlError::new(codes::NOT_NULL_VIOLATION, format!("column \"{}\" of relation \"{}\" contains null values", column, table.name))
+            .with_column(self.space_name(table.schema), &table.name, column)
     }
 }

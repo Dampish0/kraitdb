@@ -762,19 +762,35 @@ impl Engine {
                 return Ok(());
             }
         }
-        for (_,ty,d) in chain {
+        // Errors name the domain that the value was converted to, not the base
+        // one whose constraint it may be.
+        let named = |e: SqlError, constraint: &str| match self.objects.types.get(&id) {
+            Some(n) => e.with_datatype(self.space_name(n.schema),&n.name,constraint),
+            None => e,
+        };
+        for (_,_,d) in chain {
             if d.required && v.is_null() {
-                return Err(SqlError::new("23502",format!("domain {} does not allow null values",self.domain_name(id))));
+                return Err(named(SqlError::new("23502",format!("domain {} does not allow null values",self.domain_name(id))),""));
             }
             for (name,e) in &d.checks {
                 let b = bind_check(d,e,None)?;
                 if eval(&Execution::new(self),&b,std::slice::from_ref(v),&[])? == Value::Bool(false) {
-                    let _ = ty;
-                    return Err(SqlError::new("23514",format!("value for domain {} violates check constraint \"{}\"",self.domain_name(id),name)));
+                    return Err(named(SqlError::new("23514",format!("value for domain {} violates check constraint \"{}\"",self.domain_name(id),name)),name));
                 }
             }
         }
         Ok(())
+    }
+
+    /// What ALTER DOMAIN says of a stored value: the column that holds it.
+    fn stored_violation(&self,e: SqlError,table: &Table,column: &str) -> SqlError {
+        match e.code {
+            "23502" => SqlError::new("23502",format!("column \"{}\" of table \"{}\" contains null values",column,table.name))
+                .with_column(self.space_name(table.schema),&table.name,column),
+            "23514" => SqlError::new("23514",format!("column \"{}\" of table \"{}\" contains values that violate the new constraint",column,table.name))
+                .with_column(self.space_name(table.schema),&table.name,column),
+            _ => e,
+        }
     }
 
     fn domain_name(&self,id: u32) -> String { self.type_name(Type::Named(id)) }
@@ -851,7 +867,9 @@ impl Engine {
                 for (c,v) in table.columns.iter().zip(&mut row) {
                     if !self.holds(c.ty,c.domain,id,0) { continue; }
                     if constrains {
-                        if self.domain_chain(c.domain).iter().any(|(d,..)| *d == id) { self.check_typed(c.domain,c.ty,v)?; }
+                        if self.domain_chain(c.domain).iter().any(|(d,..)| *d == id) {
+                            self.check_typed(c.domain,c.ty,v).map_err(|e| self.stored_violation(e,&table,&c.name))?;
+                        }
                         continue;
                     }
                     let adjust = |x: &Value| -> Result<Value,SqlError> {

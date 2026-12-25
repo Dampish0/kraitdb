@@ -41,8 +41,17 @@ fn label(line: &str) -> Option<(usize, &str)> {
 fn node(lines: &[String], at: &mut usize, relation: Option<&str>, actual: Fields) -> Fields {
     let Some((depth, name)) = lines.get(*at).and_then(|line| label(line)) else { return Vec::new(); };
     *at = at.saturating_add(1);
+    // An arm of a set operation says on its own line what it returned.
+    let (name, rows) = match name.split_once(" (actual rows=") {
+        Some((name, rest)) => (name, rest.split(' ').next()),
+        None => (name, None),
+    };
     let (mut fields, joins) = head(name, relation);
     fields.extend(actual);
+    if let Some(rows) = rows {
+        fields.push(raw("Actual Rows", rows.to_string()));
+        fields.push(raw("Actual Loops", "1".to_string()));
+    }
     let mut plans = Vec::new();
     while let Some(line) = lines.get(*at) {
         match label(line) {
@@ -80,6 +89,11 @@ fn head(label: &str, relation: Option<&str>) -> (Fields, bool) {
             fields.push(text("Node Type", "Aggregate"));
             fields.push(text("Strategy", if what == "Aggregate" { "Plain" } else { "Hashed" }));
             fields.push(text("Partial Mode", "Simple"));
+        }
+        _ if what.starts_with("HashSetOp ") => {
+            fields.push(text("Node Type", "SetOp"));
+            fields.push(text("Strategy", "Hashed"));
+            fields.push(text("Command", what.trim_start_matches("HashSetOp ")));
         }
         _ => {
             if let Some((kind, index)) = what.split_once(" using ") {
