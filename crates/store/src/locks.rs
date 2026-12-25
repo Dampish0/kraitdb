@@ -187,9 +187,15 @@ impl State {
         let mut grants = Vec::new();
         for (&owner,rows) in &self.pinned {
             for row in rows {
-                let moved = row.key.as_ref().and_then(|(index,key)|image.key_tid(*index,key));
-                if let Some(id) = image.row_id(row.rel,moved.unwrap_or(row.tid)) {
-                    grants.push((owner,Resource::Row(row.rel,id.generation,id.slot),row.mode));
+                let id = match &row.key {
+                    Some((index,key)) => image.key_tid(*index,key),
+                    None => Ok(None),
+                }.and_then(|moved|image.row_id(row.rel,moved.unwrap_or(row.tid)));
+                match id {
+                    Ok(Some(id)) => grants.push((owner,Resource::Row(row.rel,id.generation,id.slot),row.mode)),
+                    Ok(None) => {}
+                    // The row can't be read back: nobody may write the table.
+                    Err(_) => grants.push((owner,Resource::Table(row.rel),EXCLUSIVE)),
                 }
             }
         }

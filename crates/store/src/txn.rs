@@ -278,8 +278,8 @@ impl Txn {
         if let Some(rows) = self.temp.rows(rel) { return Ok(rows.get(&tid).cloned()); }
         if let Some(view) = &self.snapshot {
             if tid.1 != u16::MAX {
-                if let (Some(s), Some(id)) = (&self.ssi, view.row_id(rel, tid)) {
-                    s.read_tuple(rel, id)?;
+                if let Some(s) = &self.ssi {
+                    if let Some(id) = view.row_id(rel, tid)? { s.read_tuple(rel, id)?; }
                 }
             }
             return view.get(rel,tid);

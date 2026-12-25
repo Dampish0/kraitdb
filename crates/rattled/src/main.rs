@@ -257,7 +257,7 @@ fn main() {
             let mut engine = Engine::with_logins(store, Some(node.clone()),names)?;
             engine.session_stack();
             if !node.standby() { node.publish(engine.store()?)?; }
-            Shared::new(engine, node, replication_user, sessions.clone())
+            Shared::new(engine, &dir, node, replication_user, sessions.clone())
         });
     let engine = match opened {
         Ok(shared) => Arc::new(shared),

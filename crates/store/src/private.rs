@@ -9,7 +9,7 @@
 //! discards the statement and reruns it on the serialized path, which
 //! replays the earlier private changes first.
 use super::*;
-use crate::snapshot::Meter;
+use crate::leaves::Meter;
 use locks::{Client,Resource};
 use types::Value;
 use crate::Counter;
@@ -75,6 +75,12 @@ fn weight(e:&Edit) -> usize {
 /// Private inserts carry a synthetic slot that no physical page has.
 /// Nobody else can see such a row, so it never needs a tuple lock.
 fn synthetic(tid:Tid) -> bool { tid.1 == u16::MAX }
+
+/// The identity of a row that a write set changes. None stands for the whole
+/// relation, which is always safe, so it covers a failure to look too.
+fn identity(root:Option<&SnapshotGuard>,rel:u32,tid:Tid) -> Option<crate::RowId> {
+    root?.row_id(rel,tid).ok().flatten()
+}
 
 impl Txn {
     pub fn participate(&mut self,client:Client,write:bool) {
@@ -284,7 +290,7 @@ impl Txn {
                 Edit::Row(rel, Some(tid), _) => {
                     if synthetic(*tid) {
                         one.record_insert(*rel);
-                    } else if let Some(id) = self.private.base.as_ref().or(self.snapshot.as_ref()).and_then(|v| v.row_id(*rel, *tid)) {
+                    } else if let Some(id) = identity(self.private.base.as_ref().or(self.snapshot.as_ref()), *rel, *tid) {
                         one.record_tuple(*rel, id);
                     } else {
                         one.record_rel_all(*rel);
@@ -449,13 +455,15 @@ impl Txn {
         let Some(l) = &self.locks else { return Ok(same); };
         if self.temp.contains(rel) || synthetic(tid) { return Ok(same); }
         let Some(view) = &self.snapshot else { return Ok(same); };
-        let id = view.row_id(rel,tid).ok_or_else(corrupt)?;
+        let id = view.row_id(rel,tid)?.ok_or_else(corrupt)?;
         if let Some(s) = &self.ssi { s.read_tuple(rel, id)?; }
         if self.private.enabled || self.owner.is_some() { self.assign_xid()?; }
         if !l.acquire(Resource::Row(rel,id.generation,id.slot),mode,how,name)? { return Ok(None); }
         // Our own version is authoritative; nobody else could change it.
         if self.private.touched.contains(&(rel,tid)) { return Ok(same); }
         let latest = self.latest(l)?;
+        // The row can't be found by an identity that it no longer has.
+        if !latest.related(view) { return Err(if l.repeatable { locks::stale() } else { self.fallback() }); }
         match latest.follow(view,rel,tid)? {
             Some((_,false)) => Ok(same),
             None if l.repeatable => Err(locks::deleted()),
@@ -468,9 +476,9 @@ impl Txn {
     /// Whether this transaction's snapshot has a row at `tid`. A row an
     /// upsert found in a newer root may have moved after the snapshot was
     /// refreshed; the caller then refreshes and probes again.
-    pub fn knows_row(&self,rel:u32,tid:Tid) -> bool {
-        if self.locks.is_none() || self.temp.contains(rel) || synthetic(tid) { return true; }
-        self.snapshot.as_ref().map_or(true,|view| view.row_id(rel,tid).is_some())
+    pub fn knows_row(&self,rel:u32,tid:Tid) -> Result<bool,SqlError> {
+        if self.locks.is_none() || self.temp.contains(rel) || synthetic(tid) { return Ok(true); }
+        self.snapshot.as_ref().map_or(Ok(true),|view| Ok(view.row_id(rel,tid)?.is_some()))
     }
 
     /// Whether this transaction's snapshot sees the latest committed
@@ -484,7 +492,7 @@ impl Txn {
         let view = self.view()?;
         let latest = self.latest(l)?;
         if latest.changes().csn == view.changes().csn { return Ok(true); }
-        Ok(latest.same_version(view,rel,tid))
+        latest.same_version(view,rel,tid)
     }
 
     /// Release locks taken since `mark` (from Txn::lock_mark) while keeping
@@ -512,7 +520,7 @@ impl Txn {
                     Edit::Row(rel, Some(tid), _) => {
                         if synthetic(*tid) {
                             out.record_insert(*rel);
-                        } else if let Some(id) = view.and_then(|v| v.row_id(*rel, *tid)) {
+                        } else if let Some(id) = identity(view, *rel, *tid) {
                             out.record_tuple(*rel, id);
                         } else {
                             out.record_rel_all(*rel);
@@ -534,7 +542,7 @@ impl Txn {
             match edit {
                 Edit::Row(rel, None, Some(_)) => out.record_insert(*rel),
                 Edit::Row(rel, Some(tid), _) => {
-                    if let Some(id) = prior.and_then(|v| v.row_id(*rel, *tid)) {
+                    if let Some(id) = identity(prior, *rel, *tid) {
                         out.record_tuple(*rel, id);
                     } else {
                         out.record_rel_all(*rel);

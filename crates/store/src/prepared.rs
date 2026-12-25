@@ -263,13 +263,13 @@ pub fn export_locks(held: Vec<(Resource, u8)>, image: Option<&SnapshotGuard>,
     }
     for (rel, wanted) in rows {
         let image = image.ok_or_else(corrupt)?;
-        let places = image.places(rel, &wanted);
+        let places = image.places(rel, &wanted)?;
         // Only a weak lock lets others move the row before it is released.
         let weak: BTreeSet<Tid> = places.iter().filter(|p| p.1 == locks::KEY_SHARE).map(|p| p.0).collect();
         let mut keys = BTreeMap::new();
         for index in unique(rel) {
             if weak.is_empty() { break; }
-            for (tid, key) in image.keys_of(index, &weak) { keys.entry(tid).or_insert((index, key)); }
+            for (tid, key) in image.keys_of(index, &weak)? { keys.entry(tid).or_insert((index, key)); }
         }
         for (tid, mode) in places {
             out.push((Lock::Row { rel, tid, key: keys.remove(&tid) }, mode));

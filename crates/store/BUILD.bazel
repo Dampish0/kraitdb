@@ -7,6 +7,7 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//crates/btree",
+        "//crates/crc32c",
         "//crates/storage",
         "//crates/types",
         "//crates/wal",

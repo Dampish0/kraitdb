@@ -333,7 +333,7 @@ fn pin_move_reuse_and_rewind() {
     assert!(ok(tx.prepare_image(None,&Budget::new(1),1,1)).is_none());
     let Some(base) = ok(tx.prepare_image(None,&budget,1,1)) else { panic!("no base"); };
     assert!(base.changes().iter().next().is_none());
-    let id = base.row_id(rel,tid);
+    let id = ok(base.row_id(rel,tid));
     assert!(id.is_some());
     tx.statement(1,budget.limit());
     let moved = ok(tx.update(rel,tid,&row(2)));
@@ -344,14 +344,14 @@ fn pin_move_reuse_and_rewind() {
     ok(tx.commit());
     ok(next.seal(ok(db.durable())));
     assert!(next.changes().iter().count() == 1);
-    assert!(next.row_id(rel,moved) == id);
+    assert!(ok(next.row_id(rel,moved)) == id);
     let mut tx = ok(db.begin());
     tx.statement(1,budget.limit());
     ok(tx.delete(rel,moved));
     let new = ok(tx.insert(rel,&row(3)));
     let Some(last) = ok(tx.prepare_image(Some(&next),&budget,3,1)) else { panic!("no image"); };
     ok(tx.commit());
-    assert!(last.row_id(rel,new) != id);
+    assert!(ok(last.row_id(rel,new)) != id);
     assert!(ok(Txn::reader(base).scan(rel)) == vec![(tid,row(1))]);
     assert!(ok(Txn::reader(next).scan(rel)) == vec![(moved,row(2))]);
     assert!(ok(Txn::reader(last).scan(rel)) == vec![(new,row(3))]);
@@ -395,6 +395,72 @@ fn shared_leaves_are_charged_once() {
     let shared = budget.live();
     drop(next);
     assert!(budget.live() == 0 && shared > 0);
+}
+
+/// An image four times the budget: what isn't in use is in the scratch
+/// file, and every root still reads exactly its own rows.
+#[test]
+fn images_outgrow_the_budget() {
+    let db = open(&scratch("outgrown"));
+    let mut tx = ok(db.begin());
+    let rel = ok(tx.create_relation());
+    ok(tx.catalog_put(rel, b"table"));
+    let wide = |n: i32| vec![Value::Int4(n), Value::Text("x".repeat(100))];
+    let mut tids = Vec::new();
+    for n in 0..4000 { tids.push(ok(tx.insert(rel, &wide(n)))); }
+    ok(tx.commit());
+    let mut tx = ok(db.begin());
+    let probe = Budget::new(1 << 30);
+    let Some(sized) = ok(tx.prepare_image(None,&probe,1,1)) else { panic!("no probe"); };
+    let size = sized.bytes();
+    drop(sized);
+    let room = u64::try_from(size).unwrap_or(0);
+    let spill = |name: &str, cap: u64| ok(Budget::new(size / 4).with_scratch(&scratch(name),cap));
+    // Without room for the rest there is no image, as without the file.
+    assert!(ok(tx.prepare_image(None,&Budget::new(size / 4),1,1)).is_none());
+    let small = spill("small_scratch",room / 8);
+    assert!(ok(tx.prepare_image(None,&small,1,1)).is_none());
+    assert!(small.live() == 0 && small.spilled() == 0);
+    let budget = spill("large_scratch",room * 4);
+    let Some(base) = ok(tx.prepare_image(None,&budget,1,1)) else { panic!("no base"); };
+    ok(tx.commit());
+    assert!(budget.live() <= budget.limit() && budget.spilled() > room / 4);
+    let all: Vec<(Tid,Vec<Value>)> = tids.iter().zip(0..).map(|(t,n)| (*t,wide(n))).collect();
+    let old = Txn::reader(base.clone());
+    assert!(ok(old.scan(rel)) == all);
+    // One commit whose own changes don't fit either.
+    let mut tx = ok(db.begin());
+    tx.statement(1,budget.limit());
+    let mut moved = Vec::new();
+    for (tid,n) in tids.iter().zip(0..) {
+        if n % 3 == 0 { moved.push((ok(tx.update(rel,*tid,&wide(-n))),n)); }
+    }
+    if let Some(next) = ok(tx.prepare_image(Some(&base),&budget,2,1)) {
+        for (tid,n) in &moved {
+            assert!(ok(Txn::reader(next.clone()).get(rel,*tid)) == Some(wide(-n)));
+        }
+        assert!(ok(Txn::reader(next).scan(rel)).len() == 4000);
+    }
+    ok(tx.abort());
+    // Small commits, each on top of the last.
+    let mut root = base.clone();
+    for (n,tid) in (0..).zip(tids.iter().step_by(97)) {
+        let mut tx = ok(db.begin());
+        tx.statement(1,budget.limit());
+        let id = ok(root.row_id(rel,*tid));
+        let to = ok(tx.update(rel,*tid,&wide(5000 + n)));
+        let Some(next) = ok(tx.prepare_image(Some(&root),&budget,u64::try_from(n).unwrap_or(0) + 2,1)) else { panic!("image lost"); };
+        ok(tx.commit());
+        assert!(budget.live() <= budget.limit());
+        assert!(id.is_some() && ok(next.row_id(rel,to)) == id);
+        assert!(ok(next.follow(&root,rel,*tid)) == Some((to,true)));
+        assert!(ok(Txn::reader(next.clone()).get(rel,to)) == Some(wide(5000 + n)));
+        root = next;
+    }
+    assert!(ok(old.scan(rel)) == all);
+    assert!(ok(Txn::reader(root.clone()).scan(rel)).len() == 4000);
+    drop((old,base,root));
+    assert!(budget.live() == 0 && budget.spilled() == 0);
 }
 
 fn counter_step(c: Counter) -> Result<SequenceChange, SqlError> {
@@ -544,7 +610,7 @@ fn databases_copy_isolate_and_drop() {
     let Some(mut next) = ok(tx.prepare_image(Some(&base),&second,2,1)) else { panic!("copy image disabled"); };
     ok(tx.commit());
     ok(next.seal(ok(db.durable())));
-    assert!(next.row_id(rel,third).is_some() && home.row_id(rel,third).is_none());
+    assert!(ok(next.row_id(rel,third)).is_some() && ok(home.row_id(rel,third)).is_none());
     assert!(cluster.live() == first.live() + second.live() && first.live() > 0 && second.live() > 0);
     second.set_share(usize::MAX);
     assert!(second.limit() == 1 << 20);
