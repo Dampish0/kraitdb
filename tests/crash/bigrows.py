@@ -168,7 +168,8 @@ def run(root, rounds):
     print("seed", seed, flush=True)
     rng = random.Random(seed)
     total = unanswered = kept = heads = parts = 0
-    with server(root), connect() as c:
+    # With two page buffers the 20 MB row costs a disk sync for most pages.
+    with server(root), connect(timeout=120) as c:
         query(c, "create table big(id int primary key, v text)")
         waiting = (0, 20_000_000)
         prepare(c, *waiting)

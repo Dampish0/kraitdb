@@ -160,6 +160,7 @@ Known differences, kept out of those files:
 | `CREATE TABLE x AS` a query of `pg_class` | the query doesn't see `x` | it does; a materialized view's query doesn't, where PostgreSQL's does |
 | `pg_rewrite.ev_action` | the query as a node tree | `<>` |
 | `stxkeys` and `pg_ndistinct` numbers after `DROP COLUMN` | keep the columns' numbers | follow the columns' new places, as all `attnum`s here |
+| A text, `bytea` or json value over 1,073,741,823 bytes | mostly XX000 "invalid memory alloc request size", 54000 in some functions | 54000 always |
 
 ## Two-phase commit
 

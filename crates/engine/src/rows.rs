@@ -80,6 +80,7 @@ impl Engine {
 
     fn write_json(&self, v: &Value, pretty: bool, depth: u32, out: &mut String) -> Result<(), SqlError> {
         if depth > MAX_DEPTH { return Err(too_deep()); }
+        types::within(out.len())?;
         let next = depth.saturating_add(1);
         match v {
             Value::Null => out.push_str("null"),
