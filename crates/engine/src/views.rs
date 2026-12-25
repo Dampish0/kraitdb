@@ -413,6 +413,7 @@ impl Engine {
             if !v.replace { return Err(SqlError::new("42P07",msg)); }
             if let Some(t)=&old { self.require_owner(t.oid,"view",name)?; }
             if old.as_ref().map(Table::kind) != Some("view") { return Err(SqlError::new("42809",format!("\"{}\" is not a view",name))); }
+            if let Some(oid)=old.as_ref().map(|t|t.oid) { self.hold_object(oid,format!("v{}",oid),true,&|key,_|key==oid)?; }
         }
         // Unexecuted definitions need schema access and column metadata.
         // Never execute the resulting unchecked plan. A populated snapshot

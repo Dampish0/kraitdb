@@ -27,6 +27,10 @@ pub(super) struct Published {
     /// The last version that changed more than a transaction's own new
     /// objects. A private writer goes on beside later ones.
     pub(super) breaks: u64,
+    /// The last version in which a private transaction changed definitions
+    /// that others had: kept snapshots must not write after it, while
+    /// transactions that rebind at each statement can go on and commit.
+    pub(super) revised: u64,
     /// Generation of the cluster-wide rows (roles, memberships, databases)
     /// in `schema`. Sessions rebind when it changes, but no writer fails.
     pub(super) cluster: u64,
@@ -77,7 +81,7 @@ impl Space {
         let schema = db.schema();
         let effects = Arc::new(schema.effects());
         let limit = budget.limit();
-        let mut root = Published { schema, effects, version, breaks: version, cluster: 1, image: None, csn, readers: 0,
+        let mut root = Published { schema, effects, version, breaks: version, revised: 0, cluster: 1, image: None, csn, readers: 0,
             rr_bytes: 0, peak_rr: 0, offline: false, retry: 0, backoff: 1, want: 0 };
         if attempt { root.attempted(&image,csn,true,limit); }
         root.image = image;

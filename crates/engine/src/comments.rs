@@ -77,6 +77,9 @@ impl Engine {
     /// Set the comment, or with an empty one remove it.
     pub(super) fn set_comment(&mut self, target: Target3, text: &str) -> Result<(), SqlError> {
         let old = self.objects.comments.get(&target).map(|c| c.0);
+        if !shared(target.0) {
+            self.hold_object(target.1, format!("c{:?}", target), true, &|_, one| one.comments.contains_key(&target))?;
+        }
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         if text.is_empty() {
             if let Some(key) = old {
@@ -280,6 +283,7 @@ impl Engine {
                 namespace::allow(id)?;
                 let mut space = self.spaces.get(&id).cloned().ok_or_else(no_transaction)?;
                 self.require_owner(id, "schema", &name)?;
+                self.hold_object(id, format!("s{}", id), true, &|key, _| key == id)?;
                 space.comment = value;
                 self.put_schema(id, space)?;
             }

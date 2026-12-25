@@ -33,11 +33,18 @@ def drop(k, old):
 
 
 def create(k, new):
+    """The statements that make one object, with what hangs on it."""
     kind, stamp, size = new
     value = text(stamp, size)
-    return {"function": f"create or replace function o{k}() returns text language sql as $$select '{value}'::text$$",
-            "view": f"create or replace view o{k} as select '{value}'::text as a",
-            "table": f"create table o{k}(id int primary key, a text default '{value}'); insert into o{k} values(1,'1')"}[kind]
+    if kind == "function":
+        return [f"create or replace function o{k}() returns text language sql as $$select '{value}'::text$$",
+                f"comment on function o{k}() is '{stamp}'", f"revoke execute on function o{k}() from public"]
+    if kind == "view":
+        return [f"create or replace view o{k} as select '{value}'::text as a",
+                f"comment on view o{k} is '{stamp}'", f"grant select on o{k} to crash_reader"]
+    return [f"create table o{k}(id int primary key, a text default '{value}')", f"insert into o{k} values(1,'1')",
+            f"create trigger t before update on o{k} for each row execute function public.crash_keep()",
+            f"grant select on o{k} to crash_reader", f"comment on table o{k} is '{stamp}'"]
 
 
 def change(state, stamp, rng):
@@ -51,7 +58,7 @@ def change(state, stamp, rng):
         made = (rng.choice(["function", "view", "table"]), stamp, rng.choice(SIZES))
         if old and (old[0] != made[0] or made[0] == "table"):
             sql.append(drop(k, old))
-        sql.append(create(k, made))
+        sql += create(k, made)
         new[k] = made
     return sql, new
 
@@ -76,7 +83,7 @@ def session(n, state, stamps, seed):
             while True:
                 stamps[n] += 1
                 sql, new = change(allowed[0], stamps[n], rng)
-                if len(sql) == 1 and "; " not in sql[0] and rng.random() < .5:
+                if len(sql) == 1 and rng.random() < .5:
                     allowed.append(new)
                     query(c, sql[0])
                 else:
@@ -111,6 +118,14 @@ def found(c, n):
             query(c, f"begin; insert into {name} values(2,'1')", "T")
             assert query(c, f"select count(distinct a) from {name}", "T").rows == [["1"]], (n, name)
             query(c, "rollback")
+        object = f"'{name}()'::regprocedure, 'pg_proc'" if kind == "function" else f"'{name}'::regclass, 'pg_class'"
+        note = query(c, f"select obj_description({object})").rows
+        assert note == [[stamp]], (n, name, note, stamp)
+        allowed = (f"has_function_privilege('crash_reader','{name}()','execute')" if kind == "function"
+                   else f"has_table_privilege('crash_reader','{name}','select')")
+        assert query(c, "select " + allowed).rows == [["f" if kind == "function" else "t"]], (n, name)
+        if kind == "table":
+            assert query(c, f"select count(*) from pg_trigger where tgrelid = '{name}'::regclass").rows == [["1"]], (n, name)
         k = int(name[1:])
         assert k not in state, (n, name)
         state[k] = (kind, int(stamp), len(rest))
@@ -124,6 +139,8 @@ def run(root, rounds):
     rng = random.Random(seed)
     total = unanswered = kept = 0
     with server(root), connect() as c:
+        query(c, "create role crash_reader")
+        query(c, "create function public.crash_keep() returns trigger language plpgsql as $$begin return new; end$$")
         for n in range(CLIENTS):
             query(c, f"create schema s{n}")
     with ThreadPoolExecutor(CLIENTS) as pool:

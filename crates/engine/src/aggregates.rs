@@ -467,6 +467,9 @@ impl Engine {
         f.outputs = vec![(String::new(), output.ty)];
         f.results = vec![output.declared];
         let inputs = functions_user::inputs(&f.args);
+        let old = self.objects.functions.iter().find(|(_,o)| d.replace && o.schema == f.schema && o.name == f.name
+            && functions_user::inputs(&o.args) == inputs).map(|(&oid,_)| oid);
+        self.hold_routine(f.schema, &f.name, &inputs, d.replace, old)?;
         let mut id = None;
         for (&oid, other) in &self.objects.functions {
             if other.schema != f.schema || other.name != f.name || functions_user::inputs(&other.args) != inputs {

@@ -341,6 +341,11 @@ impl Txn {
 
     /// Insert or replace a cluster-wide catalog entry (roles, databases).
     pub fn catalog_put_shared(&mut self, key: u32, value: &[u8]) -> Result<(), SqlError> {
+        // The private set can't hold what every database reads.
+        if self.private.definitions {
+            self.deny();
+            return Err(SqlError::new("25006", "cannot execute the statement on private definitions".to_string()));
+        }
         let db = self.shared()?;
         let mut s = db.lock()?;
         if entries::find(&mut s, Name::Catalog(self.space, key))?.is_some() { return Err(corrupt()); }
