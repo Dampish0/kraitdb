@@ -95,6 +95,7 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 12073|11|pg_locks|v|locktype:25 database:26 relation:26 page:23 tuple:21 virtualxid:25 transactionid:28 classid:26 objid:26 objsubid:21 virtualtransaction:25 pid:23 mode:25 granted:16 fastpath:16 waitstart:1184
 12114|11|pg_hba_file_rules|v|rule_number:23 file_name:25 line_number:23 type:25 database:1009 user_name:1009 address:25 netmask:25 auth_method:25 options:1009 error:25
 12090|11|pg_prepared_xacts|v|transaction:28 gid:25 prepared:1184 owner:19 database:19
+12095|11|pg_prepared_statements|v|name:25 statement:25 prepare_time:1184 parameter_types:2211 result_types:2211 from_sql:16 generic_plans:20 custom_plans:20
 12077|11|pg_cursors|v|name:25 statement:25 is_holdable:16 is_binary:16 is_scrollable:16 creation_time:1184
 12099|11|pg_seclabels|v|objoid:26 classoid:26 objsubid:23 objtype:25 objnamespace:26 objname:25 provider:25 label:25
 12122|11|pg_timezone_abbrevs|v|abbrev:25 utc_offset:1186 is_dst:16
@@ -1172,6 +1173,7 @@ pub const COMPOSITES: &str = "71|pg_type|1247|210
 12050|pg_sequences|12048|12049
 12075|pg_locks|12073|12074
 12092|pg_prepared_xacts|12090|12091
+12097|pg_prepared_statements|12095|12096
 12116|pg_hba_file_rules|12114|12115
 12079|pg_cursors|12077|12078
 12101|pg_seclabels|12099|12100

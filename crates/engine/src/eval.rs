@@ -101,7 +101,8 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 // without a position.
                 let runtime = matches!(name.as_str(), "pg_database_size" | "has_database_privilege" | "set_config" | "current_setting")
                     || name.strip_prefix("cast_").map_or(false,|n| crate::builtin_domains::lookup(n).is_some())
-                    || name.starts_with("pg_event_trigger_") || name.starts_with("brin_");
+                    || name.starts_with("pg_event_trigger_") || name.starts_with("brin_")
+                    || matches!(name.as_str(), "to_regtype" | "to_regtypemod" | "cast_int2vector" | "cast_oidvector");
                 return crate::builtin::apply(engine.engine,name,&values).map_err(|e| if runtime { e } else { e.or_at(b.pos) }).and_then(types::sized);
             }
             crate::scalar::apply(engine.engine,name,&values,b.ty).and_then(types::sized)

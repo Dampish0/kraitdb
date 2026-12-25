@@ -63,15 +63,19 @@ impl Binder<'_> {
                 let b = self.bind(operand)?;
                 if b.wire().or_else(|| crate::builtin::wire(&b).map(|w| w.0)) == Some(wire) { return Ok(b); }
                 if b.ty != Type::Unknown && !b.ty.is_text() {
+                    let from = match b.wire().and_then(crate::builtin_domains::of_wire) {
+                        Some((id,true)) => format!("{}[]",crate::builtin_domains::label(id).unwrap_or_default()),
+                        _ => b.ty.name().to_string(),
+                    };
                     return Err(SqlError::at(codes::CANNOT_COERCE,
-                        format!("cannot cast type {} to {}",b.ty.name(),label(wire).unwrap_or_default()),at));
+                        format!("cannot cast type {} to {}",from,label(wire).unwrap_or_default()),at));
                 }
                 b
             }
         };
         if let (Some(db),Kind::Param(n)) = (self.engine,&b.kind) {
             if b.ty == Type::Unknown {
-                db.infer(*n,25,pos)?;
+                db.infer(*n,wire,pos)?;
                 return Ok(converted(Bound::new(Kind::Param(*n),Type::Text,pos),wire));
             }
         }
@@ -83,7 +87,7 @@ impl Binder<'_> {
 
     /// The literal `b` beside a vector is read as one.
     pub(crate) fn beside_vector(&mut self,other: &Bound,b: Bound) -> Bound {
-        match other.wire() {
+        match other.wire().or_else(|| crate::builtin::wire(other).map(|w| w.0)) {
             Some(wire) if label(wire).is_some() && matches!(b.kind,Kind::Const(_)) => converted(b,wire),
             _ => b,
         }

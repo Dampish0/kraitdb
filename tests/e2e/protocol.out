@@ -1454,12 +1454,13 @@ Z 49
 2
 E {'S': 'ERROR', 'C': '23502', 'M': 'null value in column "a" of relation "p" violates not-null constraint', 'D': 'Failing row contains (2, null, 1, 1).', 's': 'proto_orm', 't': 'p', 'c': 'a'}
 Z 49
--- error fields domain
-E {'S': 'ERROR', 'C': '23514', 'M': 'value for domain proto_orm.pos violates check constraint "pos_check"', 'W': "unnamed portal parameter $3 = '...'", 's': 'proto_orm', 'd': 'pos', 'n': 'pos_check'}
-Z 49
 -- error fields check
 2
 E {'S': 'ERROR', 'C': '23514', 'M': 'new row for relation "p" violates check constraint "cpos"', 'D': 'Failing row contains (2, 1, 1, -1).', 's': 'proto_orm', 't': 'p', 'n': 'cpos'}
+Z 49
+-- error fields domain
+T [('pos', False, 0, 23, 4, -1, 0)]
+E {'S': 'ERROR', 'C': '23514', 'M': 'value for domain proto_orm.pos violates check constraint "pos_check"', 's': 'proto_orm', 'd': 'pos', 'n': 'pos_check'}
 Z 49
 -- error fields foreign key
 E {'S': 'ERROR', 'C': '23503', 'M': 'insert or update on table "ch" violates foreign key constraint "chfk"', 'D': 'Key (pid)=(7) is not present in table "p".', 's': 'proto_orm', 't': 'ch', 'n': 'chfk'}
@@ -1476,7 +1477,7 @@ T [('?column?', False, 0, 23, 4, -1, 0)]
 Z 49
 -- parameters oid in
 1
-t 00040000001a0000001a00000013000003ea
+t 00030000001a0000001a00000013
 T [('?column?', False, 0, 23, 4, -1, 0)]
 Z 49
 -- parameters reg casts

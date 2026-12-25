@@ -837,7 +837,8 @@ impl<'a> Binder<'a> {
             }
             ExprKind::Cast { operand, type_name } => {
                 if let (ExprKind::Param(n), Some(engine)) = (&operand.kind, self.engine) {
-                    if let Some(oid) = crate::params::wire_alias(&type_name.name) {
+                    let declared = engine.declared_oid(*n);
+                    if let Some(oid) = crate::params::wire_alias(&type_name.name).filter(|&oid| matches!(declared,0|705) || declared == oid) {
                         let b = engine.parameter(*n, pos)?;
                         if b.ty == Type::Unknown { engine.infer(*n, oid, pos)?; }
                         return self.cast(Bound { ty: engine.parameter(*n, pos)?.ty, ..b },

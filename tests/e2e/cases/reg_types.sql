@@ -46,6 +46,7 @@ select to_regtype('int4')::oid, to_regtype('int4')::int8, to_regclass('pg_class'
 select 'now'::regproc::oid, 'abs(int4)'::regprocedure::int4, 'public'::regnamespace::int8, '"C"'::regcollation::int4;
 select 'english'::regconfig::oid = 'english'::regconfig::int4::oid, 'english'::regconfig::int8 > 0;
 create table r(rt regtype, rc regclass, rp regproc);
+create table keyed(a int primary key);
 insert into r values ('int4', 'pg_class', 'now');
 select rt::oid, rt::int8, rt::int4, rc::oid, rc::int8, rp::oid, rp::int4, rt, rc, rp from r;
 select prorettype::regtype::int4, prorettype::int8, pg_typeof(prorettype::regtype) from pg_proc where proname = 'now';
@@ -61,7 +62,7 @@ select 'a'::oidvector;
 select '99999'::int2vector;
 select pg_typeof(proargtypes), proargtypes, proargtypes::oid[], array_lower(proargtypes,1), proargtypes[0] from pg_proc where proname = 'lower' and proargtypes = array['text'::regtype]::oidvector;
 select proname from pg_proc where proname = 'lower' and proargtypes = '25';
-select pg_typeof(indkey), indkey, pg_typeof(indclass), pg_typeof(indoption) from pg_index where indexrelid = 'pg_class_oid_index'::regclass;
+select pg_typeof(indkey), indkey, pg_typeof(indclass), pg_typeof(indoption) from pg_index where indexrelid = 'regt.keyed_pkey'::regclass;
 -- Only `convalidated` of a catalog can be written, and VALIDATE checks again.
 create table parent(id int primary key);
 create table child(id int, p int, constraint child_fk foreign key (p) references parent, constraint positive check (id > 0));
@@ -77,13 +78,15 @@ alter table child validate constraint child_fk;
 alter table child validate constraint positive;
 do $$ declare r record; begin for r in (select format('update pg_catalog.pg_constraint set convalidated=false where conname = ''%1$I'' and connamespace::regnamespace = ''%2$I''::regnamespace and conrelid::regclass = ''%3$I''::regclass; alter table %2$I.%3$I validate constraint %1$I;', constraint_name, table_schema, table_name) as q from information_schema.table_constraints where constraint_type = 'FOREIGN KEY' and table_schema = 'regt') loop execute (r.q); end loop; end; $$;
 select conname, convalidated from pg_constraint where conrelid = 'child'::regclass order by 1;
--- A row that no longer fits is found.
-update pg_constraint set convalidated = false where conname = 'child_fk' and connamespace = 'regt'::regnamespace;
-alter table parent disable trigger all;
-delete from parent;
-alter table parent enable trigger all;
-alter table child validate constraint child_fk;
-select conname, convalidated from pg_constraint where conrelid = 'child'::regclass order by 1;
+-- A row that does not fit is found, however the flag was left.
+insert into child values (2, 1);
+create table stray(p int);
+insert into stray values (7);
+alter table stray add constraint stray_fk foreign key (p) references parent not valid;
+update pg_constraint set convalidated = true where conname = 'stray_fk' and connamespace = 'regt'::regnamespace;
+update pg_constraint set convalidated = false where conname = 'stray_fk' and connamespace = 'regt'::regnamespace;
+alter table stray validate constraint stray_fk;
+select conname, convalidated from pg_constraint where conrelid = 'stray'::regclass;
 drop schema regt cascade;
 -- Through a prepared statement, in a transaction and in a read-only one.
 create schema regt2;
