@@ -1064,7 +1064,7 @@ impl Engine {
 
     pub(super) fn function_rows(&self, exec: &Execution, b: &Bound, row: &[Value], aggs: &[Value]) -> Result<Vec<Row>, SqlError> {
         let (id, vals, types) = self.call_arguments(exec,b,row,aggs)?;
-        self.enter_routine(id, vals, types, Vec::new(), Default::default(), !self.reading.alone.get())
+        self.enter_routine(id, vals, types, Vec::new(), Default::default(), !self.reading.alone.get(), false)
     }
 
     /// The routine that `b` calls, once its use is allowed, and the values
@@ -1083,14 +1083,19 @@ impl Engine {
     /// which may have transition tables, or a procedure.
     pub(super) fn invoke_with(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>,
         transitions: transition::Relations) -> Result<Vec<Row>, SqlError> {
-        self.enter_routine(id,values,types,extra,transitions,false)
+        self.enter_routine(id,values,types,extra,transitions,false,false)
+    }
+
+    /// Call the function of a trigger, which `pg_trigger_depth` counts.
+    pub(super) fn invoke_trigger(&self, id: u32, extra: Vec<Var>, transitions: transition::Relations) -> Result<Vec<Row>, SqlError> {
+        self.enter_routine(id,Vec::new(),Vec::new(),extra,transitions,false,true)
     }
 
     /// Relinquish the writer during the call, including on errors. The frame
     /// gets an independent parameter vector and shares the same undo chain.
     /// `within` is set for a call in the middle of a query.
     fn enter_routine(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>,
-        transitions: transition::Relations, within: bool) -> Result<Vec<Row>, SqlError> {
+        transitions: transition::Relations, within: bool, trigger: bool) -> Result<Vec<Row>, SqlError> {
         if matches!(id, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN) {
             return crate::search_triggers::run(self, id, &extra);
         }
@@ -1100,6 +1105,7 @@ impl Engine {
         let mut child = self.callee(stack);
         child.transitions = transitions;
         child.reading.nested |= within;
+        if trigger { child.settings.trigger_depth = child.settings.trigger_depth.saturating_add(1); }
         let mut slot = self.batch.try_borrow_mut().map_err(|_| no_transaction())?;
         *child.batch.get_mut() = slot.take();
         let result = child.refresh().and_then(|_| child.invoke_inner(id,values,types,extra,None,Default::default()));
@@ -1134,6 +1140,7 @@ impl Engine {
         child.objects.rules.active.clear();
         child.event = self.event.clone();
         child.timing = self.timing.share();
+        child.journal = self.journal.clone();
         child.runtime = self.runtime.clone();
         child.edits = self.edits;
         child.reading.nested = self.reading.nested;
@@ -1579,7 +1586,7 @@ impl Engine {
 impl Spi for Engine {
     fn portal(&mut self) { self.temporary.cursors.count_unnamed(); }
 
-    type Mark = (store::Mark, Settings, constraints::Moment, (u64, signals::Mark, u64));
+    type Mark = (store::Mark, Settings, constraints::Moment, (u64, signals::Mark, u64), usize);
     fn query(&mut self, text: &str, vars: &[Var], dynamic: bool) -> Result<Rows, SqlError> {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
@@ -1654,9 +1661,10 @@ impl Spi for Engine {
 
     fn format(&self, value: &Value) -> Option<String> { self.settings.format(value) }
 
-    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),self.timing.moment(exclusion::enter(self)),(self.temporary.cursors.mark(),self.temporary.signals.mark(),self.temporary.large.mark()))) }
+    fn mark(&self) -> Result<Self::Mark, SqlError> { Ok((self.tx()?.mark(),self.settings.clone(),self.timing.moment(exclusion::enter(self)),(self.temporary.cursors.mark(),self.temporary.signals.mark(),self.temporary.large.mark()),self.journal.mark())) }
     fn rollback(&mut self, mark: Self::Mark) -> Result<(), SqlError> {
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark.0)?;
+        self.journal.rewind(mark.4);
         // The handler continues outside the exception block.
         self.timing.rewind(&mark.2);
         exclusion::leave(self,mark.2.exclusion,mark.2.exclusion.0);

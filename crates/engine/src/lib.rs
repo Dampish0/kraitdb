@@ -30,6 +30,8 @@ mod visibility;
 mod object_visibility;
 mod conflict;
 mod changes;
+mod commands;
+mod settle;
 mod transition;
 mod current_of;
 mod sequence;
@@ -255,6 +257,7 @@ pub struct Engine {
     implicit_block: bool,
     changes: RefCell<changes::Changes>,
     images: RefCell<changes::Images>,
+    journal: commands::Journal,
     /// The transition tables of the trigger function that this engine runs.
     transitions: transition::Relations,
     /// What the event trigger functions may ask about, while one runs.

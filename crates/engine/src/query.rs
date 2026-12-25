@@ -658,7 +658,21 @@ impl Plan {
 
     /// Lock after sorting but before OFFSET/LIMIT. Preserve the identity
     /// of each part of a joined row, even with duplicate projected rows.
-    fn locking(&self,e:&Execution,outer:&[Value],mut offset:usize,limit:usize) -> Result<Vec<Row>,SqlError> {
+    fn locking(&self,e:&Execution,outer:&[Value],offset:usize,limit:usize) -> Result<Vec<Row>,SqlError> {
+        let db = e.engine;
+        if db.objects.functions.is_empty() { return self.lock_found(e,outer,offset,limit,None); }
+        // A function that the query calls may write to the tables that it locks.
+        let mut tables = Vec::new();
+        for mark in self.marks.iter().filter(|m| m.mode != 0) {
+            tables.extend(db.below(db.input_table(mark.oid)?,mark.only).iter().map(|t| t.oid));
+        }
+        let command = db.locking_command(tables)?;
+        let result = self.lock_found(e,outer,offset,limit,Some(command));
+        db.journal.end();
+        result
+    }
+
+    fn lock_found(&self,e:&Execution,outer:&[Value],mut offset:usize,limit:usize,command:Option<u64>) -> Result<Vec<Row>,SqlError> {
         let db = e.engine;
         if db.settings.read_only() {
             return Err(SqlError::new("25006","cannot execute SELECT FOR UPDATE in a read-only transaction".to_string()));
@@ -715,6 +729,7 @@ impl Plan {
                 let Some((Some((home,tid)),values)) = part.as_mut() else { continue; };
                 let t = db.input_table(mark.oid)?;
                 let part = if *home == t.oid { t } else { db.input_table(*home)? };
+                if command.map_or(false,|c| db.journal.touched((*home,*tid),c)) { continue 'candidate; }
                 let Some((id,replacement)) = db.tx()?.lock_row(part.oid,*tid,mark.mode,mark.how,&part.name)?
                     else { continue 'candidate; };
                 if let Some(new) = replacement {

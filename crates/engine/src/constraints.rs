@@ -320,6 +320,8 @@ impl Engine {
         self.settings.user=self.sec().name(owner).to_string();
         self.settings.is_superuser=self.sec().admin(owner);
         self.settings.restricted=true;
+        // PostgreSQL's action is itself a trigger function.
+        self.settings.trigger_depth=self.settings.trigger_depth.saturating_add(1);
         let result=action(self);
         self.settings=saved;
         result
@@ -406,7 +408,8 @@ impl Engine {
                     if matches.is_empty() { continue; }
                     let violation = self.referenced(t,&c,f,rule,&key)?;
                     if matches!(action,Action::NoAction | Action::Restrict) { return Err(violation); }
-                    self.as_referencing_owner(c.oid, |db| {
+                    // Each action is a statement of its own.
+                    self.as_referencing_owner(c.oid, |db| db.writing(false, |db| {
                         let mut events = db.referential_events(&c,if delete { "DELETE" } else { "UPDATE" },&columns)?;
                         for (id,row) in matches {
                             let mut next = row.clone();
@@ -430,7 +433,7 @@ impl Engine {
                         }
                         events.fire(db)?;
                         Ok(())
-                    })?;
+                    }))?;
                     if !self.matches_key(&c,&f.columns,&key,false)?.is_empty() &&
                         self.matches_key(parent,&f.keys,&key,true)?.is_empty() { return Err(violation); }
                 }

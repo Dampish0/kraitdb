@@ -870,7 +870,7 @@ impl<'a> Binder<'a> {
                 _ => Err(crate::scalar::bad()),
             },
             ExprKind::Function { name, args, .. } if name.starts_with("#json") => self.sql_json(name, args, at, pos),
-            ExprKind::Function { name, args, .. } if name == "#collate" => self.collate(args, at),
+            ExprKind::Function { name, args, builtin: true, .. } if name == "#collate" => self.collate(args, at),
             ExprKind::Function { name, args, .. } if name.starts_with(crate::rules::PATH) => {
                 let (inner, db) = (args.first().ok_or_else(crate::scalar::bad)?, self.engine.ok_or_else(crate::scalar::bad)?);
                 let around = db.set_path(crate::rules::marked(name));

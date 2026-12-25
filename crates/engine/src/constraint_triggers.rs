@@ -118,7 +118,7 @@ impl Engine {
                 let Some((t, _)) = self.objects.triggers.get(&trigger) else { continue; };
                 // It may have been renamed while the event waited.
                 if let Some(v) = vars.iter_mut().find(|v| v.name == "tg_name") { v.value = types::Value::Text(t.name.clone()); }
-                self.invoke_with(function, Vec::new(), Vec::new(), vars, transition::Relations::default())?;
+                self.invoke_trigger(function, vars, transition::Relations::default())?;
                 // No statement follows that would load what the function defined.
                 if !self.snapshot_denied() { self.refresh()?; }
             }

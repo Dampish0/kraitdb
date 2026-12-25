@@ -131,6 +131,11 @@ Known differences, kept out of those files:
 | `json_agg_strict`, `json_object_agg_strict`, `_unique` and `_unique_strict` | listed in `pg_proc` | work, but aren't listed |
 | `PREPARE` of a statement that the role may not run | accepted; `EXECUTE` fails | 42501 already at `PREPARE` |
 | `PREPARE TRANSACTION` when a deferred trigger's function changes the schema | accepted | 0A000 |
+| A function called in an UPDATE changes a row that the statement has already passed | both changes apply | 27000, because every row's new values are computed before the first is written |
+| A function called in a `SELECT … FOR UPDATE` changes a row that the query has already found | the row is in the result | it is left out: rows are locked after all of them are found |
+| MERGE on a row that an earlier query of the same WITH deleted | 21000 | takes the row as not matched |
+| BEFORE STATEMENT triggers of several writers in one WITH | fire as each writer starts | may fire in another order |
+| AFTER ROW triggers of a writer in a WITH and of the query that reads its rows | fire in turns, row by row | the writer's fire first |
 | `login` event triggers | run at login | `CREATE EVENT TRIGGER ... ON login` returns `0A000` |
 | `ENABLE REPLICA` event triggers, `session_replication_role = replica` | the setting can be changed | it can't, so these fire only while applying a subscription |
 | `DROP TABLE a, b` in `pg_event_trigger_dropped_objects()` | lists `b` first | lists `a` first |

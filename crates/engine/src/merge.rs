@@ -111,7 +111,7 @@ struct State {
     select: Option<policies::Filter>,
 }
 
-fn second_time() -> SqlError {
+pub(super) fn second_time() -> SqlError {
     let mut e = SqlError::new("21000","MERGE command cannot affect row a second time".to_string());
     e.hint = Some("Ensure that not more than one source row matches any one target row.".to_string());
     e
@@ -319,6 +319,10 @@ impl Engine {
             let Some(action) = self.merge_choose(plan,matched,&row)? else { return Ok(true); };
             let Some(kind) = action.kind() else { return Ok(true); };
             if state.touched.contains(&i) { return Err(second_time()); }
+            if let Some((oid,t)) = tid {
+                let events = actions.get(kind).and_then(Option::as_ref).ok_or_else(no_transaction)?;
+                events.free(self,(oid,t),true)?;
+            }
             if let Some(Some(f)) = state.using.get(kind) {
                 if let Some(name) = f.refusal(self,&old)? {
                     return Err(roles::denied(format!("target row violates row-level security policy {}(USING expression) for table \"{}\"",name,plan.table.name)));
@@ -403,7 +407,10 @@ impl Engine {
     }
 
     pub(super) fn merge(&mut self, s: &Merge) -> Result<QueryResult,SqlError> {
-        self.writing(false,|db| db.merge_rows(s))
+        self.writing(false,|db| {
+            db.images.get_mut().merge = true;
+            db.merge_rows(s)
+        })
     }
 
     fn merge_rows(&mut self, s: &Merge) -> Result<QueryResult,SqlError> {
@@ -447,6 +454,7 @@ impl Engine {
                 rows
             };
             for (tid,row) in rows {
+                if self.unseen(tid)? { continue; }
                 if let Some(f) = &state.select { if !f.passes(self,&row)? { continue; } }
                 state.targets.push((tid,row));
             }
@@ -471,6 +479,7 @@ impl Engine {
                     let mut list = Vec::new();
                     for tid in ids {
                         if let Some(&i) = found.get(&tid) { list.push(i); continue; }
+                        if self.unseen(Some(tid))? { continue; }
                         let row = self.tx()?.get(tid.0,tid.1)?.ok_or_else(no_transaction)?;
                         if let Some(f) = &state.select { if !f.passes(self,&row)? { continue; } }
                         found.insert(tid,state.targets.len());

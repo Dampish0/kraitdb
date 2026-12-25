@@ -96,13 +96,17 @@ and never expanded. Each iteration checks cancellation and charges the
 retained rows against an estimated 128 MiB budget. A direct, unsorted
 LIMIT can stop the iteration early.
 
-A top-level WITH may contain INSERT, UPDATE or DELETE and feed another
-write or SELECT. The executor checks the statement before running its
-writers once in definition order. RETURNING supplies typed rows even
-when used more than once. Reading the changed table directly uses a
-materialized pre-write image. The statement shares one rollback mark.
-The image costs memory proportional to the modified tables. Avoid writing
-the same row twice in sibling commands. Recursive writes are unsupported.
+A top-level WITH may contain INSERT, UPDATE, DELETE or MERGE and feed another
+write or SELECT (`changes.rs`). The whole statement is checked first. Then the
+queries that the body reads run, then the body, then the other writers from
+the last to the first; a SELECT that nothing reads doesn't run. RETURNING
+supplies typed rows even when used more than once. Every part reads the tables
+as they were before the statement: a table is copied before it is written, but
+only if a later part reads it. Foreign keys, deferred uniqueness and AFTER
+triggers follow at the end of the whole statement (`settle.rs`), and one
+statement trigger call covers all writes of the same kind in a table.
+[Which of two writes of one row wins](dml.md#rows-written-twice) is as in
+PostgreSQL. Recursive writes are unsupported.
 
 A lateral subquery or table function receives the preceding row as its
 outer scope. LEFT JOIN pads an empty or filtered result with NULLs.

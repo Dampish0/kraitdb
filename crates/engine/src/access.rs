@@ -111,7 +111,7 @@ fn constant(b: &Bound) -> bool {
 fn stable(b: &Bound) -> bool {
     if matches!(&b.kind, Kind::Call(name,_) if matches!(name.as_str(),
         "now"|"current_date"|"current_time"|"localtime"|"localtimestamp"|"statement_timestamp"|
-        "transaction_timestamp"|"current_timestamp")) { return true; }
+        "transaction_timestamp"|"current_timestamp"|"pg_trigger_depth")) { return true; }
     b.children().iter().any(|c| stable(c))
 }
 

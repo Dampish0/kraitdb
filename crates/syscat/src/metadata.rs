@@ -663,6 +663,7 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 2848|pg_switch_wal||3220|f|v|t|f|pg_switch_wal
 3098|pg_create_restore_point|25|3220|f|v|t|f|pg_create_restore_point
 2026|pg_backend_pid||23|f|s|t|f|pg_backend_pid
+3163|pg_trigger_depth||23|f|s|t|f|pg_trigger_depth
 2037|timezone|25 1266|1266|f|s|t|f|timetz_zone
 2038|timezone|1186 1266|1266|f|i|t|f|timetz_izone
 2048|isfinite|1114|16|f|i|t|f|timestamp_finite

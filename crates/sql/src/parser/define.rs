@@ -607,7 +607,7 @@ impl<'a> Parser<'a> {
         let name = self.collation_name()?;
         let name = self.node(ExprKind::String(name.name), name.position)?;
         self.node(ExprKind::Function { name: "#collate".to_string(),
-            args: vec![expr, name], star: false, distinct: false,builtin:false }, at)
+            args: vec![expr, name], star: false, distinct: false,builtin:true }, at)
     }
 
     pub(super) fn create_table(&mut self) -> Result<CreateTable, SqlError> {
