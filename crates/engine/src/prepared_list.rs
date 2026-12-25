@@ -2,6 +2,7 @@
 //! session, which keeps this list of the named ones in step with them.
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use super::{Engine, SqlError, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Clone)]
@@ -42,5 +43,20 @@ impl PreparedList {
     pub fn clear(&self) { self.lock().clear(); }
     pub(crate) fn list(&self) -> Vec<(String, PreparedRow)> {
         self.lock().iter().map(|(name, row)| (name.clone(), row.clone())).collect()
+    }
+}
+
+impl Engine {
+    /// The rows of `pg_prepared_statements`, in the view's column order.
+    pub(super) fn statement_rows(&self) -> Result<Vec<Vec<Value>>,SqlError> {
+        let types = |all: &[u32]| types::arrays::vector(types::Type::Int8,all.iter().map(|&t| Value::Int8(i64::from(t))).collect());
+        let mut rows = Vec::new();
+        for (name,p) in self.temporary.statements.list() {
+            let (generic,custom) = p.plans();
+            let results = match &p.results { Some(all) => types(all)?, None => Value::Null };
+            rows.push(vec![Value::Text(name),Value::Text(p.statement),Value::Timestamptz(p.prepared),types(&p.parameters)?,
+                results,Value::Bool(p.from_sql),Value::Int8(generic),Value::Int8(custom)]);
+        }
+        Ok(rows)
     }
 }

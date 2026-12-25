@@ -27,7 +27,9 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
     // An element of an array of `oid` or the like is one.
     if let Kind::Call(name,args) = &b.kind {
         if name.starts_with("#ext#get") && b.ty.element().is_none() {
-            let (id,array) = builtin_domains::of_wire(args.first()?.wire()?)?;
+            let outer = args.first()?.wire()?;
+            if outer == 30 { return Some((26,4)); }
+            let (id,array) = builtin_domains::of_wire(outer)?;
             return array.then(|| (id,builtin_domains::size(id)));
         }
     }
@@ -397,7 +399,12 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
     }
     if matches!(name,"to_regtype"|"to_regtypemod") {
         if s.trim().is_empty() { return Ok(N); }
-        return Ok(db.type_expression(&s)?.map_or(N,|(id,modifier)| if name == "to_regtype" { L(i64::from(id)) } else { I(modifier) }));
+        let found = db.type_expression(&s).map_err(|mut e| {
+            // A syntax error points into the text of the type.
+            if let Err(syntax) = sql::parse_type(&s) { e.position = syntax.position; }
+            e
+        })?;
+        return Ok(found.map_or(N,|(id,modifier)| if name == "to_regtype" { L(i64::from(id)) } else { I(modifier) }));
     }
     if let Some(kind) = name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_").filter(|k| k.starts_with("reg"))) {
         if let Some(id) = db.reg_oid(kind,&s) { return Ok(L(i64::from(id))); }

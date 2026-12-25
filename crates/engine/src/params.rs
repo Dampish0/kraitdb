@@ -34,6 +34,8 @@ pub fn parameter_type(oid: u32) -> Result<Type, SqlError> {
     Ok(match oid {
         0 | 705 => Type::Unknown,
         16 => Type::Bool,
+        // The vectors are read from their text.
+        22 | 30 => Type::Text,
         oid if crate::builtin_domains::is_wire(oid) => match crate::builtin_domains::of_wire(oid) {
             Some((id,array)) => crate::builtin_domains::base(id,array),
             None => Type::Int8,
@@ -197,6 +199,11 @@ impl Engine {
     /// Whether parameter `n` has no value: EXPLAIN (GENERIC_PLAN) plans without.
     pub(super) fn valueless(&self, n: usize) -> bool {
         self.params.as_ref().map_or(false, |p| p.values.get(n.saturating_sub(1)).is_none())
+    }
+
+    /// The type that the client or the context has given `$n`, or 0.
+    pub(super) fn declared_oid(&self, n: usize) -> u32 {
+        self.params.as_ref().and_then(|p| p.oids.lock().unwrap_or_else(|e| e.into_inner()).get(n.saturating_sub(1)).copied()).unwrap_or(0)
     }
 
     pub(super) fn parameter_value(&self, n: usize, pos: usize) -> Result<Value, SqlError> {

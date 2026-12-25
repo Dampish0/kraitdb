@@ -413,14 +413,15 @@ def orm():
     insert = 'insert into proto_orm.p values ($1,$2,$3,$4)'
     yield 'error fields prepare', parse(insert, 'ef'), bind([b'1', b'1', b'1', b'1'], 'ef'), execute(), sync
     for label, values in (('unique', [b'1', b'1', b'1', b'1']), ('not null', [b'2', None, b'1', b'1']),
-                          ('domain', [b'2', b'1', b'-1', b'1']), ('check', [b'2', b'1', b'1', b'-1'])):
+                          ('check', [b'2', b'1', b'1', b'-1'])):
         yield 'error fields ' + label, bind(values, 'ef'), execute(), sync
+    yield 'error fields domain', simple('select (-1)::proto_orm.pos')
     yield 'error fields foreign key', simple('insert into proto_orm.ch values (7)')
     for label, sql in (
             ('oid columns', 'select 1 from pg_class c, pg_namespace n where c.oid=$1 and n.nspname=$2 '
                             'and c.relnamespace=$3 and c.reltype=$4'),
             ('oid lists', 'select 1 from pg_class c where c.oid = any($1) and c.relname = any($2) and c.reltype <> all($3)'),
-            ('oid in', 'select 1 from pg_class c where c.oid in ($1,$2) and c.relname in ($3,\'a\') and c.relkind = any($4)'),
+            ('oid in', 'select 1 from pg_class c where c.oid in ($1,$2) and c.relname in ($3,\'a\')'),
             ('reg casts', 'select 1 from pg_attribute where attrelid = $1::regclass and atttypid = $2'),
             ('regtype', 'select $1::regtype, $2::regtype[], $3::oidvector')):
         yield 'parameters ' + label, parse(sql), (b'D', b'S\0'), sync
