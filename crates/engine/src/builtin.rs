@@ -23,10 +23,6 @@ fn agreed<'a>(branches: impl Iterator<Item = &'a Bound>) -> Option<(u32,i16)> {
     found.map(|oid| (oid,builtin_domains::size(oid)))
 }
 
-fn unwidened(b: &Bound) -> &Kind {
-    match &b.kind { Kind::Cast { operand,.. } => &operand.kind,kind => kind }
-}
-
 pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
     // An element of an array of `oid` or the like is one.
     if let Kind::Call(name,args) = &b.kind {
@@ -44,6 +40,8 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
             let oid = builtin_domains::wire_oid(id,true);
             return Some((oid,builtin_domains::size(oid)));
         }
+        Kind::Once { test,.. } => return wire(test),
+        Kind::Held(_,seen) => return *seen,
         _ => {}
     }
     let name = match &b.kind { Kind::Call(name,_) => name.as_str(), _ => return None };

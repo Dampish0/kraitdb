@@ -677,6 +677,10 @@ def crash(root, n, audit=False):
                     copies += 1
                 else:
                     query(c, "create schema abandoned; create table abandoned.docs(x int); create table transient(i int); insert into transient values(1)", "T")
+                    if mode == 1:
+                        # Until it changes an older object the block keeps its
+                        # writes to itself, and the UPDATE would touch no page.
+                        query(c, "alter table total add extra int", "T")
                     operations = ["alter table payload add extra int default 7",
                                   "update payload set v=repeat('z',800)", "truncate payload"]
                     mid[mode] += interrupt(proc, c, operations[mode])

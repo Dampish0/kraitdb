@@ -124,9 +124,9 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 | Suite | Result on `main` |
 |---|---|
 | [Compatibility corpus](docs/compat.md) | 3,911 of 3,919 statements match |
-| [End-to-end SQL](tests/e2e) | 17,325 of 17,325 statements pass, including documented deviations |
-| Wire protocol | 195 of 195 transcripts pass |
-| [Isolation](tests/isolation) | 629 of 629 concurrent schedules match |
+| [End-to-end SQL](tests/e2e) | 19,528 of 19,528 statements pass, including documented deviations |
+| Wire protocol | 216 of 216 transcripts pass |
+| [Isolation](tests/isolation) | 655 of 655 concurrent schedules match |
 
 The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
 

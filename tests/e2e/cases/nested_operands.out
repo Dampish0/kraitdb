@@ -1,0 +1,366 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+drop schema if exists nested_operands cascade; create schema nested_operands; set search_path = nested_operands, public;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+create table t (a int, b text, z int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+insert into t values (1, 'one', 0), (2, 'two', 1), (3, 'three', 2);
+--
+tag: INSERT 0 3
+
+=== #4 (line 5)
+create sequence s;
+--
+tag: CREATE SEQUENCE
+
+=== #5 (line 6)
+create function noisy(x int) returns int language plpgsql as $$ begin raise notice 'called %', x; return x; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #6 (line 7)
+create function row_of(x int) returns t language sql as $$ select $1, 'one'::text, 0 $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 9)
+select nullif(nextval('s'), 50), nullif(nextval('s'), 50);
+--
+columns: nullif (int8 20) | nullif (int8 20)
+row: 1 | 2
+tag: SELECT 1
+
+=== #8 (line 10)
+select currval('s');
+--
+columns: currval (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #9 (line 11)
+select case nextval('s') when 100 then 'a' when 3 then 'b' when 4 then 'c' else 'd' end;
+--
+columns: case (text 25)
+row: b
+tag: SELECT 1
+
+=== #10 (line 12)
+select nextval('s') in (100, 200, 4), currval('s');
+--
+columns: ?column? (bool 16) | currval (int8 20)
+row: t | 4
+tag: SELECT 1
+
+=== #11 (line 13)
+select nextval('s') not in (100, 200, 300), currval('s');
+--
+columns: ?column? (bool 16) | currval (int8 20)
+row: t | 5
+tag: SELECT 1
+
+=== #12 (line 14)
+select case noisy(2) when 1 then 'one' when 2 then 'two' when 3 then 'three' end;
+--
+notice: NOTICE 00000 called 2
+columns: case (text 25)
+row: two
+tag: SELECT 1
+
+=== #13 (line 15)
+select noisy(5) in (1, 2, 3);
+--
+notice: NOTICE 00000 called 5
+columns: ?column? (bool 16)
+row: f
+tag: SELECT 1
+
+=== #14 (line 16)
+select nullif(noisy(1), noisy(2)), nullif(noisy(1), noisy(1)), nullif(null::int, noisy(1));
+--
+notice: NOTICE 00000 called 1
+notice: NOTICE 00000 called 2
+notice: NOTICE 00000 called 1
+notice: NOTICE 00000 called 1
+columns: nullif (int4 23) | nullif (int4 23) | nullif (int4 23)
+row: 1 | NULL | NULL
+tag: SELECT 1
+
+=== #15 (line 17)
+select a, case noisy(a) when 3 then 'x' when 2 then 'y' end from t order by a;
+--
+notice: NOTICE 00000 called 1
+notice: NOTICE 00000 called 2
+notice: NOTICE 00000 called 3
+columns: a (int4 23) | case (text 25)
+row: 1 | NULL
+row: 2 | y
+row: 3 | x
+tag: SELECT 3
+
+=== #16 (line 18)
+select a from t where noisy(a) in (1, 3) order by a;
+--
+notice: NOTICE 00000 called 1
+notice: NOTICE 00000 called 2
+notice: NOTICE 00000 called 3
+columns: a (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #17 (line 20)
+select a, (select max(u.a) from t u where u.a <= t.a) between 3 and 10 / z from t where a <> 1 order by a;
+--
+columns: a (int4 23) | ?column? (bool 16)
+row: 2 | f
+row: 3 | t
+tag: SELECT 2
+
+=== #18 (line 21)
+select a, (select max(u.a) from t u where u.a <= t.a) in (1, 10 / z) from t order by a;
+--
+columns: a (int4 23) | ?column? (bool 16)
+row: 1 | t
+row: 2 | f
+row: 3 | f
+tag: SELECT 3
+
+=== #19 (line 22)
+select case (select 1) when 1 then 'yes' when 1 / (select 0) then 'no' end;
+--
+columns: case (text 25)
+row: yes
+tag: SELECT 1
+
+=== #20 (line 24)
+select a, (select b from t u where u.a = t.a) in ('one', 'three'), (select b from t u where u.a = t.a) not in ('one', null) from t order by a;
+--
+columns: a (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: 1 | t | f
+row: 2 | f | NULL
+row: 3 | t | NULL
+tag: SELECT 3
+
+=== #21 (line 25)
+select a, (select u.a from t u where u.a = t.a + 1) between 2 and 2, (select u.a from t u where u.a = t.a + 1) not between 2 and 2 from t order by a;
+--
+columns: a (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: 1 | t | f
+row: 2 | f | t
+row: 3 | NULL | NULL
+tag: SELECT 3
+
+=== #22 (line 26)
+select a, 2 between symmetric (select 3) and (select u.a from t u where u.a = t.a), (select 2) between symmetric 3 and 1 from t order by a;
+--
+columns: a (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: 1 | t | t
+row: 2 | t | t
+row: 3 | f | t
+tag: SELECT 3
+
+=== #23 (line 27)
+select ((select 1), (select 2)) in ((1, 1), (1, 2)), ((select 1), (select 2)) between (1, 1) and (1, 3), ((select 1), nextval('s') is null) in ((2, true), (1, false));
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t
+tag: SELECT 1
+
+=== #24 (line 28)
+select (select null::int) in (1, 2), (select null::int) between 1 and 2, case (select null::int) when null then 1 when 2 then 2 else 3 end;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | case (int4 23)
+row: NULL | NULL | 3
+tag: SELECT 1
+
+=== #25 (line 29)
+select case (select 1.0) when 1 then 'int' when 2 then 'two' end, case (select 'abc'::varchar) when 'abd' then 1 when 'abc' then 2 end;
+--
+columns: case (text 25) | case (int4 23)
+row: int | 2
+tag: SELECT 1
+
+=== #26 (line 30)
+select pg_typeof(case (select 1) when 1 then 'pg_class'::regclass when 2 then 't'::regclass end);
+--
+columns: pg_typeof (? 2206)
+row: regclass
+tag: SELECT 1
+
+=== #27 (line 31)
+select case (select 1) when 1 then 't'::regclass when 2 then 'pg_class'::regclass end;
+--
+columns: case (? 2205)
+row: t
+tag: SELECT 1
+
+=== #28 (line 32)
+select sum(a) in (5, 6), sum(a) between 1 and (select 6), case sum(a) when 5 then 'five' when 6 then 'six' end from t;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | case (text 25)
+row: t | t | six
+tag: SELECT 1
+
+=== #29 (line 33)
+select a % 2 as odd, count(*) from t group by case (select a % 2) when 0 then 'e' when 1 then 'o' end, a % 2 order by 1;
+--
+columns: odd (int4 23) | count (int8 20)
+row: 0 | 1
+row: 1 | 2
+tag: SELECT 2
+
+=== #30 (line 34)
+select a, case when (case (select a) when 1 then 1 when 2 then 5 end) in (1, 5) then 'in' else 'out' end from t order by a;
+--
+columns: a (int4 23) | case (text 25)
+row: 1 | in
+row: 2 | in
+row: 3 | out
+tag: SELECT 3
+
+=== #31 (line 35)
+select a from t where (select a) in (1, 2) and a between 2 and 3 order by a;
+--
+columns: a (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #32 (line 36)
+select row_of(a) in (row(1, 'one'::text, 0)::t, row(3, 'one'::text, 0)::t) from t order by a;
+--
+columns: ?column? (bool 16)
+row: t
+row: f
+row: t
+tag: SELECT 3
+
+=== #33 (line 37)
+select a, b from t where row_of(a) = row(2, 'one'::text, 0)::t;
+--
+columns: a (int4 23) | b (text 25)
+row: 2 | two
+tag: SELECT 1
+
+=== #34 (line 38)
+create view v as select a, case (select a) when 1 then 'x' when 2 then 'y' end as c, (select a) in (1, 2) as i, nullif(a, 2) as n from t;
+--
+tag: CREATE VIEW
+
+=== #35 (line 39)
+select * from v order by a;
+--
+columns: a (int4 23) | c (text 25) | i (bool 16) | n (int4 23)
+row: 1 | x | t | 1
+row: 2 | y | t | NULL
+row: 3 | NULL | f | 3
+tag: SELECT 3
+
+=== #36 (line 40)
+select pg_get_viewdef('v', true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT a,\n        CASE ( SELECT t.a)\n            WHEN 1 THEN 'x'::text\n            WHEN 2 THEN 'y'::text\n            ELSE NULL::text\n        END AS c,\n    (( SELECT t.a)) = ANY (ARRAY[1, 2]) AS i,\n    NULLIF(a, 2) AS n\n   FROM t;"
+tag: SELECT 1
+
+=== #37 (line 42)
+select nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(nullif(1, 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2), 2);
+--
+columns: nullif (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #38 (line 43)
+select nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, nullif(3, 1))))))))))))))))))));
+--
+columns: nullif (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #39 (line 44)
+select case case case case case case case case case case case case case case case case case case case case 1 when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end;
+--
+columns: case (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #40 (line 45)
+select case case case case case case case case case case case case case case case case case case case case a when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end when 1 then 1 when 2 then 2 else 3 end from t order by a;
+--
+columns: case (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #41 (line 46)
+select ((((((((((((((((((((((((((((((((((((((((1) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int;
+--
+columns: int4 (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #42 (line 47)
+select ((((((((((((((((((((((((((((((((((((((((a) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int from t order by a;
+--
+columns: int4 (int4 23)
+row: 1
+row: 1
+row: 0
+tag: SELECT 3
+
+=== #43 (line 48)
+select ((((((((((((((((((((((((((((((((((((((((1, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int, 1) in ((1, 1), (2, 2)))::int;
+--
+columns: int4 (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #44 (line 49)
+select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select case (select 1) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end) when 1 then 1 when 2 then 2 end;
+--
+columns: case (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #45 (line 50)
+select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select ((select 1) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int) in (1, 2))::int;
+--
+columns: int4 (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #46 (line 51)
+select (select (select (select (select (select (select (select (select 1 as g group by g) as g group by g) as g group by g) as g group by g) as g group by g) as g group by g) as g group by g) as g group by g);
+--
+columns: g (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #47 (line 52)
+select (select (select (select (select (select (select (select (select 1 as g order by g) as g order by g) as g order by g) as g order by g) as g order by g) as g order by g) as g order by g) as g order by g);
+--
+columns: g (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #48 (line 53)
+select (with recursive q as (select (with recursive q as (select (with recursive q as (select (with recursive q as (select (with recursive q as (select (with recursive q as (select 1 as x union all select 5 from q where false) select x from q) as x union all select 5 from q where false) select x from q) as x union all select 5 from q where false) select x from q) as x union all select 5 from q where false) select x from q) as x union all select 5 from q where false) select x from q) as x union all select 5 from q where false) select x from q);
+--
+columns: x (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #49 (line 55)
+-- setup
+drop schema nested_operands cascade;
+--
+(setup: output not checked)

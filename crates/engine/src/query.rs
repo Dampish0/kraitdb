@@ -18,6 +18,8 @@ pub(crate) struct Reach {
     ctes: BTreeSet<usize>,
     /// The CTEs in scope whose rows depend on no outer row.
     fixed: BTreeSet<usize>,
+    /// The queries inside it that have been bound or copied so far.
+    weight: usize,
 }
 
 fn nearest(a: Option<usize>, b: Option<usize>) -> Option<usize> {
@@ -27,8 +29,9 @@ fn nearest(a: Option<usize>, b: Option<usize>) -> Option<usize> {
 /// The identity of a query that reads nothing of the queries around it, so
 /// that one execution serves a whole statement. It says nothing about what
 /// the query computes, so all are equal.
+/// The second part is how many queries it holds, itself included.
 #[derive(Debug, Clone, Copy)]
-struct Fixed(Option<u64>);
+struct Fixed(Option<u64>, usize);
 
 impl PartialEq for Fixed {
     fn eq(&self, _: &Fixed) -> bool { true }
@@ -75,6 +78,8 @@ pub(crate) struct Execution<'a> {
     work_budget: Option<Arc<Mutex<usize>>>,
     ctes: BTreeMap<usize, (&'a Plan, &'a [Value], CachedRows)>,
     memo: SharedMemo,
+    /// See [`crate::held`]. Every evaluation takes off what it puts on.
+    pub(crate) held: std::rc::Rc<std::cell::RefCell<Vec<Value>>>,
 }
 
 impl<'a> Execution<'a> {
@@ -82,7 +87,7 @@ impl<'a> Execution<'a> {
 
     /// An execution that shares the subquery results of others.
     pub fn sharing(engine: &'a Engine, memo: SharedMemo) -> Execution<'a> {
-        Execution { memo, engine, outer:Vec::new(), work_budget:None, working: BTreeMap::new(),missing: Vec::new(), ctes: BTreeMap::new() }
+        Execution { held: Default::default(), memo, engine, outer:Vec::new(), work_budget:None, working: BTreeMap::new(),missing: Vec::new(), ctes: BTreeMap::new() }
     }
 
     fn memo(&self) -> Result<std::sync::MutexGuard<'_, Memo>, SqlError> {
@@ -128,9 +133,10 @@ fn resolve_key(binder: &mut Binder, e: &sql::Expr, targets: &[Target]) -> Result
     if let ExprKind::Number(text) = &e.kind {
         if let Ok(n) = text.parse::<i32>() {
             let t = usize::try_from(n).ok().and_then(|n| n.checked_sub(1)).and_then(|i| targets.get(i));
-            return t.map(|t| t.bound.clone()).ok_or_else(|| SqlError::at(
+            let t = t.ok_or_else(|| SqlError::at(
                 codes::INVALID_COLUMN_REFERENCE, format!("{} position {} is not in select list", clause, n), e.position,
-            ));
+            ))?;
+            return copied(binder, &t.bound);
         }
     }
     if matches!(e.kind, ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null) {
@@ -145,10 +151,17 @@ fn resolve_key(binder: &mut Binder, e: &sql::Expr, targets: &[Target]) -> Result
             if matches.any(|t| t.bound != first.bound) {
                 return Err(SqlError::at(codes::AMBIGUOUS_COLUMN, format!("{} \"{}\" is ambiguous", clause, name), e.position));
             }
-            return Ok(first.bound.clone());
+            return copied(binder, &first.bound);
         }
     }
     binder.bind(e)
+}
+
+/// A second copy of a select list's expression.
+fn copied(binder: &Binder, b: &Bound) -> Result<Bound, SqlError> {
+    let weight = held::weight(b);
+    if weight > 0 { if let Some(db) = binder.engine { db.weigh(weight)?; } }
+    Ok(b.clone())
 }
 
 fn check_key(b: &Bound,srfs:&[(usize,srf::Function)]) -> Result<(), SqlError> {
@@ -347,6 +360,9 @@ impl Plan {
     }
 
     pub(crate) fn row_width(&self) -> usize { self.width }
+
+    /// How many queries it holds, itself included.
+    pub(crate) fn weight(&self) -> usize { self.fixed.1 }
 
     /// Whether this is a list of expressions that reads no table, as in
     /// `SELECT f(1), 2`, so that nothing is being read when it calls `f`.
@@ -1003,6 +1019,13 @@ impl Engine {
         Ok(())
     }
 
+    /// Count `more` queries as part of the one that's being bound.
+    fn weigh(&self, more: usize) -> Result<(), SqlError> {
+        let mut r = self.reaching()?;
+        r.weight = r.weight.saturating_add(more);
+        held::too_heavy(r.weight)
+    }
+
     /// Bind a query with the rights of the role that it names, if any.
     fn plan_query(&self,s: &Select,outer: Option<&Scope>,hidden: Option<&Scope>,
         resolve_unknown: bool,target:Option<(&Table,bool)>,preset:Option<Scope>) -> Result<Plan,SqlError> {
@@ -1021,7 +1044,7 @@ impl Engine {
         let saved = {
             let mut r = self.reaching()?;
             let fixed = if outer.is_some() || hidden.is_some() { r.fixed.clone() } else { BTreeSet::new() };
-            std::mem::replace(&mut *r, Reach { near: None, ctes: BTreeSet::new(), fixed })
+            std::mem::replace(&mut *r, Reach { near: None, ctes: BTreeSet::new(), fixed, weight: 0 })
         };
         let plan = self.plan_body(s,outer,hidden,resolve_unknown,target,preset);
         let mut r = self.reaching()?;
@@ -1029,10 +1052,13 @@ impl Engine {
         let mut plan = plan?;
         let near = inner.near.filter(|&n| n <= outer.map_or(0,|s| s.columns.len()));
         for c in &s.ctes { inner.ctes.remove(&c.name.position); }
+        let weight = inner.weight.saturating_add(1);
+        plan.fixed.1 = weight;
+        r.weight = r.weight.saturating_add(weight);
         if near.is_none() && inner.ctes.is_empty() && plan.lifted.is_empty() {
             let id = self.subplans.get().wrapping_add(1);
             self.subplans.set(id);
-            plan.fixed = Fixed(Some(id));
+            plan.fixed.0 = Some(id);
         }
         r.near = nearest(r.near, near);
         r.ctes.extend(inner.ctes);
@@ -1327,7 +1353,7 @@ impl Engine {
             }
             if marks.iter().all(|m| m.mode == 0) { marks.clear(); }
         }
-        Ok(Plan { pulled:false,marks,group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, fixed:Fixed(None), set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset, handed:Vec::new() })
+        Ok(Plan { pulled:false,marks,group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, fixed:Fixed(None,1), set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset, handed:Vec::new() })
     }
 
     pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {
@@ -1397,6 +1423,9 @@ impl Engine {
         for row in s.rows.iter().flatten() {
             self.check_cancel()?;
             rows.push(self.plan_branch(row,outer,hidden,false)?);
+            // A list may be long; only the queries in it count.
+            let mut r = self.reaching()?;
+            r.weight = r.weight.saturating_sub(1);
         }
         let name = if s.rows.is_some() { "VALUES" } else { s.op.name() };
         let width = left.targets.len();
@@ -1586,13 +1615,18 @@ fn tuple_key<'a>(engine: &Execution, parts: impl Iterator<Item = &'a Bound>, inp
 }
 
 pub(crate) fn repeatable(b: &Bound) -> bool {
+    steady(b) && b.children().iter().all(|c| repeatable(c))
+}
+
+/// Whether this node, its parts aside, gives one value whenever it's evaluated.
+pub(crate) fn steady(b: &Bound) -> bool {
     match &b.kind {
         Kind::User(..) | Kind::Func(bind::Func::Replication(_),_) | Kind::Scalar(_) | Kind::ArrayQuery(_) |
         Kind::Quantified { .. } | Kind::Exists(_) | Kind::Rows { plan: Some(_), .. } => false,
         Kind::Call(name,_) if crate::signals::volatile(name) || crate::lo_functions::is_function(name) || crate::extensions::volatile(name)
             || crate::search::volatile(name) => false,
         Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"random"|"random_normal"|"setseed"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
-        _ => b.children().iter().all(|c| repeatable(c)),
+        _ => true,
     }
 }
 
@@ -1663,6 +1697,7 @@ impl Engine {
             } else if !references(&c.query).is_empty() { return Err(shape()); }
         }
         let mut plan = self.plan(&c.query,outer,Some(&local))?;
+        if recursive { self.weigh(0)?; }
         // Pure projections over a base source can be evaluated at each
         // use. Volatile calls and recursive worktables must remain shared.
         plan.inline = c.materialized == Some(false) && !recursive &&

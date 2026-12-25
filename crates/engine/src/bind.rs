@@ -124,11 +124,16 @@ pub(crate) enum Kind {
     Case { whens: Vec<(Bound, Bound)>, else_result: Option<Box<Bound>> },
     Coalesce(Vec<Bound>),
     Extreme { args: Vec<Bound>, greatest: bool },
-    /// `nullif(a, b)`: `test` is the bound `a = b`, and `value` is `a`.
-    NullIf { test: Box<Bound>, value: Box<Bound> },
+    /// `nullif(value, other)`. Each is evaluated once.
+    NullIf { value: Box<Bound>, other: Box<Bound> },
     Func(Func, Vec<Bound>),
     Call(String, Vec<Bound>),
     User(u32, Vec<Bound>),
+    /// `values` evaluated once, then `test`, where `Held(i)` is value `i`. See
+    /// [`crate::held`].
+    Once { values: Vec<Bound>, test: Box<Bound> },
+    /// Its place in `values`, and the type that clients see if it's another.
+    Held(usize, Option<(u32, i16)>),
     /// `left op ANY|ALL (array)` with a user operator: `test` is over a row of
     /// `left` and one element.
     Quantify { left: Box<Bound>, array: Box<Bound>, test: Box<Bound>, all: bool },
@@ -168,6 +173,15 @@ impl Bound {
         }
     }
 
+    /// The sub-query that this node itself runs.
+    pub(crate) fn plan(&self) -> Option<&crate::query::Plan> {
+        match &self.kind {
+            Kind::ArrayQuery(plan) | Kind::Scalar(plan) | Kind::Exists(plan) | Kind::Quantified { plan, .. }
+            | Kind::Rows { plan: Some(plan), .. } => Some(&**plan),
+            _ => None,
+        }
+    }
+
     /// A subplan can call a writer even when the outer expression does not.
     pub fn can_call(&self) -> bool {
         matches!(self.kind, Kind::User(..) | Kind::ArrayQuery(_) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. } | Kind::Rows { plan: Some(_), .. })
@@ -192,6 +206,7 @@ impl Bound {
         match self.kind {
             Kind::TypeOf(_) => Some(2206),
             Kind::WireColumn(_,oid) => Some(oid),
+            Kind::Held(_,Some((2206,_))) => Some(2206),
             _ => None,
         }
     }
@@ -200,13 +215,14 @@ impl Bound {
     pub fn children(&self) -> Vec<&Bound> {
         use Kind::*;
         match &self.kind {
-            Extra(_) | Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | OuterAgg(_) | WireColumn(..) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
+            Extra(_) | Held(..) | Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | OuterAgg(_) | WireColumn(..) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
             Stable(operand,_) | TypeOf(operand) | Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
             | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
-            | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } | Quantify { left: a, array: b, .. } => vec![a, b],
+            | Distinct { left: a, right: b, .. } | NullIf { value: a, other: b } | Quantify { left: a, array: b, .. } => vec![a, b],
             Grouping(args) | Call(_, args) | User(_, args) | Func(_, args) | Coalesce(args) | InList { tests: args, .. }
             | Rows { left: args, .. } | Extreme { args, .. } => args.iter().collect(),
+            Once { values, test } => values.iter().chain(std::iter::once(&**test)).collect(),
             Like { operand, pattern, escape, .. } => {
                 let mut v: Vec<&Bound> = vec![operand, pattern];
                 if let Some(e) = escape { v.push(e); }
@@ -787,8 +803,14 @@ impl<'a> Binder<'a> {
             }
             ExprKind::Between { operand, low, high, negated, symmetric } => {
                 let a = self.bind(operand)?;
-                let lo = self.bind(low)?;
-                let hi = self.bind(high)?;
+                let mut lo = self.bind(low)?;
+                let mut hi = self.bind(high)?;
+                let mut values = Vec::new();
+                let a = self.hold(a, false, &mut values);
+                if *symmetric {
+                    lo = self.hold(lo, false, &mut values);
+                    hi = self.hold(hi, false, &mut values);
+                }
                 let forward = self.between(a.clone(), lo.clone(), hi.clone(), at, pos)?;
                 let test = if *symmetric {
                     let backward = self.between(a, hi, lo, at, pos)?;
@@ -796,14 +818,15 @@ impl<'a> Binder<'a> {
                 } else {
                     forward
                 };
-                if *negated {
-                    Ok(Bound::new(Kind::Not(Box::new(test)), Type::Bool, pos))
-                } else {
-                    Ok(test)
-                }
+                let test = if *negated { Bound::new(Kind::Not(Box::new(test)), Type::Bool, pos) } else { test };
+                Ok(crate::held::once(values, test))
             }
             ExprKind::InList { operand, list, negated } => {
                 let a = self.bind(operand)?;
+                let mut values = Vec::new();
+                // PostgreSQL makes one test of a list without columns.
+                let single = list.len() > 1 && !list.iter().any(|e| matches!(e.kind, ExprKind::Column { .. }));
+                let a = if list.len() > 1 { self.hold(a, single, &mut values) } else { a };
                 let mut tests = Vec::new();
                 for item in list {
                     let b = self.bind(item)?;
@@ -817,7 +840,7 @@ impl<'a> Binder<'a> {
                         e
                     })?);
                 }
-                Ok(Bound::new(Kind::InList { tests, negated: *negated }, Type::Bool, pos))
+                Ok(crate::held::once(values, Bound::new(Kind::InList { tests, negated: *negated }, Type::Bool, pos)))
             }
             ExprKind::Like { operand, pattern, escape, negated, case_insensitive } => {
                 let a = self.bind(operand)?;
@@ -902,8 +925,12 @@ impl<'a> Binder<'a> {
                 }),
             ExprKind::Case { operand, whens, else_result } => {
                 let old = self.srfs.len();
+                let mut values = Vec::new();
                 let subject = match operand {
-                    Some(o) => Some(self.bind(o)?),
+                    Some(o) => {
+                        let b = self.bind(o)?;
+                        Some(if whens.len() > 1 { self.hold(b, true, &mut values) } else { b })
+                    }
                     None => None,
                 };
                 let mut conditions = Vec::new();
@@ -933,7 +960,7 @@ impl<'a> Binder<'a> {
                 }
                 let else_result = if else_result.is_some() { coerced.pop().map(Box::new) } else { None };
                 let whens: Vec<(Bound, Bound)> = conditions.into_iter().zip(coerced).collect();
-                Ok(Bound::new(Kind::Case { whens, else_result }, ty, pos))
+                Ok(crate::held::once(values, Bound::new(Kind::Case { whens, else_result }, ty, pos)))
             }
         }
     }
@@ -2216,8 +2243,7 @@ impl<'a> Binder<'a> {
                 let l = self.nullif_left(l,&r)?;
                 let (l, r) = self.comparison_operands(l, r, "=", at)?;
                 let ty = l.ty;
-                let test = Bound::new(Kind::Cmp(CmpOp::Eq, Box::new(l.clone()), Box::new(r)), Type::Bool, pos);
-                Ok(Bound::new(Kind::NullIf { test: Box::new(test), value: Box::new(l) }, ty, pos))
+                Ok(Bound::new(Kind::NullIf { value: Box::new(l), other: Box::new(r) }, ty, pos))
             }
             _ => crate::functions::bind(self, name, bound, at),
         }
