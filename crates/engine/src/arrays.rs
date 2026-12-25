@@ -132,6 +132,7 @@ pub fn unnest(args: &[Value]) -> Res<Vec<Row>> {
 fn subscript(name: &str,args: &[Value],ty: Type) -> Res<Value> {
     use Value::*;
     if ty == Type::Hstore { return crate::hstore_ext::assign(args); }
+    if ty.geo().is_some() && name.starts_with("#set") { return crate::geometry::assign(name,args); }
     let set = name.starts_with("#set");
     let empty = array::Array::empty();
     let mut iter = args.iter();

@@ -328,6 +328,8 @@ pub(super) fn shown_class(table: &Table, index: &Index, n: usize) -> Option<Stri
         let list: Vec<String> = params.iter().map(|(k,v)| format!("{}='{}'",k,v.replace('\'',"''"))).collect();
         return Some(format!("{} ({})",c.name,list.join(", ")));
     }
+    // Only a column of these types takes one, and then by default.
+    if c.method == 2742 && matches!(c.intype,19 | 26) { return None; }
     let ty = *types(table,index).get(n)?;
     if default_class(c.method,ty).map(|d| d.oid) == Some(oid) { return None; }
     Some(c.name.to_string())

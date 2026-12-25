@@ -1,5 +1,6 @@
 //! Which operators and functions the geometric types have, and binding them.
 use super::*;
+use builtins::geo::Geo;
 
 /// The types in the signatures below: P point, S lseg, H path, B box,
 /// Y polygon, L line, C circle, and the results b boolean, f double
@@ -166,17 +167,50 @@ pub(crate) fn prefix(symbol: &str, operand: Bound, at: usize) -> Result<Bound, S
     Ok(Bound::new(Kind::Call(format!("#geo{}", symbol), vec![operand]), result, at))
 }
 
+/// The type of one element of a value that takes subscripts: a number of a
+/// point or line, an end or corner of a segment or box.
+pub(crate) fn element(ty: Type) -> Option<Type> {
+    match ty {
+        Type::Point | Type::Line => Some(Type::Float8),
+        Type::Lseg | Type::Rect => Some(Type::Point),
+        _ => None,
+    }
+}
+
+fn out_of_range(message: &str) -> SqlError { SqlError::new("2202E", message.to_string()) }
+
+/// `#set...` of such a value: the old value, the subscript and the new
+/// element. These have a fixed length, so a NULL value stays NULL, and a NULL
+/// element changes nothing.
+pub(crate) fn assign(name: &str, args: &[Value]) -> Result<Value, SqlError> {
+    if name.get(4..) != Some("i") { return Err(out_of_range("wrong number of array subscripts")); }
+    let [old, index, new] = args else { return Err(out_of_range("wrong number of array subscripts")); };
+    let Value::Int4(index) = index else {
+        return Err(SqlError::new("22004", "array subscript in assignment must not be null".to_string()));
+    };
+    let Value::Geo(shape) = old else { return Ok(Value::Null); };
+    let mut shape = shape.clone();
+    let number = |v: &Value| match v { Value::Float8(x) => Some(*x), _ => None };
+    let point = |v: &Value| match v { Value::Geo(g) => match **g { Geo::Point(p) => Some(p), _ => None }, _ => None };
+    let changed = match (shape.as_mut(), *index) {
+        (Geo::Point(p), 0) => number(new).map(|x| p.x = x),
+        (Geo::Point(p), 1) => number(new).map(|x| p.y = x),
+        (Geo::Line(l), 0) => number(new).map(|x| l.a = x),
+        (Geo::Line(l), 1) => number(new).map(|x| l.b = x),
+        (Geo::Line(l), 2) => number(new).map(|x| l.c = x),
+        (Geo::Lseg(a, _) | Geo::Box(a, _), 0) => point(new).map(|p| *a = p),
+        (Geo::Lseg(_, b) | Geo::Box(_, b), 1) => point(new).map(|p| *b = p),
+        _ => return Err(out_of_range("array subscript out of range")),
+    };
+    Ok(if changed.is_some() { Value::Geo(shape) } else { old.clone() })
+}
+
 /// `p[0]` of a point, a segment, a box or a line.
 pub(crate) fn subscript(name: &str, args: &[Bound], at: usize) -> Option<Result<Bound, SqlError>> {
     let [value, index] = args else { return None; };
     if name != "#geti" { return None; }
     value.ty.geo()?;
-    let ty = match value.ty {
-        Type::Point | Type::Line => Type::Float8,
-        Type::Lseg | Type::Rect => Type::Point,
-        kind => return Some(Err(SqlError::at("42804",
-            format!("cannot subscript type {} because it does not support subscripting", kind.name()), at))),
-    };
+    let Some(ty) = element(value.ty) else { return Some(Err(no_subscript(value.ty, at))); };
     Some(Ok(Bound::new(Kind::Call("#geo[]".to_string(), vec![value.clone(), index.clone()]), ty, at)))
 }
 
@@ -199,6 +233,47 @@ pub(crate) fn signature(name: &str, args: &[Bound]) -> Option<(Vec<Type>, Type)>
             && wanted.iter().zip(&given).all(|(w, t)| *t == Type::Unknown || t == w);
         fits.then(|| (wanted, result))
     })
+}
+
+fn no_subscript(ty: Type, at: usize) -> SqlError {
+    SqlError::at("42804", format!("cannot subscript type {} because it does not support subscripting", ty.name()), at)
+}
+
+impl crate::bind::Binder<'_> {
+    /// `SET p[0] = 9`, where `p` is a geometric value: `args` are the old
+    /// value, the subscripts and the new element.
+    pub(crate) fn geo_assign(&mut self, name: &str, mut args: Vec<Bound>, at: usize) -> Option<Result<Bound, SqlError>> {
+        let ty = args.first()?.ty;
+        if !name.starts_with("#set") || ty.geo().is_none() { return None; }
+        let Some(element) = element(ty) else { return Some(Err(no_subscript(ty, at))); };
+        let new = args.pop()?;
+        Some(self.geo_assigned(name, args, new, element, at))
+    }
+
+    fn geo_assigned(&mut self, name: &str, args: Vec<Bound>, new: Bound, element: Type, at: usize) -> Result<Bound, SqlError> {
+        let ty = args.first().map_or(Type::Unknown, |b| b.ty);
+        let axes = name.get(4..).unwrap_or("");
+        let expected = if axes.chars().all(|c| c == 'i') { element } else { ty };
+        let target = args.first().and_then(|b| b.kind.column_slot())
+            .and_then(|i| self.scope.and_then(|s| s.columns.get(i))).map_or_else(String::new, |c| c.name.clone());
+        let (from, pos) = (new.ty, new.pos);
+        let Some(new) = self.try_coerce(new, expected, None, crate::bind::Coercion::Assignment, pos)? else {
+            return Err(SqlError::at(codes::DATATYPE_MISMATCH, format!(
+                "subscripted assignment to \"{}\" requires type {} but expression is of type {}", target, expected.name(), from.name()), at)
+                .with_hint("You will need to rewrite or cast the expression.".to_string()));
+        };
+        if axes != "i" { return Err(out_of_range("wrong number of array subscripts")); }
+        let mut out = Vec::new();
+        for (i, b) in args.into_iter().enumerate() {
+            let pos = b.pos;
+            out.push(if i == 0 { b } else {
+                self.try_coerce(b, Type::Int4, None, crate::bind::Coercion::Assignment, pos)?
+                    .ok_or_else(|| SqlError::at(codes::DATATYPE_MISMATCH, "array subscript must have type integer".to_string(), pos))?
+            });
+        }
+        out.push(new);
+        Ok(Bound::new(Kind::Call(format!("#ext{}", name), out), ty, at))
+    }
 }
 
 /// Whether a call with these values is one of ours.

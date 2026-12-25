@@ -429,15 +429,17 @@ impl Engine {
         extra.options.elements.clear();
         if let Some(spec) = extra.options.access.take() {
             let mut columns = Vec::new();
+            let mut declared = Vec::new();
             for (n,&(i,_,_)) in keys.iter().enumerate() {
-                let ty = match extra.expressions.get(&n) {
-                    Some((_,b)) => b.ty,
-                    None => table.columns.get(i).ok_or_else(invalid)?.ty,
+                let (ty,domain) = match extra.expressions.get(&n) {
+                    Some((_,b)) => (b.ty,b.wire().unwrap_or(0)),
+                    None => table.columns.get(i).map(|c| (c.ty,c.domain)).ok_or_else(invalid)?,
                 };
                 columns.push((ty,false,false));
+                declared.push(builtin_domains::gin_input(domain,ty));
             }
             self.user_range_method(&spec,&columns)?;
-            let resolved = methods::resolve(&spec,&columns,false,!extra.include.is_empty(),self.class_extensions())?;
+            let resolved = methods::resolve(&spec,&columns,&declared,false,!extra.include.is_empty(),self.class_extensions())?;
             if resolved.is_none() { parameters::class_parameters(&spec)?; }
             if let Some(a) = &resolved { methods::check_enums(self,&spec,a,&columns)?; }
             extra.classes = self.btree_classes(&spec,&columns)?;
@@ -571,6 +573,7 @@ impl Engine {
         let mut extra = Extra::default();
         extra.options.nulls_equal = s.nulls_equal;
         let mut columns = Vec::new();
+        let mut declared = Vec::new();
         for (e,desc,first) in &s.columns {
             let collate = collations::explicit(e,1).map(|(name,at)| (name.to_string(),at));
             let e = e.uncollated_ref();
@@ -583,10 +586,11 @@ impl Engine {
                 extra.expressions.insert(keys.len(),self.settled(&table,e,"index expression")?);
                 EXPR
             };
-            let ty = match extra.expressions.get(&keys.len()) {
-                Some((_,b)) => b.ty,
-                None => table.columns.get(i).ok_or_else(invalid)?.ty,
+            let (ty,domain) = match extra.expressions.get(&keys.len()) {
+                Some((_,b)) => (b.ty,b.wire().unwrap_or(0)),
+                None => table.columns.get(i).map(|c| (c.ty,c.domain)).ok_or_else(invalid)?,
             };
+            declared.push(builtin_domains::gin_input(domain,ty));
             if let Some((name,at)) = collate {
                 if !collations::collatable(ty) { return Err(SqlError::new("42804",format!("collations are not supported by type {}",self.type_name(ty)))); }
                 extra.collations.insert(keys.len(),self.collation_oid(&name).map_err(|e| e.or_at(at))?);
@@ -597,7 +601,7 @@ impl Engine {
         let btree_only = |a: &sql::Access| a.method == "btree" && a.opclasses.iter().all(Option::is_none);
         if let Some(spec) = s.access.as_ref().filter(|a| !btree_only(a)) {
             self.user_range_method(spec,&columns)?;
-            let resolved = methods::resolve(spec,&columns,s.unique || s.nulls_equal,!s.include.is_empty(),self.class_extensions())?;
+            let resolved = methods::resolve(spec,&columns,&declared,s.unique || s.nulls_equal,!s.include.is_empty(),self.class_extensions())?;
             if let Some(a) = &resolved { methods::check_enums(self,spec,a,&columns)?; }
             extra.access = resolved.map(std::sync::Arc::new);
             extra.classes = self.btree_classes(spec,&columns)?;

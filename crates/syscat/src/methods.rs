@@ -207,16 +207,24 @@ fn default_in(all: Vec<Class>, am: u32, ty: Type) -> Option<Class> {
             && (accepts(c.intype,ty) || c.intype == ANYENUM && am == 2742 && matches!(ty,Type::Named(_)))))
 }
 
-fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, installed: Installed) -> Result<Class,SqlError> {
+/// `declared` is for a column whose type is not that of its values, as
+/// [`resolve`] is told: the input type of its classes and its name.
+fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, declared: Option<(u32,&str)>, installed: Installed)
+    -> Result<Class,SqlError> {
+    let label = declared.map_or_else(|| ty.name(),|d| d.1);
     // PostgreSQL has a GiST class for queries, but not rattleDB.
     if method == "gist" && ty == Type::TsQuery {
         let message = "GiST indexes on type tsquery are not supported".to_string();
         return Err(SqlError::new("0A000",message));
     }
     let Some(name) = name else {
-        return default_in(available(installed),am,ty).ok_or_else(|| {
+        let found = match declared {
+            Some((oid,_)) => available(installed).into_iter().find(|c| c.method == am && c.default && c.intype == oid),
+            None => default_in(available(installed),am,ty),
+        };
+        return found.ok_or_else(|| {
             let mut e = SqlError::new("42704",format!(
-                "data type {} has no default operator class for access method \"{}\"",ty.name(),method));
+                "data type {} has no default operator class for access method \"{}\"",label,method));
             e.hint = Some("You must specify an operator class for the index or define a default operator class for the data type.".to_string());
             e
         });
@@ -225,8 +233,8 @@ fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, installed:
     if named.is_empty() {
         return Err(SqlError::new("42704",format!("operator class \"{}\" does not exist for access method \"{}\"",name,method)));
     }
-    named.into_iter().find(|c| fits(c,ty)).ok_or_else(|| SqlError::new("42804",
-        format!("operator class \"{}\" does not accept data type {}",name,ty.name())))
+    named.into_iter().find(|c| declared.map_or_else(|| fits(c,ty),|d| c.intype == d.0)).ok_or_else(|| SqlError::new("42804",
+        format!("operator class \"{}\" does not accept data type {}",name,label)))
 }
 
 fn boolean(v: &str) -> bool {
@@ -296,8 +304,11 @@ fn exclusion_operator(c: &Class, ty: Type, op: &str) -> Result<(),SqlError> {
 
 /// Validate a USING clause. Plain btree yields None; every other method
 /// yields its definition. `columns` are (type, descending, nulls first);
-/// `installed` says which extensions' classes there are.
-pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, include: bool, installed: Installed)
+/// `installed` says which extensions' classes there are. `declared` has, for
+/// each column of type `oid`, `name` or the like, the input type of the GIN
+/// classes that take it and the name of its type.
+pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], declared: &[Option<(u32,&str)>], unique: bool, include: bool,
+    installed: Installed)
     -> Result<Option<Access>,SqlError> {
     let name = spec.method.as_str();
     let method = method_of(name,installed)?;
@@ -314,7 +325,8 @@ pub fn resolve(spec: &sql::Access, columns: &[(Type,bool,bool)], unique: bool, i
     let mut options = spec.options.clone();
     for (n,(ty,desc,first)) in columns.iter().enumerate() {
         let written = spec.opclasses.get(n).and_then(|c| c.as_deref());
-        let c = resolve_class(name,am,written,*ty,installed)?;
+        let own = declared.get(n).copied().flatten().filter(|_| am == 2742);
+        let c = resolve_class(name,am,written,*ty,own,installed)?;
         if let Some(op) = spec.operators.get(n) {
             exclusion_operator(&c,*ty,op)?;
         }
@@ -337,7 +349,7 @@ pub fn btree_classes(spec: &sql::Access, types: &[Type], installed: Installed) -
     if spec.method != "btree" { return Ok(out); }
     for (n,ty) in types.iter().enumerate() {
         let Some(name) = spec.opclasses.get(n).and_then(|c| c.as_deref()) else { continue; };
-        let c = resolve_class("btree",403,Some(name),*ty,installed)?;
+        let c = resolve_class("btree",403,Some(name),*ty,None,installed)?;
         if default_class(403,*ty).map(|d| d.oid) != Some(c.oid) { out.insert(n,c.oid); }
     }
     Ok(out)
@@ -353,10 +365,17 @@ pub fn check_class(oid: u32, ty: Type) -> Result<(),SqlError> {
 /// The classes after ALTER COLUMN TYPE. PostgreSQL builds the index again from
 /// its definition, so a default class becomes the new type's default, and a
 /// class that was written has to take the new type.
-pub fn retyped(access: &Access, types: &[Type]) -> Result<Access,SqlError> {
+pub fn retyped(access: &Access, types: &[Type], declared: &[Option<(u32,&str)>]) -> Result<Access,SqlError> {
     let mut out = access.clone();
-    for (oid,&ty) in out.classes.iter_mut().zip(types) {
+    for (n,(oid,&ty)) in out.classes.iter_mut().zip(types).enumerate() {
         let c = class(*oid).ok_or_else(corrupt)?;
+        if let Some((own,_)) = declared.get(n).copied().flatten().filter(|_| c.method == 2742) {
+            if c.intype != own {
+                let found = classes().into_iter().find(|d| d.method == c.method && d.default && d.intype == own);
+                *oid = found.ok_or_else(corrupt)?.oid;
+            }
+            continue;
+        }
         if fits(&c,ty) { continue; }
         match default_class(c.method,ty).filter(|_| c.default) {
             Some(d) => *oid = d.oid,
@@ -370,11 +389,17 @@ pub fn retyped(access: &Access, types: &[Type]) -> Result<Access,SqlError> {
 /// prints as `~<~` and friends.
 pub fn pattern_class(oid: u32) -> bool { matches!(oid,4217..=4219) }
 
+/// [`fits`] for the values alone: GIN's `name` and `oid` classes index the
+/// text and numbers that columns of those types hold.
+fn holds(c: &Class, ty: Type) -> bool {
+    fits(c,ty) || c.method == 2742 && (c.intype == 19 && ty == Type::Text || c.intype == 26 && ty == Type::Int8)
+}
+
 /// Whether a stored definition names classes of its method for these key types.
 pub fn stored(access: &Access, types: &[Type]) -> bool {
     access.classes.len() == types.len() && (access.operators.is_empty() || access.operators.len() == types.len())
         && !(access.method == Method::Hash && types.len() != 1)
-        && access.classes.iter().zip(types).all(|(&oid,&ty)| class(oid).map_or(false,|c| c.method == access.method.oid() && fits(&c,ty)))
+        && access.classes.iter().zip(types).all(|(&oid,&ty)| class(oid).map_or(false,|c| c.method == access.method.oid() && holds(&c,ty)))
         && check_options(access.method,&access.storage_options()).is_ok()
         && access.classes.iter().enumerate().all(|(n,&oid)| class(oid).map_or(false,|c| class_options::check(&c,&access.class_options(n)).is_ok()))
         && access.options.len() == access.storage_options().len().saturating_add((0..types.len()).map(|n| access.class_options(n).len()).sum())

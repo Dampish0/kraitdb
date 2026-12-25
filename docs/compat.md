@@ -43,8 +43,7 @@ Known differences: the physical layouts, hash codes, btree_gist OIDs
 (fixed, and fewer classes than PostgreSQL's 26), the absent GIN pending
 list, [BRIN, SP-GiST](indexes.md#brin) and geometric GiST indexes kept as
 B+trees, and `bloom`'s hashed pairs in place
-of signatures, and [btree_gin](indexes.md#btree_gin)'s missing `name`, `oid`
-and `"char"` classes. `ON
+of signatures. `ON
 CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
 the insert raises `23P01` (`42704` with `ON CONSTRAINT`) where PostgreSQL
 skips the row.
@@ -97,7 +96,7 @@ Known differences, kept out of those files:
 | A constructor of a range type made by CREATE TYPE in a generated column, an index expression or predicate, or a domain's default or check | accepted | 42883 |
 | Dropping a `subtype_diff` function that a range type names | refused: 2BP01 | dropped; pg_range keeps no reference |
 | GiST and SP-GiST over the [geometric types](geometry.md) | bounding boxes, KNN ordering | read the whole column; `<->` order is a sort |
-| `UPDATE ... SET p[0] = 9`, one coordinate or corner of a geometric value | changes it | 0A000 |
+| `UPDATE ... SET b[1] = point` that puts a box's corners out of order | keeps them as assigned | stores the upper right one first |
 | `IS DISTINCT FROM`, `GREATEST`, `NULLIF` and array equality over geometric values | 42883 | accepted |
 | Ordered-set and hypothetical-set `CREATE AGGREGATE`, temporary aggregates and operators | accepted | 0A000 |
 | Built-in support function of an aggregate or operator outside the listed ones | accepted | 42883 |
@@ -115,7 +114,7 @@ Known differences, kept out of those files:
 | `AT TIME ZONE`, `TRIM` and `SUBSTRING ... FROM` in a stored CHECK, default or index expression, printed back | SQL syntax | the plain function call |
 | `'z'::"char"` | type `"char"` | bpchar |
 | `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
-| `CASE ... THEN NULL ELSE name_col END` | name | text |
+| `CASE ... THEN NULL ELSE name_col END` over a system catalog's column | name | text |
 | pg_attribute system columns (ctid, xmin, ...) | listed | absent (the columns themselves are readable) |
 | LATERAL inside a parenthesized join | sees the tables left of the whole join | sees those inside the parentheses |
 | More than 500 `UNION`s in a chain, 128 queries nested in each other, or nested expressions over 5,000 operators deep in total | accepted while its stack allows | 54001; a VALUES list has no such limit |
@@ -142,7 +141,7 @@ Known differences, kept out of those files:
 | `ALTER TABLE ... SET ACCESS METHOD` | rewrites | not supported |
 | `SET c.j['k'] = ...`, a jsonb or hstore subscript inside a path or from `INSERT ... SELECT` | accepted | 0A000 |
 | Column default of an interval type, printed back | `'...'::interval day to second` | the text as written, `::interval` |
-| `oid`, `name` and `reg*` values ([how they are stored](objects.md#object-identifier-types)): arithmetic and `sum` on `oid`; a composite field of these types; a domain over them; `RAISE` of a `reg*` variable; the type of `CASE`, `COALESCE` or `ARRAY[…]` over them and a column of another type | `42883`; own type; own type and input rules; prints the name; mostly `oid` or `name` | accepted; `bigint` or `text`; `bigint` or `text`; prints the number; `bigint` or `text` |
+| `oid`, `name` and `reg*` values ([how they are stored](objects.md#object-identifier-types)): arithmetic and `sum` on `oid`; a composite field of these types; a domain over them; `RAISE` of a `reg*` variable | `42883`; own type; own type and input rules; prints the name | accepted; `bigint` or `text`; `bigint` or `text`; prints the number |
 | Row type of a relation as an array column (`orm_mv[]`) | accepted | 42704; the array type is only listed in `pg_type` |
 | A stored `pg_catalog.f(...)` call when a user function shadows `f` | stays built in | resolved by name again |
 | `char(n) ~ 'x$'` | matches against the padded value | strips the padding first (`LIKE` keeps it) |

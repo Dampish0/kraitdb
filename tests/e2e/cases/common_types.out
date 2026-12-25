@@ -1,0 +1,504 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP SCHEMA IF EXISTS w20_ct CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+CREATE SCHEMA w20_ct;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 6)
+SET search_path = w20_ct;
+--
+tag: SET
+
+=== #4 (line 7)
+CREATE TABLE t(o oid, n name, rc regclass, rt regtype, rp regproc, rpp regprocedure, i2 int2, i int, b bigint, tx text, v varchar, c char(3), oa oid[], na name[], u numeric, f float8);
+--
+tag: CREATE TABLE
+
+=== #5 (line 8)
+INSERT INTO t VALUES (100,'x','pg_class','int4','now','now()',1,2,3,'x','y','z','{1}','{a}',1.5,2);
+--
+tag: INSERT 0 1
+
+=== #6 (line 9)
+CREATE VIEW ct AS SELECT coalesce(o,1) a, greatest(o,5) b, least(i,o) c, array[o,1] d, array[1,o] e, nullif(n,'x') f,
+ CASE WHEN true THEN n ELSE tx END g, CASE WHEN true THEN tx ELSE n END h, coalesce(n,v) i, coalesce(v,n) j, coalesce(n,c) k, coalesce(c,n) l,
+ coalesce(o,rc) m, coalesce(rc,o) n2, coalesce(i,rc) q, coalesce(o,b) r, coalesce(b,o) s, coalesce(n,'lit') w, coalesce('5',o) x,
+ nullif(o,i) y, nullif(i,o) z, nullif(n,tx) aa, nullif(tx,n) bb, nullif(rc,o) cc, nullif(o,b) dd, nullif(b,o) ee,
+ array[n,tx] ff, array[tx,n] gg, array[rp,rpp] hh, coalesce(o,i2) ii, coalesce(oa,array[1]) jj, coalesce(na,array['a']) kk,
+ array[n,'q'] ll, coalesce(null,o) mm, CASE WHEN true THEN null ELSE n END nn FROM t;
+--
+tag: CREATE VIEW
+
+=== #7 (line 15)
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'ct'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | format_type (text 25)
+row: a | oid
+row: b | oid
+row: c | oid
+row: d | oid[]
+row: e | oid[]
+row: f | name
+row: g | text
+row: h | name
+row: i | name
+row: j | name
+row: k | name
+row: l | name
+row: m | oid
+row: n2 | regclass
+row: q | regclass
+row: r | oid
+row: s | oid
+row: w | name
+row: x | oid
+row: y | oid
+row: z | oid
+row: aa | name
+row: bb | text
+row: cc | oid
+row: dd | oid
+row: ee | oid
+row: ff | name[]
+row: gg | text[]
+row: hh | regproc[]
+row: ii | oid
+row: jj | oid[]
+row: kk | name[]
+row: ll | name[]
+row: mm | oid
+row: nn | name
+tag: SELECT 35
+
+=== #8 (line 16)
+SELECT * FROM ct;
+--
+columns: a (oid 26) | b (oid 26) | c (oid 26) | d (? 1028) | e (? 1028) | f (name 19) | g (text 25) | h (name 19) | i (name 19) | j (name 19) | k (name 19) | l (name 19) | m (oid 26) | n2 (? 2205) | q (? 2205) | r (oid 26) | s (oid 26) | w (name 19) | x (oid 26) | y (oid 26) | z (oid 26) | aa (name 19) | bb (text 25) | cc (oid 26) | dd (oid 26) | ee (oid 26) | ff (? 1003) | gg (? 1009) | hh (? 1008) | ii (oid 26) | jj (? 1028) | kk (? 1003) | ll (? 1003) | mm (oid 26) | nn (name 19)
+row: 100 | 100 | 2 | {100,1} | {1,100} | NULL | x | x | x | y | x | z | 100 | pg_class | 2 | 100 | 3 | x | 5 | 100 | 2 | NULL | NULL | 1259 | 100 | 3 | {x,x} | {x,x} | {now,now} | 100 | {1} | {a} | {x,q} | 100 | NULL
+tag: SELECT 1
+
+=== #9 (line 17)
+SELECT coalesce(o,1), greatest(o,5), array[o,1], nullif(n,'y'), coalesce(n,tx), coalesce(tx,n) FROM t;
+--
+columns: coalesce (oid 26) | greatest (oid 26) | array (? 1028) | nullif (name 19) | coalesce (name 19) | coalesce (text 25)
+row: 100 | 100 | {100,1} | x | x | x
+tag: SELECT 1
+
+=== #10 (line 18)
+SELECT coalesce(null::oid,-1), greatest(rc,'pg_type'), coalesce(n,'x') FROM t;
+--
+columns: coalesce (oid 26) | greatest (? 2205) | coalesce (name 19)
+row: 4294967295 | pg_class | x
+tag: SELECT 1
+
+=== #11 (line 19)
+SELECT array['pg_class'::regclass,'pg_type',1259];
+--
+columns: array (? 2210)
+row: {pg_class,pg_type,pg_class}
+tag: SELECT 1
+
+=== #12 (line 20)
+SELECT pg_typeof(array[array[o],array[2]]), pg_typeof(array[oa,array[1]]), pg_typeof(coalesce(oa,'{2}')), pg_typeof(array['pg_class'::regclass,null]), pg_typeof(array[null::oid]), pg_typeof(coalesce(null,null,1::oid)) FROM t;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: oid[] | oid[] | oid[] | regclass[] | oid[] | oid
+tag: SELECT 1
+
+=== #13 (line 21)
+SELECT pg_typeof(CASE o WHEN 1 THEN rc WHEN 2 THEN 5 END), pg_typeof(greatest(n,'zz')), pg_typeof(coalesce(1,rc,o)), pg_typeof(coalesce(b,i2,rc)) FROM t;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: regclass | name | regclass | regclass
+tag: SELECT 1
+
+=== #14 (line 22)
+SELECT pg_typeof(nullif(rc,rc)), pg_typeof(nullif(rp,1::oid)), pg_typeof(nullif(1,rc)), pg_typeof(nullif(oa,'{2}'::oid[])), pg_typeof(nullif(i,2)) FROM t;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: oid | oid | oid | oid[] | integer
+tag: SELECT 1
+
+=== #15 (line 23)
+SELECT coalesce(o,u) FROM t;
+--
+ERROR 42846 COALESCE could not convert type numeric to oid [position 19]
+
+=== #16 (line 24)
+SELECT coalesce(u,o) FROM t;
+--
+ERROR 42846 COALESCE could not convert type oid to numeric [position 19]
+
+=== #17 (line 25)
+SELECT coalesce(o,f) FROM t;
+--
+ERROR 42846 COALESCE could not convert type double precision to oid [position 19]
+
+=== #18 (line 26)
+SELECT coalesce(o,tx) FROM t;
+--
+ERROR 42804 COALESCE types oid and text cannot be matched [position 19]
+
+=== #19 (line 27)
+SELECT coalesce(n,i) FROM t;
+--
+ERROR 42804 COALESCE types name and integer cannot be matched [position 19]
+
+=== #20 (line 28)
+SELECT coalesce(rt,n) FROM t;
+--
+ERROR 42804 COALESCE types regtype and name cannot be matched [position 20]
+
+=== #21 (line 29)
+SELECT coalesce(rp,rc) FROM t;
+--
+ERROR 42846 COALESCE could not convert type regclass to regproc [position 20]
+
+=== #22 (line 30)
+SELECT coalesce(oa,na) FROM t;
+--
+ERROR 42846 COALESCE could not convert type name[] to oid[] [position 20]
+
+=== #23 (line 31)
+SELECT array[rc,tx] FROM t;
+--
+ERROR 42804 ARRAY types regclass and text cannot be matched [position 17]
+
+=== #24 (line 32)
+SELECT array[o,oa] FROM t;
+--
+ERROR 42804 ARRAY types oid and oid[] cannot be matched [position 16]
+
+=== #25 (line 33)
+SELECT greatest(rc,tx) FROM t;
+--
+ERROR 42804 GREATEST types regclass and text cannot be matched [position 20]
+
+=== #26 (line 34)
+SELECT CASE WHEN true THEN o ELSE tx END FROM t;
+--
+ERROR 42804 CASE types text and oid cannot be matched [position 28]
+
+=== #27 (line 35)
+SELECT pg_typeof(x), x FROM (VALUES (1::oid),(2),('3')) v(x) ORDER BY x;
+--
+columns: pg_typeof (? 2206) | x (oid 26)
+row: oid | 1
+row: oid | 2
+row: oid | 3
+tag: SELECT 3
+
+=== #28 (line 36)
+SELECT pg_typeof(x) FROM (SELECT o FROM t UNION SELECT rc FROM t) v(x);
+--
+columns: pg_typeof (? 2206)
+row: oid
+row: oid
+tag: SELECT 2
+
+=== #29 (line 37)
+SELECT o FROM t UNION ALL SELECT 7 ORDER BY 1;
+--
+columns: o (oid 26)
+row: 7
+row: 100
+tag: SELECT 2
+
+=== #30 (line 38)
+SELECT n FROM t UNION SELECT tx FROM t;
+--
+columns: n (name 19)
+row: x
+tag: SELECT 1
+
+=== #31 (line 39)
+SELECT o FROM t UNION SELECT tx FROM t;
+--
+ERROR 42804 UNION types oid and text cannot be matched [position 30]
+
+=== #32 (line 40)
+SELECT o FROM t UNION SELECT u FROM t;
+--
+ERROR 42846 UNION could not convert type numeric to oid [position 30]
+
+=== #33 (line 41)
+SELECT pg_get_viewdef('ct');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT COALESCE(o, (1)::oid) AS a,\n    GREATEST(o, (5)::oid) AS b,\n    LEAST((i)::oid, o) AS c,\n    ARRAY[o, (1)::oid] AS d,\n    ARRAY[(1)::oid, o] AS e,\n    NULLIF(n, 'x'::name) AS f,\n        CASE\n            WHEN true THEN (n)::text\n            ELSE tx\n        END AS g,\n        CASE\n            WHEN true THEN (tx)::name\n            ELSE n\n        END AS h,\n    COALESCE(n, (v)::name) AS i,\n    COALESCE((v)::name, n) AS j,\n    COALESCE(n, (c)::name) AS k,\n    COALESCE((c)::name, n) AS l,\n    COALESCE(o, (rc)::oid) AS m,\n    COALESCE(rc, (o)::regclass) AS n2,\n    COALESCE((i)::regclass, rc) AS q,\n    COALESCE(o, (b)::oid) AS r,\n    COALESCE((b)::oid, o) AS s,\n    COALESCE(n, 'lit'::name) AS w,\n    COALESCE('5'::oid, o) AS x,\n    NULLIF(o, (i)::oid) AS y,\n    NULLIF((i)::oid, o) AS z,\n    NULLIF(n, tx) AS aa,\n    NULLIF(tx, n) AS bb,\n    NULLIF((rc)::oid, o) AS cc,\n    NULLIF(o, (b)::oid) AS dd,\n    NULLIF((b)::oid, o) AS ee,\n    ARRAY[n, (tx)::name] AS ff,\n    ARRAY[tx, (n)::text] AS gg,\n    ARRAY[rp, (rpp)::regproc] AS hh,\n    COALESCE(o, (i2)::oid) AS ii,\n    COALESCE(oa, (ARRAY[1])::oid[]) AS jj,\n    COALESCE(na, (ARRAY['a'::text])::name[]) AS kk,\n    ARRAY[n, 'q'::name] AS ll,\n    COALESCE(NULL::oid, o) AS mm,\n        CASE\n            WHEN true THEN NULL::name\n            ELSE n\n        END AS nn\n   FROM t;"
+tag: SELECT 1
+
+=== #34 (line 42)
+CREATE TABLE cta AS SELECT coalesce(o,1) a, array[o,1] d, nullif(n,'x') f, coalesce(n,'z') w FROM t;
+--
+tag: SELECT 1
+
+=== #35 (line 43)
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'cta'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | format_type (text 25)
+row: a | oid
+row: d | oid[]
+row: f | name
+row: w | name
+tag: SELECT 4
+
+=== #36 (line 44)
+CREATE TABLE g(id int, p point, b box, l line, s lseg, c circle, pa path, pg polygon, pts point[]);
+--
+tag: CREATE TABLE
+
+=== #37 (line 45)
+INSERT INTO g VALUES (1,'(1,2)','(3,4),(1,2)','{1,2,3}','[(1,2),(3,4)]','<(1,1),2>','((1,2),(3,4))','((1,2),(3,4))','{"(1,2)"}');
+--
+tag: INSERT 0 1
+
+=== #38 (line 46)
+UPDATE g SET p[0]=9 RETURNING p, p[0], p[1];
+--
+columns: p (? 600) | p (float8 701) | p (float8 701)
+row: "(9,2)" | 9 | 2
+tag: UPDATE 1
+
+=== #39 (line 47)
+UPDATE g SET p[1]=8 RETURNING p;
+--
+columns: p (? 600)
+row: "(9,8)"
+tag: UPDATE 1
+
+=== #40 (line 48)
+UPDATE g SET p[0]=NULL RETURNING p;
+--
+columns: p (? 600)
+row: "(9,8)"
+tag: UPDATE 1
+
+=== #41 (line 49)
+UPDATE g SET p[0]='7', p[1]=2 RETURNING p;
+--
+columns: p (? 600)
+row: "(7,2)"
+tag: UPDATE 1
+
+=== #42 (line 50)
+UPDATE g SET p[0]=p[1], p[1]=p[0] RETURNING p;
+--
+columns: p (? 600)
+row: "(2,7)"
+tag: UPDATE 1
+
+=== #43 (line 51)
+UPDATE g SET p[0]=2147483648::int8 RETURNING p;
+--
+columns: p (? 600)
+row: "(2147483648,7)"
+tag: UPDATE 1
+
+=== #44 (line 52)
+UPDATE g SET p[0]=1.5::numeric, p[1]='NaN' RETURNING p;
+--
+columns: p (? 600)
+row: "(1.5,NaN)"
+tag: UPDATE 1
+
+=== #45 (line 53)
+UPDATE g SET p[2]=8;
+--
+ERROR 2202E array subscript out of range
+
+=== #46 (line 54)
+UPDATE g SET p[-1]=8;
+--
+ERROR 2202E array subscript out of range
+
+=== #47 (line 55)
+UPDATE g SET p[NULL]=1;
+--
+ERROR 22004 array subscript in assignment must not be null
+
+=== #48 (line 56)
+UPDATE g SET p[0][0]=1;
+--
+ERROR 2202E wrong number of array subscripts
+
+=== #49 (line 57)
+UPDATE g SET p[0:1]=1;
+--
+ERROR 42804 subscripted assignment to "p" requires type point but expression is of type integer [position 14]
+
+=== #50 (line 58)
+UPDATE g SET p[0]='abc';
+--
+ERROR 22P02 invalid input syntax for type double precision: "abc" [position 19]
+
+=== #51 (line 59)
+UPDATE g SET p[0]='1'::text;
+--
+ERROR 42804 subscripted assignment to "p" requires type double precision but expression is of type text [position 14]
+
+=== #52 (line 60)
+UPDATE g SET p='(1,1)', p[0]=1;
+--
+ERROR 42601 multiple assignments to same column "p"
+
+=== #53 (line 61)
+UPDATE g SET b[0]='(9,9)' RETURNING b;
+--
+columns: b (? 603)
+row: "(9,9),(1,2)"
+tag: UPDATE 1
+
+=== #54 (line 62)
+UPDATE g SET b[1]='(0,0)' RETURNING b, b[0], b[1];
+--
+columns: b (? 603) | b (? 600) | b (? 600)
+row: "(9,9),(0,0)" | "(9,9)" | "(0,0)"
+tag: UPDATE 1
+
+=== #55 (line 63)
+UPDATE g SET b[1]=NULL RETURNING b;
+--
+columns: b (? 603)
+row: "(9,9),(0,0)"
+tag: UPDATE 1
+
+=== #56 (line 64)
+UPDATE g SET b[0]=1;
+--
+ERROR 42804 subscripted assignment to "b" requires type point but expression is of type integer [position 14]
+
+=== #57 (line 65)
+UPDATE g SET b[2]='(0,0)';
+--
+ERROR 2202E array subscript out of range
+
+=== #58 (line 66)
+UPDATE g SET b[0][0]=5;
+--
+ERROR 42804 subscripted assignment to "b" requires type point but expression is of type integer [position 14]
+
+=== #59 (line 67)
+UPDATE g SET l[0]=9 RETURNING l;
+--
+columns: l (? 628)
+row: {9,2,3}
+tag: UPDATE 1
+
+=== #60 (line 68)
+UPDATE g SET l[2]=9 RETURNING l;
+--
+columns: l (? 628)
+row: {9,2,9}
+tag: UPDATE 1
+
+=== #61 (line 69)
+UPDATE g SET l[3]=9;
+--
+ERROR 2202E array subscript out of range
+
+=== #62 (line 70)
+UPDATE g SET s[0]='(9,9)' RETURNING s;
+--
+columns: s (? 601)
+row: [(9,9),(3,4)]
+tag: UPDATE 1
+
+=== #63 (line 71)
+UPDATE g SET s[1][0]=7;
+--
+ERROR 42804 subscripted assignment to "s" requires type point but expression is of type integer [position 14]
+
+=== #64 (line 72)
+UPDATE g SET c[0]=1;
+--
+ERROR 42804 cannot subscript type circle because it does not support subscripting [position 14]
+
+=== #65 (line 73)
+UPDATE g SET pa[0]=1;
+--
+ERROR 42804 cannot subscript type path because it does not support subscripting [position 14]
+
+=== #66 (line 74)
+UPDATE g SET pg[0]=1;
+--
+ERROR 42804 cannot subscript type polygon because it does not support subscripting [position 14]
+
+=== #67 (line 75)
+UPDATE g SET id[0]=1;
+--
+ERROR 42804 cannot subscript type integer because it does not support subscripting [position 14]
+
+=== #68 (line 76)
+UPDATE g SET pts[1]='(7,7)' RETURNING pts;
+--
+columns: pts (? 1017)
+row: "{\"(7,7)\"}"
+tag: UPDATE 1
+
+=== #69 (line 77)
+UPDATE g SET p=NULL;
+--
+tag: UPDATE 1
+
+=== #70 (line 78)
+UPDATE g SET p[0]=1 RETURNING p;
+--
+columns: p (? 600)
+row: NULL
+tag: UPDATE 1
+
+=== #71 (line 79)
+INSERT INTO g(id,p[0]) VALUES (2,1) RETURNING p;
+--
+columns: p (? 600)
+row: NULL
+tag: INSERT 0 1
+
+=== #72 (line 80)
+INSERT INTO g(id,p[0],p[1]) VALUES (3,1,2) RETURNING p;
+--
+columns: p (? 600)
+row: NULL
+tag: INSERT 0 1
+
+=== #73 (line 81)
+CREATE TYPE ct_c AS (q point, n int);
+--
+tag: CREATE TYPE
+
+=== #74 (line 82)
+CREATE TABLE gc(v ct_c);
+--
+tag: CREATE TABLE
+
+=== #75 (line 83)
+INSERT INTO gc VALUES (row('(1,2)',1));
+--
+tag: INSERT 0 1
+
+=== #76 (line 84)
+UPDATE gc SET v.q[0]=5 RETURNING (v).q, (v).n;
+--
+columns: q (? 600) | n (int4 23)
+row: "(5,2)" | 1
+tag: UPDATE 1
+
+=== #77 (line 85)
+UPDATE gc SET v.q[5]=5;
+--
+ERROR 2202E array subscript out of range
+
+=== #78 (line 86)
+DROP SCHEMA w20_ct CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 6 other objects
+tag: DROP SCHEMA

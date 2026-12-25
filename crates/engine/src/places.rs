@@ -50,8 +50,8 @@ fn walk(db: &Engine, path: &str, ty: Type, at: usize) -> Res<Leaf> {
             name = field;
         } else {
             let axes = step.strip_prefix('[').unwrap_or("");
-            let Some(element) = leaf.ty.element() else {
-                if matches!(leaf.ty, Type::Jsonb | Type::Hstore | Type::Point | Type::Line | Type::Lseg | Type::Rect) {
+            let Some(element) = leaf.ty.element().or_else(|| crate::geometry::element(leaf.ty)) else {
+                if matches!(leaf.ty, Type::Jsonb | Type::Hstore) {
                     return Err(SqlError::at("0A000", format!("assigning to a subscript of {} here is not supported", db.type_name(leaf.ty)), at));
                 }
                 return Err(mismatch(format!("cannot subscript type {} because it does not support subscripting", db.type_name(leaf.ty)), at));
