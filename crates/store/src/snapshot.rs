@@ -240,6 +240,8 @@ struct Image {
     rows: BTreeMap<u32,Pages<Tid,Tuple>>,
     indexes: BTreeMap<u32,Index>,
     sizes: BTreeMap<u32,i64>,
+    /// The physical file that each committed relation was read from.
+    files: BTreeMap<u32,u32>,
     /// The catalog entries of this database and the cluster's.
     catalog: Arc<Definitions>,
     /// Logical size of the complete image, shared leaves included.
@@ -343,6 +345,7 @@ impl Image {
 
     fn remove(&mut self, rel: u32) {
         self.sizes.remove(&rel);
+        self.files.remove(&rel);
         if let Some(rows) = self.rows.remove(&rel) {
             for e in rows.entries() { self.bytes = self.bytes.saturating_sub(e.weight()); }
         }
@@ -432,6 +435,8 @@ impl SnapshotGuard {
     pub fn changes(&self) -> &ChangeBatch { &self.0.changes }
     /// Logical size, counting leaves shared with other roots.
     pub fn bytes(&self) -> usize { self.0.logical }
+    /// The physical file behind `rel` when this image read it.
+    pub(crate) fn file(&self, rel: u32) -> Option<u32> { self.0.image.files.get(&rel).copied() }
     pub fn row_id(&self, rel: u32, tid: Tid) -> Option<RowId> {
         self.0.image.rows.get(&rel)?.get(&tid).map(|r| r.0)
     }
@@ -632,7 +637,7 @@ impl Txn {
         let live = |rel: &u32| s.names.phys(space,*rel).is_some();
         let mut image = match prior {
             Some(root) => root.0.image.clone(),
-            None => Image { rows: BTreeMap::new(), indexes: BTreeMap::new(), sizes: BTreeMap::new(), catalog: Arc::default(),
+            None => Image { rows: BTreeMap::new(), indexes: BTreeMap::new(), sizes: BTreeMap::new(), files: BTreeMap::new(), catalog: Arc::default(),
                 generation: csn, next: 0, bytes: 0,
                 meter: budget.meter.clone(), private: budget.private.clone() },
         };
@@ -650,6 +655,7 @@ impl Txn {
         for (rel,phys) in s.names.space(space) {
             let h = s.heaps.get(&phys).ok_or_else(corrupt)?;
             let size = i64::from(db.pool.files().num_pages(phys)?) * 8192;
+            image.files.insert(rel,phys);
             if image.sizes.insert(rel,size).is_some() { continue; }
             image.charge(512,limit)?;
             if let Some(tree) = s.trees.get(&phys) {

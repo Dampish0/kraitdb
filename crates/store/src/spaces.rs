@@ -255,7 +255,7 @@ impl Txn {
 
     /// Allocate a physical relation for a logical OID of `space` and
     /// publish its file and registry row. Rollback unlinks it.
-    fn register(&mut self, db: &Shared, s: &mut State, phys: u32, space: u32, logical: u32) -> Result<(), SqlError> {
+    pub(crate) fn register(&mut self, db: &Shared, s: &mut State, phys: u32, space: u32, logical: u32) -> Result<(), SqlError> {
         // No disk sync here. Without the reservation, no later record of the
         // relation survives a crash either, and recovery removes the file.
         // Without the file, recovery skips the records of an uncommitted
@@ -297,7 +297,7 @@ impl Txn {
         self.unregister(&db, &mut s, phys)
     }
 
-    fn unregister(&mut self, db: &Shared, s: &mut State, phys: u32) -> Result<(), SqlError> {
+    pub(crate) fn unregister(&mut self, db: &Shared, s: &mut State, phys: u32) -> Result<(), SqlError> {
         let tid = entries::find(s, Name::Relation(phys))?.ok_or_else(missing)?;
         let (space, logical) = s.names.of(phys).ok_or_else(missing)?;
         self.edit(db, s, SYSTEM, SYSTEM, Some(tid), None)?;

@@ -263,6 +263,12 @@ SELECT INTO, unlogged tables, index maintenance, CLUSTER and the
 - CONCURRENTLY takes the ordinary locks. CLUSTER moves no rows and, with
   VERBOSE, sends no INFO. REINDEX SYSTEM does nothing, and REINDEX DATABASE
   skips tables the role does not own.
+- `VACUUM` finds the free room of a table's pages and shrinks no file: empty
+  pages at the end of a heap stay (PostgreSQL cuts them off), and index pages
+  that became empty are not reused. `VACUUM FULL` rewrites the table and its
+  indexes. Both hold off writers, and `VACUUM FULL` waits for every open
+  transaction of the database, not just those that used the table
+  ([space](statistics.md#analyze-and-vacuum)).
 - A parenthesized `(SELECT ... INTO t) UNION ...` is refused.
 - [EXPLAIN](explain.md) takes every option and format, but has no costs and
   counts rows only for the whole statement.

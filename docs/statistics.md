@@ -64,9 +64,27 @@ done; (3) `ANALYZE` does not skip tables with a lock conflict.
 VACUUM sets `last_vacuum`, `vacuum_count`, `n_dead_tup` (to 0) and
 `n_ins_since_vacuum`, and with `ANALYZE` also the analyze fields. `VERBOSE`
 prints PostgreSQL's `INFO: vacuuming "rattledb.public.t"` and `INFO: analyzing
-"public.t"` lines; the detailed statistics lines are not produced. Physical
-reclaim (`FULL`, freezing, index cleanup) is accepted and does nothing: the
-store reclaims space by its own means.
+"public.t"` lines; the detailed statistics lines are not produced. Freezing and
+the index cleanup options are accepted and do nothing: the heap keeps no dead
+row versions.
+
+Space (details in [store](store.md#vacuum)):
+
+- `VACUUM` looks at every page of the table, so later inserts and updates use
+  all the free room. Files do not shrink: empty pages at the end of a heap are
+  not cut off, unlike PostgreSQL, because no WAL record says so.
+- `VACUUM FULL` writes the table and every index of it into new files, packed,
+  and removes the old files when it commits. Table and index OIDs stay; `ctid`
+  changes; `xmin` and what open snapshots see do not.
+- Index pages that became empty are not used again until `VACUUM FULL` or
+  `REINDEX`.
+
+Differences from PostgreSQL: plain `VACUUM` waits for open writers and holds
+them off (PostgreSQL's `SHARE UPDATE EXCLUSIVE` does not); `VACUUM FULL` waits
+for every open transaction, like other changes of definitions, where
+PostgreSQL waits for those that have used the table. The tables of one `VACUUM
+FULL` command are one transaction, so a cancel leaves all of them as they
+were; `pg_relation_filenode` does not change.
 
 ## On-disk format
 

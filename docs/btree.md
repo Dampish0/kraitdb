@@ -39,7 +39,11 @@ index.range(Bound::Included(&prefix), Bound::Included(&prefix),
   Hold a logical key lock across visibility checks, waits and retries.
   `force` has the same arguments and skips the probe. It preserves old versions.
 - `delete(&[Value], Tid, &mut append)` returns whether the pair existed.
-  Coordinate removal with MVCC and slot reuse. Empty pages remain routed.
+  Coordinate removal with MVCC and slot reuse. Empty pages remain routed and
+  take only keys of their own range: the file gets smaller again only when
+  `VACUUM FULL` or `REINDEX` builds the tree anew ([store](store.md#vacuum)).
+- `rebuild(pairs, append)` is `bulk_build` from encoded keys, as `range` gives
+  them, with new TIDs. It accepts equal keys: they were checked at insertion.
 - `lookup(&[Value])` returns all matching `Vec<Tid>` in TID order.
   `Tid` is storage's (u32, u16). Apply visibility in the caller.
 - `range(lower, upper, direction, visit)` takes `Bound::Unbounded`,

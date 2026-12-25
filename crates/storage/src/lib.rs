@@ -6,6 +6,7 @@ pub mod ops;
 pub mod file;
 pub mod buffer;
 pub mod heap;
+mod free_space;
 
 pub use heap::{Append, Heap, LoggedOp, Tid};
 
