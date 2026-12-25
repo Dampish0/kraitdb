@@ -106,6 +106,8 @@ struct State {
     targets: Vec<(Option<Spot>,Row)>,
     /// Targets an action already changes.
     touched: BTreeSet<usize>,
+    /// Targets that had their action after they left the join.
+    left: BTreeSet<usize>,
     edits: Vec<Edit>,
     using: [Option<policies::Filter>;3],
     select: Option<policies::Filter>,
@@ -312,9 +314,13 @@ impl Engine {
     /// commit took the row away, so the pair never joined.
     fn merge_existing(&mut self, plan: &MergePlan, actions: &[Option<Events>;3], state: &mut State, i: usize, source: &[Value],
         matched: MergeMatch) -> Result<bool,SqlError> {
-        let mut locked = false;
+        // The row of the statement's snapshot stays as it is: other source
+        // rows join that one. A newer version counts for this pair only.
+        let Some((spot,mut old)) = state.targets.get(i).cloned() else { return Err(no_transaction()); };
+        let mut tid = spot;
+        // The mode of the row lock held so far.
+        let mut held = None;
         loop {
-            let Some((tid,old)) = state.targets.get(i).cloned() else { return Err(no_transaction()); };
             let row = layout(&old,source);
             let Some(action) = self.merge_choose(plan,matched,&row)? else { return Ok(true); };
             let Some(kind) = action.kind() else { return Ok(true); };
@@ -324,8 +330,7 @@ impl Engine {
                     return Err(roles::denied(format!("target row violates row-level security policy {}(USING expression) for table \"{}\"",name,plan.table.name)));
                 }
             }
-            if let (false,Some((oid,t))) = (locked,tid) {
-                locked = true;
+            if let Some((oid,t)) = spot {
                 let events = actions.get(kind).and_then(Option::as_ref).ok_or_else(no_transaction)?;
                 let stored = if plan.table.view.is_some() { events.stored(self)? } else { self.members(&plan.table,false) };
                 let key_change = match action {
@@ -334,22 +339,32 @@ impl Engine {
                     _ => true,
                 };
                 let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };
-                let part = if oid == plan.table.oid { &plan.table } else { self.trigger_table(oid)? };
-                let Some((id,replacement)) = self.tx()?.lock_row(oid,t,mode,locks::WAIT,&part.name)?
-                    else { return Ok(false); };
-                let slot = state.targets.get_mut(i).ok_or_else(no_transaction)?;
-                slot.0 = Some((oid,id));
-                if let Some(newer) = replacement {
-                    let Some(newer) = events.shown(self,oid,newer)? else { return Ok(false); };
-                    slot.1 = newer.clone();
-                    if let Some(f) = &state.select {
-                        if !f.passes(self,&newer)? { return Ok(false); }
+                // The newer version's action may need a stronger lock.
+                if held.map_or(true,|h| h != mode && mode == locks::UPDATE) {
+                    let part = if oid == plan.table.oid { &plan.table } else { self.trigger_table(oid)? };
+                    let Some((id,replacement)) = self.tx()?.lock_row(oid,t,mode,locks::WAIT,&part.name)?
+                        else { return Ok(false); };
+                    held = Some(mode);
+                    tid = Some((oid,id));
+                    if let Some(newer) = replacement {
+                        let Some(newer) = events.shown(self,oid,newer)? else { return Ok(false); };
+                        old = newer;
+                        if let Some(f) = &state.select {
+                            if !f.passes(self,&old)? { return Ok(false); }
+                        }
+                        if matched == MergeMatch::Matched && !self.merge_matches(plan,&layout(&old,source))? {
+                            // The row lives on outside the join: PostgreSQL gives it the
+                            // NOT MATCHED BY SOURCE action before the source row's.
+                            if plan.has_source_clause() {
+                                let none = vec![Value::Null;plan.width];
+                                self.merge_existing(plan,actions,state,i,&none,MergeMatch::NotMatchedBySource)?;
+                                state.left.insert(i);
+                            }
+                            return Ok(false);
+                        }
+                        // WHEN conditions are decided on the newest version.
+                        continue;
                     }
-                    if matched == MergeMatch::Matched && !self.merge_matches(plan,&layout(&newer,source))? {
-                        return Ok(false);
-                    }
-                    // WHEN conditions are decided on the newest version.
-                    continue;
                 }
             }
             let (new,name) = match action {
@@ -504,7 +519,7 @@ impl Engine {
             let none = vec![Value::Null;plan.width];
             for i in 0..state.targets.len() {
                 self.check_cancel()?;
-                if joined.contains(&i) { continue; }
+                if joined.contains(&i) || state.left.contains(&i) { continue; }
                 self.merge_existing(&plan,&actions,&mut state,i,&none,MergeMatch::NotMatchedBySource)?;
             }
         }

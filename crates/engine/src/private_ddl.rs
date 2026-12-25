@@ -28,6 +28,8 @@ fn makes(statement: &Statement, own: &dyn Fn(&QualifiedName) -> bool, permanent:
             TypeAction::Enum(_) | TypeAction::Composite(_) | TypeAction::Range(_) | TypeAction::Domain(..)),
         Statement::Alter(name, action) => own(name) && alters(action, own, 0),
         Statement::DropTable(s) => s.names.iter().all(own),
+        // What refers to a new table is new too, so CASCADE stays among them.
+        Statement::Truncate(names, ..) => names.iter().all(own),
         _ => false,
     }
 }

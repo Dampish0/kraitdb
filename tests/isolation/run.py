@@ -288,6 +288,7 @@ def schedules():
     yield from counters()
     yield from upserts()
     yield from merges()
+    yield from writers()
     yield from layers()
     yield from fires()
     yield from finishes()
@@ -625,11 +626,6 @@ def merges():
             for kind, first in firsts:
                 # Only `add` has a source row for the inserted key.
                 for name, second in (("add", add), ("pick", pick))[:1 if kind == "insert" else 2]:
-                    # A key committed while MERGE waits: PostgreSQL's MERGE
-                    # keeps its snapshot and raises 23505; ours starts after
-                    # the writer, so it matches the row (docs/dml.md).
-                    if decision == "commit" and name == "add" and (kind == "insert" or (label, kind) == ("rc", "merge")):
-                        continue
                     yield f"merge/{label}/{kind}/{name}/{decision}", [("r", level), ("s", level), ("s", PAIR),
                         ("r", first), ("s", "@wait " + second), ("r", decision), ("s", "@drain"),
                         ("s", PAIR), ("s", "commit"), ("w", PAIR)]
@@ -637,6 +633,90 @@ def merges():
             yield f"merge/{label}/first/{decision}", [("r", level), ("s", level), ("s", PAIR), ("r", add),
                 ("s", "@wait update iso_pair set v=v+100 where k=1"), ("r", decision), ("s", "@drain"),
                 ("s", PAIR), ("s", "commit"), ("w", PAIR)]
+
+
+def writers():
+    """Writes that run privately beside other writers: MERGE and COPY FROM
+    wait only for the rows and keys that they need."""
+    child = "select k from iso_child order by k"
+    fired = "select k,op,by from iso_log order by k,op,by"
+    copy = lambda table, *rows: f"@copy copy {table} from stdin\n" + "".join(r + "\n" for r in rows)
+    pair = lambda *keys: copy("iso_pair", *(f"{k}\t{k}\tc" for k in keys))
+    upsert = lambda k, v: (f"merge into iso_pair t using (values({k},{v})) s(k,v) on t.k=s.k "
+                           "when matched then update set v=t.v+s.v when not matched then insert values(s.k,s.v,'m')")
+    # The row leaves the join: its source row then has no match, and the
+    # target row none by source.
+    leave = ("merge into iso_pair t using (values(1,40)) s(k,v) on t.k=s.k and t.v=s.v "
+             "when matched then delete "
+             "when not matched by source and t.k<10 then update set payload='s' "
+             "when not matched then insert values(5,s.v,'n') returning merge_action(),t.k,t.v,t.payload")
+    adopt = ("merge into iso_child t using (values(1)) s(k) on t.k=s.k "
+             "when not matched then insert values(s.k)")
+    for label, level in (("rc", "begin"), ("rr", RR)):
+        held = [("r", level), ("s", level), ("s", PAIR)]
+        done = [("s", "@drain"), ("s", "commit"), ("w", PAIR)]
+        for decision in ("commit", "rollback"):
+            def beside(name, first, second, look=PAIR):
+                return f"writers/{name}/{label}/{decision}", held + [("r", first), ("s", "@wait " + second),
+                    ("r", decision), ("s", "@drain"), ("s", "commit"), ("w", look)]
+            yield beside("merge/new-key", upsert(5, 1), upsert(5, 2))
+            yield beside("merge/reverse-key", upsert(5, 2), upsert(5, 1))
+            yield beside("merge/same-row", upsert(1, 1), upsert(1, 2))
+            yield beside("merge/leaves-value", "update iso_pair set v=41 where k=1", leave)
+            yield beside("merge/leaves-key", "update iso_pair set k=3 where k=1", leave)
+            yield beside("merge/leaves-delete", "delete from iso_pair where k=1", leave)
+            yield beside("merge/parent-gone", "delete from iso_pair where k=1", adopt, child)
+            yield beside("merge/child-first", adopt, "delete from iso_pair where k=1", child)
+            yield beside("copy/new-key", pair(5), pair(6, 5))
+            yield beside("copy/insert", "insert into iso_pair values(5,1,'r')", pair(5))
+            yield beside("copy/then-insert", pair(5), "insert into iso_pair values(5,1,'s')")
+            yield beside("copy/deleted-key", "delete from iso_pair where k=1", pair(1))
+            yield beside("copy/parent-gone", "delete from iso_pair where k=1", copy("iso_child", "1"), child)
+            yield beside("copy/child-first", copy("iso_child", "1"), "delete from iso_pair where k=1", child)
+        for order in ("first", "second"):
+            ends = [("r", "commit"), ("s", "commit")]
+            if order == "second":
+                ends.reverse()
+            for name, first, second in (("copy/apart", pair(5), pair(6)),
+                                        ("copy/beside-update", pair(5), "update iso_pair set v=v+1 where k=1"),
+                                        ("merge/apart", upsert(1, 1), upsert(2, 1)),
+                                        ("merge/beside-insert", upsert(1, 1), "insert into iso_pair values(5,1,'s')")):
+                yield f"writers/{name}/{label}/{order}", held + [("r", first), ("s", second)] + ends + [("w", PAIR)]
+        # Nothing is locked against other writers while a client sends.
+        yield f"writers/copy/slow/{label}", held + [("r", "@copy-begin copy iso_pair from stdin"),
+            ("w", "update iso_pair set v=v+1 where k=1"), ("w", pair(7)), ("w", upsert(2, 1)),
+            ("s", "delete from iso_pair where k=2"), ("s", "commit"),
+            ("r", "@copy-end 5\t1\tc\n"), ("r", "commit"), ("w", PAIR)]
+        yield f"writers/copy/slow-taken/{label}", held + [("r", "@copy-begin copy iso_pair from stdin"),
+            ("w", "insert into iso_pair values(5,9,'w')"), ("r", "@copy-end 5\t1\tc\n"), ("r", "rollback"),
+            ("s", "commit"), ("w", PAIR)]
+        yield f"writers/copy/savepoint/{label}", held + [("r", pair(5)), ("r", "savepoint x"), ("r", pair(6)),
+            ("s", "@wait " + pair(6)), ("r", "rollback to x"), ("s", "@drain"), ("s", "commit"), ("r", "commit"),
+            ("w", PAIR)]
+        # TRUNCATE of the transaction's own table keeps nobody out.
+        yield f"writers/truncate/{label}", held + [("r", "create table iso_made(k serial primary key, v int)"),
+            ("r", "insert into iso_made(v) values(1),(2)"), ("r", "truncate iso_made restart identity"),
+            ("r", "insert into iso_made(v) values(3) returning k,v"), ("w", "update iso_pair set v=v+1 where k=1"),
+            ("s", "delete from iso_pair where k=2"), ("s", "commit"), ("r", "select * from iso_made"),
+            ("r", "rollback"), ("w", PAIR)]
+        yield f"writers/copy/trigger/{label}", held + [("r", copy("iso_fire", "5\t1", "6\t1")),
+            ("s", copy("iso_fire", "7\t1")), ("r", "commit"), ("s", "commit"), ("w", fired)]
+
+
+    # SERIALIZABLE tracks what these writes read: each pair below is a write skew.
+    level = "begin isolation level serializable"
+    total = lambda into, source: (f"merge into {into} t using (select sum(v) as v from {source}) s on t.k=1 "
+                                  "when matched then update set v=s.v")
+    absent = ("merge into iso_pair t using (values(5)) s(k) on t.k=s.k "
+              "when matched then update set v=0 when not matched then do nothing")
+    for name, first, second in (
+            ("merge", [total("iso_a", "iso_b")], [total("iso_b", "iso_a")]),
+            ("merge-absent", [absent, "update iso_a set v=v+1 where k=1"],
+             ["select v from iso_a where k=1", "insert into iso_pair values(5,1,'s')"]),
+            ("copy", ["select sum(v) from iso_pair where k<10", copy("iso_c", "7\t7")],
+             ["select sum(v) from iso_c", pair(7)])):
+        yield f"writers/serializable/{name}", [("r", level), ("s", level), *(("r", q) for q in first),
+            *(("s", q) for q in second), ("r", "commit"), ("s", "commit"), ("w", PAIR)]
 
 
 def layers():
@@ -842,7 +922,43 @@ def notifications():
         ("w", "notify iso,'while waiting'"), ("s", "commit"), ("r", "@drain"), ("r", "commit")]
 
 
+def copy_in(conn, sql):
+    """Send COPY FROM and read up to the server's request for data."""
+    conn._send(b"Q", sql.encode() + b"\x00")
+    kind, r = conn._read_message()
+    while kind == "N":
+        kind, r = conn._read_message()
+    assert kind == "G", (sql, kind)
+
+
+def copy_out(conn, data):
+    """Send the data and read the outcome, as `run` reports one."""
+    conn._send(b"d", data.encode())
+    conn._send(b"c", b"")
+    rows = []
+    while True:
+        kind, r = conn._read_message()
+        if kind == "Z":
+            conn.status = r.byte().decode()
+            return [conn.status, rows]
+        if kind == "C":
+            rows.append(r.cstring())
+        elif kind == "E":
+            code = pgclient._fields(r)["C"]
+            assert code in ("40001", "23505", "23503", "40P01", "25P02", "23P01"), code
+            rows.append(code)
+
+
 def run(conn, sql):
+    if sql.startswith("@copy-begin "):
+        copy_in(conn, sql[12:])
+        return "copying"
+    if sql.startswith("@copy-end "):
+        return copy_out(conn, sql[10:])
+    if sql.startswith("@copy "):
+        statement, data = sql[6:].split("\n", 1)
+        copy_in(conn, statement)
+        return copy_out(conn, data)
     if sql == "@disconnect":
         conn.sock.close()
         return "closed"

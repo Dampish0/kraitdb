@@ -14,14 +14,22 @@ use store::{SnapshotGuard, Csn, Budget, locks::{self,Client,Resource}};
 #[path = "prepared.rs"]
 mod prepared;
 
-struct Probe(Arc<TcpStream>,engine::Settings,Arc<AtomicBool>);
+struct Probe(Watch,engine::Settings,Arc<AtomicBool>);
+
+/// The client's connection, or a second handle of its socket while COPY has
+/// the stream to itself.
+enum Watch { Stream(Arc<TcpStream>), Socket(std::net::TcpStream) }
 
 impl locks::Check for Probe {
     fn check(&self) -> Result<(),SqlError> {
         if self.1.expired()? || self.2.load(Ordering::Relaxed) {
             return Err(SqlError::new("57014","canceling statement due to user request".to_string()));
         }
-        if self.0.disconnected().unwrap_or(true) {
+        let gone = match &self.0 {
+            Watch::Stream(s) => s.disconnected(),
+            Watch::Socket(s) => tls::closed(s),
+        };
+        if gone.unwrap_or(true) {
             return Err(SqlError::new("08006","client disconnected".to_string()));
         }
         Ok(())
@@ -212,7 +220,7 @@ impl<'a> Batch<'a> {
             timeout:self.settings.lock_timeout, deadlock:self.settings.deadlock_timeout,
             repeatable:matches!(self.settings.isolation(),"repeatable read"|"serializable"),
             check:if self.leaving { None }
-                else { Some(Arc::new(Probe(stream.clone(),self.settings.clone(),self.cancel.clone()))) } }
+                else { Some(Arc::new(Probe(Watch::Stream(stream.clone()),self.settings.clone(),self.cancel.clone()))) } }
     }
 
     /// Take logical admission before physical ownership. In particular
@@ -242,7 +250,7 @@ impl<'a> Batch<'a> {
         let repeatable = client.repeatable;
         if ddl { self.lock_schema(&client,stmt)?; }
         let dml = matches!(stmt,Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) | Statement::Merge(_) |
-            Statement::LockTable(..) | Statement::With(..));
+            Statement::LockTable(..) | Statement::With(..)) || matches!(stmt,Statement::Copy(c) if c.input);
         let data = dml || define || matches!(stmt,Statement::Select(_) | Statement::Explain(_) | Statement::DeclareCursor(_));
         let control = matches!(stmt,Statement::Start(_) | Statement::Begin | Statement::BeginReadOnly |
             Statement::BeginReadWrite | Statement::Setting { .. } | Statement::Savepoint(_) |
@@ -520,9 +528,14 @@ impl<'a> Batch<'a> {
             || matches!(stmt, Statement::Discard(sql::Discard::All | sql::Discard::Temp)) && self.has_temporary();
         let define = self.begin(stream,stmt,text,mode,ddl)?;
         self.ddl |= ddl;
-        // COPY holds the stream during transfer and runs serialized.
+        // COPY needs the only handle of the stream for its transfer, so its
+        // lock waits watch a second one.
         let mut client = self.client(stream);
-        if matches!(stmt,Statement::Copy(_)) { client.check = None; }
+        if matches!(stmt,Statement::Copy(_)) {
+            client.check = if self.leaving { None } else {
+                stream.watcher().ok().map(|s| Arc::new(Probe(Watch::Socket(s),self.settings.clone(),self.cancel.clone())) as Arc<dyn locks::Check>)
+            };
+        }
         self.command = advance(self.command)?;
         let db = self.db.as_mut().ok_or_else(missing)?;
         db.participate(client,false)?;

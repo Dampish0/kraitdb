@@ -186,7 +186,7 @@ impl Engine {
 
     /// Cached SPI plans skip run(), so check permissions again at execution.
     pub(crate) fn check_write(&self, name: &str) -> Result<(), SqlError> {
-        let private = (matches!(name,"INSERT"|"UPDATE"|"DELETE") && !self.reading.nested || matches!(name,"nextval()"|"setval()"))
+        let private = (matches!(name,"INSERT"|"UPDATE"|"DELETE"|"MERGE") && !self.reading.nested || matches!(name,"nextval()"|"setval()"))
             && self.tx()?.private_writer()
             || !matches!(name,"INSERT"|"UPDATE"|"DELETE"|"MERGE"|"nextval()"|"setval()") && self.tx()?.defining();
         if !name.is_empty() && !private { self.tx()?.deny(); }

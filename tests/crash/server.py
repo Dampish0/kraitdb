@@ -895,6 +895,17 @@ def readers(root):
     print("old readers, partial writer, restart and index passed")
 
 
+def copy_rows(conn, table, data):
+    """COPY FROM inside a block."""
+    conn._send(b"Q", f"copy {table} from stdin\0".encode())
+    kind = conn._read_message()[0]
+    assert kind == "G", kind
+    conn._send(b"d", data.encode())
+    conn._send(b"c", b"")
+    while (kind := conn._read_message()[0]) != "Z":
+        assert kind == "C", kind
+
+
 def writers(root):
     """Kill with private writes, blocked waiters and a racing decision."""
     from contextlib import ExitStack
@@ -902,11 +913,16 @@ def writers(root):
     with server(root) as proc, ExitStack() as stack:
         admin = stack.enter_context(connect())
         query(admin, "create table cuts(k int primary key,v int); create index cv on cuts(v); "
-                     "insert into cuts select g,0 from generate_series(1,8) g")
+                     "insert into cuts select g,0 from generate_series(1,8) g; "
+                     "create table loads(n int primary key,w int)")
         writers = [stack.enter_context(connect()) for _ in range(4)]
         waiters = [stack.enter_context(connect()) for _ in writers]
         for i, w in enumerate(writers):
             query(w, f"begin; update cuts set v={i+1} where k in ({i+1},{i+5})", "T")
+            base = i*100
+            copy_rows(w, "loads", "".join(f"{base+n}\t{i}\n" for n in (1,2,3)))
+            query(w, f"merge into loads t using (values({base+1},{i}),({base+50},{i})) s(n,w) on t.n=s.n "
+                     "when matched then update set w=t.w+10 when not matched then insert values(s.n,s.w)", "T")
         assert query(admin, read).rows == [[str(k),"0"] for k in range(1,9)]
         query(writers[0], "commit")
         for i, c in enumerate(waiters):
@@ -921,8 +937,13 @@ def writers(root):
     for _ in range(2):
         with server(root), connect() as c:
             rows = query(c, read).rows
-            assert rows in ([[str(k), str(1 if k in (1,5) else last if k in (4,8) else 0)]
-                              for k in range(1,9)] for last in (0,4)), rows
+            outcomes = [[[str(k), str(1 if k in (1,5) else last if k in (4,8) else 0)]
+                         for k in range(1,9)] for last in (0,4)]
+            assert rows in outcomes, rows
+            # The racing writer's COPY and MERGE share the fate of its UPDATE.
+            committed = (0,3) if rows == outcomes[1] else (0,)
+            loaded = [[str(i*100+n), str(i+10 if n == 1 else i)] for i in committed for n in (1,2,3,50)]
+            assert query(c, "select n,w from loads order by n").rows == loaded
             assert query(c, "select k from cuts where v=1 order by k").rows == [["1"],["5"]]
     print("4 writers, 4 blocked updates, durable ACK, atomic racing commit and 2 restarts passed")
 
