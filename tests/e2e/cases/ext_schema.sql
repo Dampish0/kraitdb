@@ -164,3 +164,12 @@ DROP TABLE xs_w CASCADE;
 DROP FUNCTION IF EXISTS xs_tg();
 DROP SCHEMA xs CASCADE;
 DROP ROLE xs_reader;
+-- A view over a column of an extension's type goes with the column.
+CREATE SCHEMA xs;
+CREATE EXTENSION hstore SCHEMA xs;
+CREATE TABLE xs_o (id int, h xs.hstore);
+CREATE VIEW xs_ov AS SELECT h OPERATOR(xs.->) 'a' AS x FROM xs_o;
+DROP SCHEMA xs;
+DROP SCHEMA xs CASCADE;
+SELECT to_regclass('xs_ov');
+DROP TABLE xs_o;

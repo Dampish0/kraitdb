@@ -40,8 +40,11 @@ Without `SCHEMA`, an extension goes into the first schema of `search_path`
 (`3F000` if there is none). Its functions, types, operators and operator
 classes are found through `search_path` or by qualified name, including
 `OPERATOR(s.%)` and `s.gin_trgm_ops`, and naming the schema of a function
-needs `USAGE` on it. Stored views, defaults, constraints and indexes keep
-working when the extension moves.
+needs `USAGE` on it. Stored views, defaults, constraints, indexes, policies,
+trigger conditions and `BEGIN ATOMIC` bodies keep working when the extension
+moves, and `pg_get_viewdef` shows the schema it is in now. citext's
+comparisons and patterns and hstore's `=` and `<>` can be written as
+`OPERATOR(s.=)`, as `pg_dump` does.
 
 `ALTER EXTENSION x SET SCHEMA s` moves one (`plpgsql` can't: `0A000`), and
 `ALTER EXTENSION x UPDATE [TO v]` reports that the only version is installed

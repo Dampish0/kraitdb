@@ -936,3 +936,46 @@ tag: DROP SCHEMA
 DROP ROLE xs_reader;
 --
 tag: DROP ROLE
+
+=== #162 (line 168)
+CREATE SCHEMA xs;
+--
+tag: CREATE SCHEMA
+
+=== #163 (line 169)
+CREATE EXTENSION hstore SCHEMA xs;
+--
+tag: CREATE EXTENSION
+
+=== #164 (line 170)
+CREATE TABLE xs_o (id int, h xs.hstore);
+--
+tag: CREATE TABLE
+
+=== #165 (line 171)
+CREATE VIEW xs_ov AS SELECT h OPERATOR(xs.->) 'a' AS x FROM xs_o;
+--
+tag: CREATE VIEW
+
+=== #166 (line 172)
+DROP SCHEMA xs;
+--
+ERROR 2BP01 cannot drop schema xs because other objects depend on it
+
+=== #167 (line 173)
+DROP SCHEMA xs CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA
+
+=== #168 (line 174)
+SELECT to_regclass('xs_ov');
+--
+columns: to_regclass (? 2205)
+row: NULL
+tag: SELECT 1
+
+=== #169 (line 175)
+DROP TABLE xs_o;
+--
+tag: DROP TABLE
