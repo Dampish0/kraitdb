@@ -43,31 +43,35 @@ pub fn sized(value: Value) -> Result<Value, SqlError> {
 /// every level of rows in rows doubles the quotes of those inside it.
 pub fn printable(value: &Value) -> Result<(), SqlError> { within(extent(value).0) }
 
-/// About how long a value's text is, and how many characters in it a row or
-/// array around it would double.
-fn extent(value: &Value) -> (usize, usize) {
-    let mut total = (2usize, 0usize);
+/// About how long a value's text is, how many characters in it a row or array
+/// around it would double, and whether that would put it in quotes. Numbers
+/// and times count as nothing: only what can grow with the nesting matters.
+fn extent(value: &Value) -> (usize, usize, bool) {
+    let mut total = (2usize, 0usize, true);
     let mut add = |v: &Value| {
-        let (bytes, doubled) = extent(v);
+        let (bytes, doubled, quoted) = extent(v);
         total.0 = total.0.saturating_add(bytes).saturating_add(doubled);
         total.1 = total.1.saturating_add(doubled.saturating_mul(2));
         // Commas, and quotes around what needs them.
-        if doubled > 0 || matches!(v, Value::Record(..) | Value::SearchRecord(_) | Value::Array(..)) {
+        if quoted {
             total.0 = total.0.saturating_add(3);
             total.1 = total.1.saturating_add(2);
         }
     };
-    let plain = |s: &str| (s.len(), s.bytes().filter(|b| matches!(b, b'"' | b'\\')).count());
+    let plain = |s: &str| (s.len(), s.bytes().filter(|b| matches!(b, b'"' | b'\\')).count(),
+        s.is_empty() || s.eq_ignore_ascii_case("null")
+            || s.bytes().any(|b| matches!(b, b'"' | b'\\' | b'(' | b')' | b'{' | b'}' | b',' | b' ' | 9..=13)));
     match value {
         Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) | Value::Enum(_,_,s) => return plain(s),
         Value::Json(j) => return plain(j.as_str()),
-        Value::Bytea(b) => return (b.len().saturating_mul(2), 1),
+        Value::Bytea(b) => return (b.len().saturating_mul(2), 1, true),
         Value::Jsonb(_) | Value::Hstore(_) | Value::TsVector(_) | Value::TsQuery(_) | Value::JsonPath(_) | Value::Range(..) =>
-            return format_text(value).map_or((0, 0), |s| plain(&s)),
+            return format_text(value).map_or((0, 0, false), |s| plain(&s)),
+        Value::Temporal(_) | Value::Timetz(..) | Value::Geo(_) | Value::Tid(..) => return (0, 0, true),
         Value::Record(_,fields,_) => { for (_,v) in fields { add(v); } }
         Value::SearchRecord(fields) => { for v in fields.iter() { add(v); } }
         Value::Array(_,a) => { for v in a.unnest().flatten() { add(v); } }
-        _ => return (0, 0),
+        _ => return (0, 0, false),
     }
     total
 }
@@ -346,15 +350,17 @@ mod tests {
     #[test]
     fn rows_in_rows_have_a_longest_text() {
         let row = |v| Value::Record(2249, vec![(Type::Text, v)], None);
-        let mut v = row(Value::Text("a b".to_string()));
-        for _ in 0..12 { v = row(v); }
-        // The estimate is never short of the real text, nor far from it.
-        let real = format_text(&v).map_or(0, |s| s.len());
-        let (bytes, _) = extent(&v);
-        assert!(bytes >= real && bytes <= real.saturating_mul(4));
-        assert!(printable(&v).is_ok());
-        for _ in 0..20 { v = row(v); }
-        assert!(printable(&v).map_err(|e| e.code) == Err("54000"));
+        for text in ["a b", "ab", "", "a\"b", "a,b", "null"] {
+            let mut v = row(Value::Text(text.to_string()));
+            for _ in 0..12 { v = row(v); }
+            // The estimate is never short of the real text, nor far from it.
+            let real = format_text(&v).map_or(0, |s| s.len());
+            let (bytes, _, _) = extent(&v);
+            assert!(bytes >= real && bytes <= real.saturating_mul(3));
+            assert!(printable(&v).is_ok());
+            for _ in 0..20 { v = row(v); }
+            assert!(printable(&v).map_err(|e| e.code) == Err("54000"));
+        }
     }
 
     #[test]
