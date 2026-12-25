@@ -679,6 +679,20 @@ impl Engine {
                 _ => {}
             }
         }
+        // A view that reads a column that goes, goes with it.
+        for t in self.tables.values().filter(|t| t.oid >= 16384 && t.view.is_none()) {
+            for c in t.columns.iter().filter(|c| provides(ext, c.ty)) {
+                let root = format!("column {} of table {}", c.name, self.reg_name(2205, t.oid));
+                for (oid, label, on) in self.view_dependents(t.oid, root, Some(&c.name)) {
+                    if out.iter().any(|d| d.0 == oid) { continue; }
+                    let Some(v) = self.tables.values().find(|v| v.oid == oid) else { continue; };
+                    let Some(view) = &v.view else { continue; };
+                    let kind = if view.materialized { "MATERIALIZED VIEW" } else { "VIEW" };
+                    let drop = format!("DROP {} IF EXISTS {} CASCADE", kind, qualified(v.schema, &v.name));
+                    out.push((oid, found_in(format!("{} depends on {}", label, on), drop, 0)));
+                }
+            }
+        }
         // Policies and trigger conditions, which hold their text.
         for (&oid, p) in &self.sec().policies {
             let Some(what) = p.clauses().into_iter().find_map(|c| mentioned(ext, &c.src)) else { continue; };
