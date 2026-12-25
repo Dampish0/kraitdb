@@ -305,25 +305,10 @@ impl Engine {
         self.remove_acl(id)
     }
 
-    /// Stored expressions hold the function of an operator, not the operator,
-    /// so anything that uses the function counts as using it. `CASCADE` leaves
-    /// those objects be: they keep the function.
-    fn operator_unused(&self, id: u32) -> Result<(), SqlError> {
-        let function = self.objects.operators.get(&id).map_or(0, |o| o.function);
-        if function < 16384 { return Ok(()); }
-        let found = self.dependents_of(&[function], &sequence::Gone::default())?;
-        if found.iter().all(|f| matches!(f.what, sequence::Dependent::Operator { .. })) { return Ok(()); }
-        let label = self.operator_label(id);
-        let mut e = SqlError::new("2BP01", format!("cannot drop {} because other objects depend on it", label))
-            .with_detail(found.iter().filter(|f| !matches!(f.what, sequence::Dependent::Operator { .. }))
-                .map(|f| format!("{} depends on {}", f.label, label)).collect::<Vec<_>>().join("\n"));
-        e.hint = Some("Use DROP ... CASCADE to drop the dependent objects too.".to_string());
-        Err(e)
-    }
-
     pub(super) fn drop_operator(&mut self, missing: bool, targets: Vec<OperatorRef>, cascade: bool)
         -> Result<QueryResult, SqlError> {
         let mut result = QueryResult::command("DROP OPERATOR".to_string());
+        let mut ids: Vec<u32> = Vec::new();
         for target in targets {
             let name = qualified(&target.0);
             let id = match self.operator_for(target) {
@@ -337,9 +322,14 @@ impl Engine {
                 Err(e) => return Err(e),
             };
             self.require_owner(id, "operator", &name.name)?;
-            if !cascade { self.operator_unused(id)?; }
-            self.delete_operator(id)?;
+            if !ids.contains(&id) { ids.push(id); }
         }
+        let gone = sequence::Gone { objects: ids.iter().copied().collect(), column: None };
+        let root = match ids.as_slice() { [id] => Some(self.operator_label(*id)), _ => None };
+        let mut found = views::Cascade::default();
+        self.drop_dependents(&ids, &gone, cascade, &mut found)?;
+        found.finish(cascade, root.as_deref(), &mut result)?;
+        for id in ids { self.delete_operator(id)?; }
         self.invalidate();
         Ok(result)
     }

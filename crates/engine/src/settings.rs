@@ -511,8 +511,12 @@ impl Settings {
         let done = QueryResult::command(if command == "reset" { "RESET" } else { "SET" }.to_string());
         if command == "reset" && name == "all" {
             let keys: Vec<_> = self.values.keys().filter(|k| !TRANSACTION.contains(&k.as_str())).cloned().collect();
-            for k in keys { self.run("reset",&k,None)?; }
-            return Ok(done);
+            // As in PostgreSQL, this also resets what the user may not set
+            // or reset by name.
+            let admin = std::mem::replace(&mut self.is_superuser,true);
+            let result = keys.iter().try_for_each(|k| self.run("reset",k,None).map(|_| ()));
+            self.is_superuser = admin;
+            return result.map(|()| done);
         }
         let Some(s) = find(name) else {
             let key = name.to_ascii_lowercase();
@@ -635,6 +639,12 @@ impl Settings {
 }
 
 impl Engine {
+    /// Whether `session_replication_role` is `replica`: ordinary triggers,
+    /// rules and foreign keys then leave the session's writes alone.
+    pub(crate) fn replica(&self) -> Result<bool,SqlError> {
+        Ok(self.settings.current("session_replication_role")?.as_deref() == Some("replica"))
+    }
+
     /// SET, RESET and SHOW, including the role, which needs the catalog.
     pub(crate) fn assign(&self, s: &mut Settings, command: &str, name: &str, input: Option<&str>) -> Result<QueryResult,SqlError> {
         let local = command == "set local";

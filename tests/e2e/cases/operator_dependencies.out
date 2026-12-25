@@ -1,0 +1,250 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+drop schema if exists w22_od cascade;
+--
+notice: NOTICE 00000 schema "w22_od" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 3)
+create schema w22_od;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+set search_path = w22_od, public;
+--
+tag: SET
+
+=== #4 (line 5)
+create function f(int,int) returns bool language sql immutable as 'select $1 = $2';
+--
+tag: CREATE FUNCTION
+
+=== #5 (line 6)
+create operator ===> (leftarg=int, rightarg=int, function=f);
+--
+tag: CREATE OPERATOR
+
+=== #6 (line 7)
+create operator ==> (leftarg=int, rightarg=int, function=int4eq);
+--
+tag: CREATE OPERATOR
+
+=== #7 (line 8)
+create operator !! (rightarg=int, function=int4um);
+--
+tag: CREATE OPERATOR
+
+=== #8 (line 9)
+create view zv as select 1 ===> 2 as x;
+--
+tag: CREATE VIEW
+
+=== #9 (line 10)
+create table t (a int check (a ===> a), b bool default (1 ===> 1), c bool generated always as (a ===> 1) stored, d int default (!! 3));
+--
+tag: CREATE TABLE
+
+=== #10 (line 11)
+create index ti on t ((a ===> 2)) where a ===> 3;
+--
+tag: CREATE INDEX
+
+=== #11 (line 12)
+create domain dm as int check (value ===> value);
+--
+tag: CREATE DOMAIN
+
+=== #12 (line 13)
+create view v2 as select a from t where a ==> 1;
+--
+tag: CREATE VIEW
+
+=== #13 (line 14)
+create policy p1 on t using (exists (select 1 where a ===> 1));
+--
+tag: CREATE POLICY
+
+=== #14 (line 15)
+create rule r1 as on insert to t where new.a ===> 100 do instead nothing;
+--
+tag: CREATE RULE
+
+=== #15 (line 16)
+drop operator ===>(int,int);
+--
+ERROR 2BP01 cannot drop operator ===>(integer,integer) because other objects depend on it
+
+=== #16 (line 17)
+drop operator ==>(int,int);
+--
+ERROR 2BP01 cannot drop operator ==>(integer,integer) because other objects depend on it
+
+=== #17 (line 18)
+drop operator !!(none,int);
+--
+ERROR 2BP01 cannot drop operator !!(NONE,integer) because other objects depend on it
+
+=== #18 (line 19)
+drop operator ===>(int,int), ==>(int,int);
+--
+ERROR 2BP01 cannot drop desired object(s) because other objects depend on them
+
+=== #19 (line 20)
+drop function f(int,int);
+--
+ERROR 2BP01 cannot drop function f(integer,integer) because other objects depend on it
+
+=== #20 (line 21)
+select pg_get_viewdef('zv'), pg_get_viewdef('v2');
+--
+columns: pg_get_viewdef (text 25) | pg_get_viewdef (text 25)
+row: " SELECT (1 ===> 2) AS x;" | " SELECT a\n   FROM t\n  WHERE (a ==> 1);"
+tag: SELECT 1
+
+=== #21 (line 22)
+select pg_get_constraintdef(oid) from pg_constraint where conrelid='w22_od.t'::regclass order by conname;
+--
+columns: pg_get_constraintdef (text 25)
+row: CHECK ((a ===> a))
+tag: SELECT 1
+
+=== #22 (line 23)
+select pg_get_expr(adbin, adrelid) from pg_attrdef where adrelid='w22_od.t'::regclass order by adnum;
+--
+columns: pg_get_expr (text 25)
+row: "(1 ===> 1)"
+row: "(a ===> 1)"
+row: "(!! 3)"
+tag: SELECT 3
+
+=== #23 (line 24)
+insert into t (a) values (1);
+--
+tag: INSERT 0 1
+
+=== #24 (line 25)
+select a, b, c, d from t;
+--
+columns: a (int4 23) | b (bool 16) | c (bool 16) | d (int4 23)
+row: 1 | t | t | -3
+tag: SELECT 1
+
+=== #25 (line 26)
+drop operator ==>(int,int) cascade;
+--
+notice: NOTICE 00000 drop cascades to view v2
+tag: DROP OPERATOR
+
+=== #26 (line 27)
+drop operator !!(none,int) cascade;
+--
+notice: NOTICE 00000 drop cascades to default value for column d of table t
+tag: DROP OPERATOR
+
+=== #27 (line 28)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #28 (line 29)
+drop operator ===>(int,int) cascade;
+--
+notice: NOTICE 00000 drop cascades to 8 other objects
+tag: DROP OPERATOR
+transaction status: T
+
+=== #29 (line 30)
+select column_name from information_schema.columns where table_schema='w22_od' and table_name='t' order by ordinal_position;
+--
+columns: column_name (name 19)
+row: a
+row: b
+row: d
+tag: SELECT 3
+transaction status: T
+
+=== #30 (line 31)
+insert into t (a) values (100);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #31 (line 32)
+select count(*) from t;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #32 (line 33)
+rollback;
+--
+tag: ROLLBACK
+
+=== #33 (line 34)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #34 (line 35)
+drop function f(int,int) cascade;
+--
+notice: NOTICE 00000 drop cascades to 9 other objects
+tag: DROP FUNCTION
+transaction status: T
+
+=== #35 (line 36)
+rollback;
+--
+tag: ROLLBACK
+
+=== #36 (line 38)
+create view direct as select f(1, 2) as x;
+--
+tag: CREATE VIEW
+
+=== #37 (line 39)
+drop operator ===>(int,int) cascade;
+--
+notice: NOTICE 00000 drop cascades to 8 other objects
+tag: DROP OPERATOR
+
+=== #38 (line 40)
+select * from direct;
+--
+columns: x (bool 16)
+row: f
+tag: SELECT 1
+
+=== #39 (line 41)
+drop function f(int,int);
+--
+ERROR 2BP01 cannot drop function f(integer,integer) because other objects depend on it
+
+=== #40 (line 42)
+drop view direct;
+--
+tag: DROP VIEW
+
+=== #41 (line 43)
+drop function f(int,int);
+--
+tag: DROP FUNCTION
+
+=== #42 (line 44)
+drop operator if exists ===>(int,int);
+--
+notice: NOTICE 00000 operator ===> does not exist, skipping
+tag: DROP OPERATOR
+
+=== #43 (line 45)
+drop schema w22_od cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA

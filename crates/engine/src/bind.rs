@@ -1757,6 +1757,10 @@ impl<'a> Binder<'a> {
     }
 
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, builtin: bool, at: usize, pos: usize, opts: &sql::Options) -> Result<Bound, SqlError> {
+        if let Some(pin) = self.engine.map_or_else(||crate::literals::Pin::read(name).filter(|p|p.operator != 0 && p.oid < 16384),|db|db.fitting_operator(name)) {
+            let args = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
+            return self.pinned_operator(&pin,args,at);
+        }
         if let Some(pin) = self.engine.map_or_else(||crate::literals::Pin::read(name),|db|db.fitting(name)) {
             let args = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
             return self.pinned_call(&pin,args,at);

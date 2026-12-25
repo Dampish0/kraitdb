@@ -256,7 +256,7 @@ impl Engine {
                 for s in &t.args { args.extend_from_slice(s.as_bytes()); args.push(0); }
                 let keys: Vec<_> = t.columns.iter().filter_map(|s| table.column_index(s).map(|i| i.saturating_add(1).to_string())).collect();
                 rows.push(&[("oid",id(oid)),("tgname",text(&t.name)),("tgrelid",id(table.oid)),("tgfoid",id(t.function_oid)),
-                    ("tgtype",I(kind)),("tgenabled",text(if t.enabled {"O"} else {"D"})),("tgparentid",id(parent)),
+                    ("tgtype",I(kind)),("tgenabled",text(&char::from(t.enabled).to_string())),("tgparentid",id(parent)),
                     ("tgconstrrelid",id(t.from_oid)),("tgconstrindid",id(0)),("tgconstraint",id(constraint)),
                     ("tgdeferrable",B(t.mode.is_some())),("tginitdeferred",B(t.mode==Some(true))),("tgnargs",num(t.args.len())),
                     ("tgoldtable",t.old_table().map_or(N,text)),("tgnewtable",t.new_table().map_or(N,text)),

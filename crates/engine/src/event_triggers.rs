@@ -220,7 +220,7 @@ impl Engine {
 
     /// The functions of the triggers that `event` and `tag` fire.
     fn event_functions(&self, event: &str, tag: &str) -> Result<Vec<u32>, SqlError> {
-        let replica = self.settings.current("session_replication_role")?.as_deref() == Some("replica");
+        let replica = self.replica()?;
         Ok(self.objects.events.values().filter(|t| t.event == event
             && (t.enabled == 'A' || t.enabled == if replica { 'R' } else { 'O' })
             && (t.tags.is_empty() || t.tags.iter().any(|x| x == tag))).map(|t| t.function).collect())

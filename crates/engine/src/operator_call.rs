@@ -91,8 +91,21 @@ impl Binder<'_> {
             None if symbol == "@" && right.ty.is_numeric() => {
                 Ok(Bound::new(Kind::Func(bind::Func::Abs, vec![right.clone()]), right.ty, at))
             }
-            None if symbol == "~" && matches!(right.ty, Type::Int2 | Type::Int4 | Type::Int8) => Ok(right.clone()),
             None => Err(invalid()),
+        }
+    }
+
+    /// A stored call of a user operator whose function is a built-in one.
+    pub(super) fn pinned_operator(&mut self, pin: &literals::Pin, args: Vec<Bound>, at: usize)
+        -> Result<Bound, SqlError> {
+        let (name, ..) = aggregates::builtin_line(pin.oid).ok_or_else(invalid)?;
+        let (symbol, _) = operators::builtin_symbol(name).ok_or_else(invalid)?;
+        let mut operands = Vec::new();
+        for (b, &ty) in args.into_iter().zip(&pin.arguments) { operands.push(self.coerce_implicit(b, ty)?); }
+        let right = operands.pop().ok_or_else(invalid)?;
+        match operands.pop() {
+            Some(l) => self.builtin_binary(&binary_op(symbol), l, right, at, at),
+            None => self.builtin_operator(symbol, None, &right, at),
         }
     }
 
@@ -111,8 +124,9 @@ impl Binder<'_> {
             }
             let (name, ..) = aggregates::builtin_line(o.function).ok_or_else(invalid)?;
             let (symbol, _) = operators::builtin_symbol(name).ok_or_else(invalid)?;
+            db.note_call(at, &literals::Pin { oid: o.function, result: o.result,
+                arguments: converted.iter().map(|b| b.ty).collect(), pack: None, order: Vec::new(), operator: id });
             let right = converted.pop().ok_or_else(invalid)?;
-            if !converted.is_empty() { db.note_operator(at, symbol); }
             return match converted.pop() {
                 Some(l) => self.builtin_binary(&binary_op(symbol), l, right, at, at),
                 None => self.builtin_operator(symbol, None, &right, at),
@@ -127,7 +141,7 @@ impl Binder<'_> {
         } else { f.as_ref() };
         let pin = literals::Pin { oid: o.function, result: functions_user::result_type(f),
             arguments: f.args.iter().filter(|a| a.mode != "out").map(|a| a.ty).collect(), pack: None,
-            order: Vec::new() };
+            order: Vec::new(), operator: id };
         db.note_call(at, &pin);
         let call = self.pinned_call(&pin, operands, at)?;
         db.record_binding(o.function, true)?;

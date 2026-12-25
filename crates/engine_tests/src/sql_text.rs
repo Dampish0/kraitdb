@@ -425,3 +425,45 @@ fn dropped_relations_leave_no_access_method_record() {
     assert!(bound_relations(&db).is_ok_and(|n| n==0));
     assert!(db.close().is_ok());
 }
+
+/// Stored definitions name functions and types by OID. Text that a user
+/// writes may not, wherever it's read: that would go past a schema's USAGE.
+#[test]
+fn stored_names_are_refused() {
+    let mut db=database("reserved");
+    assert!(run(&mut db,"create role caller; create schema hidden; create schema open;
+        create type hidden.pair as (a int, b int);
+        create function hidden.f(int) returns int language sql as 'select $1+1';
+        create view open.v as select hidden.f(1) as x;
+        create table open.t(a int default hidden.f(2), check (hidden.f(a) > 0));
+        grant usage, create on schema open to caller; grant select on open.v to caller").is_ok());
+    let id=rows(&mut db,"select 'hidden.f(int)'::regprocedure::oid::int").concat().into_iter().flatten().collect::<String>();
+    let ty=rows(&mut db,"select 'hidden.pair'::regtype::oid::int").concat().into_iter().flatten().collect::<String>();
+    let (f,t)=(format!("\"#user:{}:23:23:\"(1)",id),format!("\"#type:{}\"",ty));
+    // What is stored by OID still works.
+    assert!(rows(&mut db,"select x from open.v")==vec![vec![s("2")]]);
+    assert!(run(&mut db,"insert into open.t default values").is_ok());
+    assert!(run(&mut db,"set role caller").is_ok());
+    assert!(code(&mut db,"select hidden.f(1)")=="42501");
+    let escaped=f.replace("\"#user","U&\"\\0023user");
+    for text in [format!("select {}",f),format!("select {}",escaped),format!("select null::{}",t),
+        format!("create view open.w as select {} as x",f),
+        format!("create table open.w(a int default {})",f),
+        format!("create function open.g(a {}) returns int language sql as 'select 1'",t),
+        format!("create function open.g() returns int language sql as $$ select {} $$",f),
+        format!("create function open.g() returns int language plpgsql as $$ begin return {}; end $$",f),
+        format!("do $$ declare x {}; begin end $$",t),
+        format!("do $$ begin perform {}; end $$",f),
+        format!("do $$ begin execute 'select {}'; end $$",f),
+        format!("select * from ts_stat('select to_tsvector({}::text)')",f)] {
+        assert!(code(&mut db,&text)=="42939");
+    }
+    assert!(code(&mut db,&format!("select '{}'::regtype",t))=="42704");
+    // A body that wasn't checked when it was created is refused when it runs.
+    assert!(run(&mut db,&format!("set check_function_bodies = off;
+        create function open.a() returns int language sql as $$ select {} $$;
+        create function open.b() returns int language plpgsql as $$ begin return {}; end $$",f,f)).is_ok());
+    assert!(code(&mut db,"select open.a()")=="42939");
+    assert!(code(&mut db,"select open.b()")=="42939");
+    assert!(db.close().is_ok());
+}

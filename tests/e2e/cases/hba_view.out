@@ -1,0 +1,57 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+select attname, format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'pg_catalog.pg_hba_file_rules'::regclass and attnum > 0 order by attnum;
+--
+columns: attname (name 19) | format_type (text 25)
+row: rule_number | integer
+row: file_name | text
+row: line_number | integer
+row: type | text
+row: database | text[]
+row: user_name | text[]
+row: address | text
+row: netmask | text
+row: auth_method | text
+row: options | text[]
+row: error | text
+tag: SELECT 11
+
+=== #2 (line 3)
+select count(*) from pg_hba_file_rules where error is not null;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #3 (line 4)
+drop role if exists w22_hba_user;
+--
+notice: NOTICE 00000 role "w22_hba_user" does not exist, skipping
+tag: DROP ROLE
+
+=== #4 (line 5)
+create role w22_hba_user;
+--
+tag: CREATE ROLE
+
+=== #5 (line 6)
+set role w22_hba_user;
+--
+tag: SET
+
+=== #6 (line 7)
+select * from pg_hba_file_rules;
+--
+ERROR 42501 permission denied for view pg_hba_file_rules
+
+=== #7 (line 8)
+reset role;
+--
+tag: RESET
+
+=== #8 (line 9)
+drop role w22_hba_user;
+--
+tag: DROP ROLE

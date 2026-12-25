@@ -90,6 +90,8 @@ pub trait Sessions: Send + Sync {
     fn reload(&self) -> bool;
     /// When they were last loaded, in microseconds since 2000.
     fn loaded(&self) -> Option<i64>;
+    /// The path of the access rules file, if one is configured.
+    fn access_rules(&self) -> Option<String>;
 }
 
 #[derive(Clone, Default)]

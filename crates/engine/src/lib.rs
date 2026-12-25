@@ -106,6 +106,7 @@ mod aggregates;
 mod aggregate_call;
 mod operators;
 mod operator_call;
+mod operator_dependencies;
 mod row_compare;
 mod casts;
 mod collations;

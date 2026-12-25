@@ -427,7 +427,7 @@ impl Engine {
     }
 
     /// Bind what `def` would run, so CREATE RULE refuses what could not.
-    pub(super) fn check_rule(&self, def: &RuleDef, rel: u32) -> Result<(), SqlError> {
+    pub(crate) fn check_rule(&self, def: &RuleDef, rel: u32) -> Result<(), SqlError> {
         let table = Target::of(self.rule_table(rel)?);
         let all: BTreeSet<usize> = (0..table.columns.len()).collect();
         // Every column of both rows, typed, from the relation itself.
@@ -683,7 +683,7 @@ impl Engine {
         if self.objects.rules.active.len() >= DEPTH {
             return Err(SqlError::new("54001", "stack depth limit exceeded".to_string()));
         }
-        let replica = self.settings.current("session_replication_role")?.as_deref() == Some("replica");
+        let replica = self.replica()?;
         let mut rules = Vec::new();
         for (_, rule) in self.rules_on(rel, event) {
             if !super::fires(rule.enabled, replica) { continue; }

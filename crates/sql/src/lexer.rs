@@ -64,6 +64,21 @@ fn syntax(message: String, position: usize) -> SqlError {
 /// Starts the name that stands for a user function in a stored definition.
 pub const PIN: &str = "#user:";
 
+/// Starts the word that stands for a user type in a stored definition.
+pub const TYPE_PIN: &str = "#type:";
+
+/// Refuses the names that only a stored definition may hold. They name an
+/// object by its OID, past the schema's privileges, so nobody may write one.
+pub fn check_reserved(tokens: &[Token]) -> Result<(), SqlError> {
+    match tokens.iter().find_map(|t| match &t.kind {
+        TokenKind::Word { text, quoted: true } if text.starts_with(PIN) || text.starts_with(TYPE_PIN) => Some((text, t.start)),
+        _ => None,
+    }) {
+        Some((text, at)) => Err(SqlError::at("42939", format!("name \"{}\" is reserved", text), at)),
+        None => Ok(()),
+    }
+}
+
 /// Cuts an identifier to `MAX_IDENTIFIER_LENGTH` bytes without splitting a character.
 /// The name that pins a user function lists its argument types and stays whole.
 fn truncate_identifier(mut s: String) -> String {

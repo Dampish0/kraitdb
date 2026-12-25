@@ -38,6 +38,9 @@ impl Config {
     /// The policy for one connection, from its first byte to its login.
     pub fn policy(&self) -> Arc<Policy> { Arc::clone(&self.current().0) }
 
+    /// The path given to --hba.
+    pub fn access_rules(&self) -> Option<String> { self.hba.clone() }
+
     /// When the files were last loaded, in microseconds since 2000.
     pub fn loaded(&self) -> i64 { self.current().1 }
 

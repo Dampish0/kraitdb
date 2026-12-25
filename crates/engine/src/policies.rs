@@ -138,7 +138,7 @@ fn clause(c:&mut Cursor) -> Result<String,SqlError> {
 
 /// The syntax tree of a stored policy expression.
 pub(super) fn stored_expression(src:&str) -> Result<sql::Expr,SqlError> {
-    let Some(Statement::Select(s))=sql::parse(&format!("{}{})",PREFIX,src))?.pop() else { return Err(no_transaction()); };
+    let Some(Statement::Select(s))=sql::parse_stored(&format!("{}{})",PREFIX,src))?.pop() else { return Err(no_transaction()); };
     only(s)
 }
 
@@ -252,6 +252,16 @@ impl Engine {
         bound.map(|((b,_),_)|Some(b))
     }
 
+    /// Bind a clause as its table's owner, to see what its names mean.
+    pub(super) fn bind_clause(&self,t:&Table,c:&Clause) -> Result<Bound,SqlError> {
+        let e=if c.queries() { only(c.definition().query(self)?)? } else { stored_expression(&c.src)? };
+        if !c.queries() { return bind(t,&c.alias,&e,Some(self)); }
+        let role=self.view_role.replace(Some(self.owner_id(t.oid)));
+        let bound=self.nested(||self.stored(Some(&c.calls),||self.policy_query(t,&c.alias,&c.own,&e)));
+        self.view_role.set(role);
+        bound.map(|(b,_)|b)
+    }
+
     /// A clause as PostgreSQL prints it.
     pub(super) fn policy_text(&self,t:&Table,c:&Clause,pretty:bool) -> Option<String> {
         let e=if c.queries() { only(c.definition().query(self).ok()?).ok()? } else { stored_expression(&c.src).ok()? };
@@ -298,7 +308,7 @@ impl Engine {
 
     fn policy_clause(&self,t:&Table,c:&mut Cursor) -> Result<Clause,SqlError> {
         let src=clause(c)?;
-        let Some(Statement::Select(mut s))=sql::parse(&format!("{}{})",PREFIX,src))?.pop() else { return Err(no_transaction()); };
+        let Some(Statement::Select(mut s))=sql::parse_stored(&format!("{}{})",PREFIX,src))?.pop() else { return Err(no_transaction()); };
         if let Some(SelectItem::Expr { expr,.. })=s.items.first() {
             if has_queries(expr) { return self.policy_queries(t,&src,s); }
         }

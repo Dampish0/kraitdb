@@ -400,20 +400,20 @@ impl<'a> Reader<'a> {
         self.coerce(n,16,false).filter(|n| self.db.under(n.ty).0 == 16)
     }
 
+    /// A user operator, which its pin names.
+    fn pinned_operator(&self, pin: &literals::Pin, args: Vec<Node>) -> Option<Node> {
+        let o = self.db.objects.operators.get(&pin.operator)?;
+        let types: Vec<u32> = pin.arguments.iter().map(|t| resolve::oid(*t)).collect();
+        let shown = self.db.operator_shown(o);
+        Some(make(Form::Op { symbol: written(&shown).into_owned(),args: self.every(args,&types)? },resolve::oid(pin.result)))
+    }
+
     fn operator(&self, symbol: &str, left: Option<Node>, right: Node, at: Option<usize>) -> Option<Node> {
-        let mut symbol = symbol.strip_prefix("pg_catalog.").unwrap_or(symbol).to_string();
+        let symbol = symbol.strip_prefix("pg_catalog.").unwrap_or(symbol).to_string();
         let kinds = (left.as_ref().map(|n| n.ty),right.ty);
         let args: Vec<Node> = left.into_iter().chain(Some(right)).collect();
         if let Some(noted) = at.and_then(|at| self.facts.call(at)) {
-            if let Some(real) = literals::builtin(noted) { symbol = real.to_string(); }
-            else {
-                let pin = literals::Pin::read(noted)?;
-                let local = symbol.rsplit_once('.').map_or(symbol.as_str(),|p| p.1);
-                let o = self.db.objects.operators.values().find(|o| o.name == local && o.function == pin.oid)?;
-                let types: Vec<u32> = pin.arguments.iter().map(|t| resolve::oid(*t)).collect();
-                let shown = self.db.operator_shown(o);
-                return Some(make(Form::Op { symbol: written(&shown).into_owned(),args: self.every(args,&types)? },resolve::oid(pin.result)));
-            }
+            return self.pinned_operator(&literals::Pin::read(noted)?,args);
         }
         if symbol.contains('.') { return None; }
         if let ([l,r],Some(_)) = (args.as_slice(),kinds.0) {
@@ -835,6 +835,9 @@ impl<'a> Reader<'a> {
         if within { nodes.extend(order.iter().map(|k| k.node.clone())); }
         let types: Vec<u32> = nodes.iter().map(|n| n.ty).collect();
         let settled = Some(name).filter(|n| n.starts_with(sql::lexer::PIN));
+        if let Some(pin) = settled.and_then(|n| literals::Pin::read(n)).filter(|p| p.operator != 0) {
+            return self.pinned_operator(&pin,nodes);
+        }
         let (shown,types,result,pack,aggregate) = match self.facts.call(at).or(settled) {
             Some(noted) => {
                 let pin = literals::Pin::read(noted)?;

@@ -11,8 +11,11 @@ use super::*;
 pub(super) struct Literals {
     /// A literal's text and the text that replaces it.
     text: BTreeMap<usize,(String,String)>,
-    /// The pin of each user function that's called.
+    /// The pin of each user function and operator that's called.
     calls: BTreeMap<usize,String>,
+    /// The user operators that it uses, and the functions that it calls by name.
+    operators: BTreeSet<u32>,
+    direct: BTreeSet<u32>,
     /// The columns that each `*` or `t.*` stands for.
     stars: BTreeMap<usize,String>,
     /// The columns of the functions in FROM, with their types' OIDs.
@@ -26,15 +29,14 @@ pub(super) struct Literals {
 }
 
 impl Literals {
+    pub fn operators(&self) -> &BTreeSet<u32> { &self.operators }
+    pub fn direct(&self) -> &BTreeSet<u32> { &self.direct }
     pub fn call(&self,pos:usize) -> Option<&str> { self.calls.get(&pos).map(String::as_str) }
     pub fn cast(&self,pos:usize) -> Option<(Type,Option<usize>,u32)> { self.types.get(&pos).copied() }
     pub fn reads(&self) -> &BTreeSet<(u32,i16)> { &self.reads }
     pub fn has(&self) -> &BTreeSet<u32> { &self.has }
     pub fn function(&self,pos:usize) -> Option<&[(String,u32,i32)]> { self.functions.get(&pos).map(Vec::as_slice) }
 }
-
-/// The built-in operator that a noted call stands for.
-pub(super) fn builtin(noted:&str) -> Option<&str> { noted.strip_prefix(BUILTIN) }
 
 /// How an expression of a table or domain is bound. Loading a definition and
 /// writing rows bind it without a session; only its own text counts then.
@@ -43,14 +45,14 @@ pub(super) type Session<'a> = Option<&'a Engine>;
 
 use sql::lexer::PIN;
 
-/// Marks a noted operator that stands for a built-in one.
-const BUILTIN:&str="#operator:";
-
 /// A user function in a stored expression, spelled as the call's name:
 /// `#user:OID:RESULT:ARGUMENT,…:PACK`. The types are those that overload
 /// resolution chose, so binding needs no catalog, and neither a new
 /// search_path nor a new overload can put another function in its place.
 /// Arguments from the position PACK on become the VARIADIC array.
+///
+/// A user operator is stored as the pin of its function, which may be a
+/// built-in one, with the operator's OID after the order, which is then empty.
 pub(super) struct Pin {
     pub oid: u32,
     pub result: Type,
@@ -59,6 +61,8 @@ pub(super) struct Pin {
     /// For named notation: which written argument each parameter takes, and
     /// none for one that's left to its default. Empty for positional calls.
     pub order: Vec<Option<usize>>,
+    /// The user operator that was written, or 0.
+    pub operator: u32,
 }
 
 impl Pin {
@@ -75,10 +79,11 @@ impl Pin {
         let arguments=if list.is_empty() { Vec::new() } else { list.split(',').map(read).collect::<Option<_>>()? };
         let pack=parts.next()?;
         let order=match parts.next() {
-            Some(list) => list.split(',').map(|s| if s=="_" { Some(None) } else { s.parse().ok().map(Some) }).collect::<Option<_>>()?,
-            None => Vec::new(),
+            Some(list) if !list.is_empty() => list.split(',').map(|s| if s=="_" { Some(None) } else { s.parse().ok().map(Some) }).collect::<Option<_>>()?,
+            _ => Vec::new(),
         };
-        Some(Pin { oid,result,arguments,pack:if pack.is_empty() { None } else { Some(pack.parse().ok()?) },order })
+        let operator=match parts.next() { Some(s) => s.parse().ok()?, None => 0 };
+        Some(Pin { oid,result,arguments,pack:if pack.is_empty() { None } else { Some(pack.parse().ok()?) },order,operator })
     }
 
     pub fn write(&self) -> String {
@@ -91,17 +96,24 @@ impl Pin {
             out.push(':');
             out.push_str(&order.join(","));
         }
+        if self.operator!=0 { out.push_str(&format!("{}{}",if self.order.is_empty() { "::" } else { ":" },self.operator)); }
         out
     }
 }
 
 /// The user functions that a stored expression calls.
 pub(super) fn calls(e:&sql::Expr) -> Vec<u32> {
+    uses(e).into_iter().map(|u|u.0).filter(|&id|id>=16384).collect()
+}
+
+/// The function of each pin in a stored expression, and the user operator
+/// that was written for it, or 0.
+pub(super) fn uses(e:&sql::Expr) -> Vec<(u32,u32)> {
     let mut e=e.clone();
     let mut found=Vec::new();
     let mut pending=vec![&mut e];
     while let Some(e)=pending.pop() {
-        if let ExprKind::Function { name,.. }=&e.kind { found.extend(Pin::read(name).map(|p|p.oid)); }
+        if let ExprKind::Function { name,.. }=&e.kind { found.extend(Pin::read(name).map(|p|(p.oid,p.operator))); }
         views::children(e,&mut pending,&mut Vec::new());
     }
     found
@@ -131,15 +143,10 @@ impl Engine {
     /// Note a call of a user function in the definition that's being written.
     pub(super) fn note_call(&self,pos:usize,pin:&Pin) {
         if let Ok(mut slot)=self.literals.try_borrow_mut() {
-            if let Some(found)=slot.as_mut() { found.calls.insert(pos,pin.write()); }
-        }
-    }
-
-    /// Note that the user operator written at `pos` is a built-in one under
-    /// another name.
-    pub(super) fn note_operator(&self,pos:usize,symbol:&str) {
-        if let Ok(mut slot)=self.literals.try_borrow_mut() {
-            if let Some(found)=slot.as_mut() { found.calls.insert(pos,format!("{}{}",BUILTIN,symbol)); }
+            if let Some(found)=slot.as_mut() {
+                found.calls.insert(pos,pin.write());
+                if pin.operator==0 { found.direct.insert(pin.oid); } else { found.operators.insert(pin.operator); }
+            }
         }
     }
 
@@ -220,6 +227,17 @@ impl Engine {
         }
     }
 
+    /// The pin that a name spells, if it's that of an operator with a built-in
+    /// function. A client may have written it, so the operator has to match.
+    pub(super) fn fitting_operator(&self,name:&str) -> Option<Pin> {
+        let pin=Pin::read(name).filter(|p|p.oid<16384)?;
+        let o=self.objects.operators.get(&pin.operator)?;
+        let declared:Vec<_>=o.def.left.iter().chain(o.def.right.iter()).collect();
+        let same=declared.len()==pin.arguments.len()
+            && declared.iter().zip(&pin.arguments).all(|(a,ty)|a.declared.poly!=0 || a.ty==*ty);
+        if same && o.function==pin.oid && o.result==pin.result { Some(pin) } else { None }
+    }
+
     /// The pin that a name spells, if it still names its function.
     pub(super) fn fitting(&self,name:&str) -> Option<Pin> {
         Pin::read(name).filter(|p|self.objects.functions.get(&p.oid).map_or(false,|f|functions_user::fits(self,f,p)))
@@ -272,15 +290,14 @@ impl Engine {
             while let Some(e)=pending.pop() {
                 if let Some(pin)=calls.get(&e.position) {
                     // A user operator is stored as the call that it stands
-                    // for, which no search path reads differently.
+                    // for, which no search path reads differently. No source
+                    // is edited: text has no way to write such a call.
                     let operands=match &e.kind {
                         ExprKind::Binary { left,right,.. }=>Some(vec![(**left).clone(),(**right).clone()]),
                         ExprKind::Unary { operand,.. }=>Some(vec![(**operand).clone()]),
                         _=>None,
                     };
-                    if let Some(symbol)=pin.strip_prefix(BUILTIN) {
-                        if let ExprKind::Binary { op,.. }=&mut e.kind { *op=operator_call::binary_op(symbol); }
-                    } else if let ExprKind::Function { name,.. }=&mut e.kind {
+                    if let ExprKind::Function { name,.. }=&mut e.kind {
                         *name=pin.clone();
                         edits.insert(e.position,pin.clone());
                     } else if let Some(args)=operands {
@@ -324,8 +341,11 @@ impl Engine {
     pub(super) fn settle_generated(&self,t:&mut Table) -> Result<(),SqlError> {
         let mut done=Vec::new();
         for (i,c) in t.columns.iter().enumerate() {
-            let Some(mut e)=c.generated.clone() else { continue; };
-            if !self.settle_expr(&mut e,|e,db|t.stored(e,"column generation expression",Some(c),db))?.is_empty() { done.push((i,e)); }
+            let Some(written)=c.generated.as_ref() else { continue; };
+            let mut e=written.clone();
+            // A rewritten operator changes the tree without an edit of the source.
+            self.settle_expr(&mut e,|e,db|t.stored(e,"column generation expression",Some(c),db))?;
+            if e!=*written { done.push((i,e)); }
         }
         for (i,e) in done {
             if let Some(c)=t.columns.get_mut(i) { c.generated=Some(e); }
@@ -338,7 +358,7 @@ impl Engine {
     pub(super) fn settle_view(&self,src:&str,noted:Literals,bind:impl FnOnce(&sql::Select) -> Result<(),SqlError>)
         -> Result<String,SqlError> {
         if noted.text.is_empty() && noted.stars.is_empty() { return Ok(src.to_string()); }
-        let Some(Statement::Select(s))=sql::parse(src)?.pop() else { return Err(no_transaction()); };
+        let Some(Statement::Select(s))=sql::parse_stored(src)?.pop() else { return Err(no_transaction()); };
         let ((),found)=self.noting(true,||bind(&s))?;
         let mut out=String::new();
         let mut at=0;

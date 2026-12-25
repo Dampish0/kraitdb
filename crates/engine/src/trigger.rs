@@ -63,7 +63,7 @@ pub(super) struct Events {
 /// What `WHEN` may read of the old and the new row.
 pub(super) fn check_condition(table:&Table, t:&Trigger) -> Result<(),SqlError> {
     let prefix = "SELECT (";
-    let mut stmts = sql::parse(&format!("{}{})",prefix,t.condition))?;
+    let mut stmts = sql::parse_stored(&format!("{}{})",prefix,t.condition))?;
     let Some(Statement::Select(s)) = stmts.first_mut() else { return Ok(()); };
     let Some(SelectItem::Expr { expr,.. }) = s.items.first_mut() else { return Ok(()); };
     let mut pending = vec![&mut *expr];
@@ -176,7 +176,7 @@ impl Engine {
         projection:Option<query::Plan>, who:u32, selected:BTreeSet<usize>, ri:bool) -> Result<Events,SqlError> {
         let reads=!selected.is_empty();
         let (triggers,handed) = self.firing(table,op,cols)?;
-        let foreign = self.checked_keys(table,op);
+        let foreign = self.checked_keys(table,op)?;
         let mut result = QueryResult::command(String::new());
         result.columns = projection.as_ref().map(|p| self.result_columns(p));
         let mut checks=Vec::new();
@@ -191,7 +191,10 @@ impl Engine {
             checks=if single { bind()? } else { self.between_writes(table,bind)? };
         }
         let visible = if self.protected_as(table,who) { Visibility::default() } else { self.visibility(table,cols) };
-        let instead = triggers.iter().any(|(t,_)| t.instead);
+        // A view with INSTEAD OF triggers is written through them alone, even
+        // when session_replication_role keeps them from firing.
+        let instead = self.objects.triggers.values().any(|(t,_)| t.instead && t.table_oid == table.oid
+            && t.enabled != b'D' && t.events.iter().any(|e| e == op));
         let key = table.key();
         let route = if !instead && table.view.is_some() {
             Some(self.route(table.clone(),op,cols,selected)?)
@@ -219,8 +222,9 @@ impl Engine {
         self.tx()?.relation(table.oid,locks::ROW_EXCLUSIVE,locks::WAIT,&table.name)?;
         let mut triggers = Vec::new();
         let mut handed = BTreeSet::new();
+        let replica = self.replica()?;
         for (t,_) in self.objects.triggers.values() {
-            if !t.enabled || !t.events.iter().any(|e| e == op) ||
+            if !rules::fires(t.enabled,replica) || !t.events.iter().any(|e| e == op) ||
                 op == "UPDATE" && !t.columns.is_empty() && !t.columns.iter().any(|c| cols.contains(c)) { continue; }
             let Some(from) = owner(t) else { continue; };
             let condition=if t.condition.is_empty() { None }
@@ -241,9 +245,12 @@ impl Engine {
     }
 
     /// Whether foreign keys have to be checked after writing `table`.
-    fn checked_keys(&self, table:&Table, op:&str) -> bool {
-        table.rules.iter().any(|r| matches!(r.test,constraints::Test::Foreign(_)))
-            || op != "INSERT" && std::iter::once(table).chain(self.above(table)).any(|t| !self.incoming(&t.key()).is_empty())
+    /// PostgreSQL checks and acts on them with internal triggers, so a session
+    /// that replays replicated changes does neither.
+    fn checked_keys(&self, table:&Table, op:&str) -> Result<bool,SqlError> {
+        if self.replica()? { return Ok(false); }
+        Ok(table.rules.iter().any(|r| matches!(r.test,constraints::Test::Foreign(_)))
+            || op != "INSERT" && std::iter::once(table).chain(self.above(table)).any(|t| !self.incoming(&t.key()).is_empty()))
     }
 
     /// What a statement that names a table above the partition `oid` does in it.
@@ -258,7 +265,7 @@ impl Engine {
         }
         Ok(Events { table:table.key(),route:None,instead:false,op,triggers,after:Vec::new(),keep:root.keep,captured:Default::default(),
             // A row that moves is an update for the keys that refer to it.
-            foreign:!moved && self.checked_keys(table,op),
+            foreign:!moved && self.checked_keys(table,op)?,
             edits:Vec::new(),named:root.named,cols:root.cols.clone(),router:root.router.clone(),under:true,lens,handed,
             leaves:BTreeMap::new(),touched:BTreeSet::new(),conflict:None,at:None,who:root.who,reads:root.reads,visible,
             checks:if op == "DELETE" { Vec::new() } else { root.checks.clone() },
@@ -294,7 +301,7 @@ impl Engine {
         }
         let prefix="SELECT (";
         self.stored(expected,|| {
-            let stmts=sql::parse(&format!("{}{})",prefix,t.condition))?;
+            let stmts=sql::parse_stored(&format!("{}{})",prefix,t.condition))?;
             let [Statement::Select(s)]=stmts.as_slice() else { return Err(no_transaction()); };
             let [SelectItem::Expr { expr,.. }]=s.items.as_slice() else { return Err(no_transaction()); };
             let mut binder=Binder::query(self,Some(&scope),"trigger WHEN condition");

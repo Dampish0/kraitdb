@@ -479,8 +479,9 @@ impl Engine {
                 if kind == "regclass" && raw.parse::<u32>().ok().map_or(false,wanted) { hit = true; }
                 Ok(())
             })?;
-            Ok(hit || literals::calls(e).into_iter().any(wanted))
+            Ok(hit || literals::uses(e).into_iter().any(|(f,op)| wanted(if op == 0 { f } else { op })))
         };
+        let operators = self.operators_wanted(wanted);
         let typed = |ty: &Type| matches!(ty.element().unwrap_or(*ty),Type::Named(id) if wanted(id));
         // Whether a declared type uses one, and if so as an array of it.
         let uses = |ty: &Type,domain: u32| {
@@ -533,7 +534,10 @@ impl Engine {
                     }
                 }
             }
-            if reads || t.view.as_ref().map_or(false,|v| v.calls.iter().any(|&id| wanted(id))) {
+            if reads || t.view.as_ref().map_or(false,|v| {
+                let facts = if operators { self.view_reads(t.oid,v) } else { None };
+                self.bound_uses(&v.calls,facts.as_ref(),wanted)
+            }) {
                 let label = format!("{} {}",t.kind(),table);
                 add(t.oid,Dependent::View { oid: t.oid },label.clone(),on);
                 let mut relations = vec![(t.oid,label.clone())];
@@ -550,7 +554,8 @@ impl Engine {
             let mut hit = false;
             for c in p.clauses() {
                 if c.is_empty() { continue; }
-                hit |= c.calls.iter().any(|&id| wanted(id)) || names(&policies::stored_expression(&c.src)?)?;
+                hit |= names(&policies::stored_expression(&c.src)?)?;
+                hit |= if operators { self.clause_uses(t,c,wanted) } else { c.calls.iter().any(|&id| wanted(id)) };
             }
             if hit {
                 add(id,Dependent::Policy { id },format!("policy {} on table {}",p.name,self.reg_name(2205,t.oid)),on);
@@ -576,6 +581,7 @@ impl Engine {
                     continue;
                 }
             };
+            let by_operator = operators && self.domain_uses(d,wanted);
             let mut by_default = if d.parent == 0 { typed(&d.ty) } else { wanted(d.parent) };
             if let Some(e) = &d.default { by_default |= names(e)?; }
             if by_default {
@@ -591,7 +597,7 @@ impl Engine {
                 continue;
             }
             for (rule,e) in &d.checks {
-                if names(e)? {
+                if names(e)? || by_operator && self.domain_uses(&named::Domain { default: None,checks: [(rule.clone(),e.clone())].into(),..d.clone() },wanted) {
                     add(id,Dependent::DomainCheck { id,rule: rule.clone() },format!("constraint {}",rule),on);
                 }
             }
@@ -622,10 +628,17 @@ impl Engine {
             }
         }
         for (&id,(t,_)) in &self.objects.triggers {
-            if gone.objects.contains(&t.table_oid)
-                || !wanted(t.function_oid) && !t.bindings.iter().any(|&x| wanted(x)) { continue; }
+            if gone.objects.contains(&t.table_oid) || !wanted(t.function_oid) && !t.bindings.iter().any(|&x| wanted(x))
+                && !(operators && self.tables.of(t.table_oid).map_or(false,|on| self.condition_uses(t,on,wanted))) { continue; }
             add(id,Dependent::Trigger { table: t.table_oid,name: t.name.clone() },
                 format!("trigger {} on table {}",t.name,self.reg_name(2205,t.table_oid)),on);
+        }
+        if operators {
+            for (&id,rule) in &self.objects.rules.list {
+                if gone.objects.contains(&rule.rel) || !self.rule_uses(rule,wanted) { continue; }
+                let Ok(t) = self.rule_table(rule.rel) else { continue; };
+                add(id,Dependent::Rule { id },format!("rule {} on {} {}",rule.name,t.kind(),self.reg_name(2205,t.oid)),on);
+            }
         }
         for (name,t) in &self.objects.events {
             if wanted(t.function) {
@@ -648,6 +661,7 @@ impl Engine {
             while let Some((id,at)) = pending.pop() {
                 self.check_cancel()?;
                 let on = if self.objects.functions.contains_key(&id) { self.routine_label(id) }
+                    else if self.objects.operators.contains_key(&id) { self.operator_label(id) }
                     else if self.objects.types.contains_key(&id) || self.tables.values().any(|t| t.oid == id) {
                         format!("type {}",self.reg_name(2206,id))
                     }
@@ -661,7 +675,9 @@ impl Engine {
                 }
                 // Later ones first, so that the positions of the others hold.
                 for (i,f) in group.iter().enumerate().take(next).skip(at) {
-                    if let Dependent::Function { id } | Dependent::Type { id } = f.what { pending.push((id,i.saturating_add(1))); }
+                    if let Dependent::Function { id } | Dependent::Type { id } | Dependent::Operator { id } = f.what {
+                        pending.push((id,i.saturating_add(1)));
+                    }
                     // What uses a range type's multirange goes with it.
                     if let Dependent::Type { id } = f.what {
                         if matches!(self.objects.types.get(&id).map(|t| &t.kind),Some(named::Data::Range(_))) {
@@ -704,6 +720,7 @@ impl Engine {
         if found.is_empty() { return Ok(()); }
         let mut functions = Vec::new();
         let mut types = Vec::new();
+        let mut operators = Vec::new();
         for f in found {
             match f.what {
                 Dependent::Default { table,column } => self.edit_table(table,|t| {
@@ -752,12 +769,14 @@ impl Engine {
                     self.counters.forget_index(oid);
                 }
                 Dependent::Trigger { table,name } => self.remove_triggers(table,Some(&name))?,
-                Dependent::Operator { id } => self.delete_operator(id)?,
+                Dependent::Operator { id } => operators.push(id),
+                Dependent::Rule { id } => self.remove_rule(id)?,
                 Dependent::Cast { id } => self.delete_cast(id)?,
                 Dependent::EventTrigger { name } => self.delete_event_trigger(&name)?,
             }
         }
         // Nothing uses them by now.
+        for id in operators { self.delete_operator(id)?; }
         for id in functions {
             if self.objects.functions.contains_key(&id) { self.delete_function(id)?; }
         }
@@ -1014,6 +1033,7 @@ pub(super) enum Dependent {
     Operator { id: u32 },
     Cast { id: u32 },
     EventTrigger { name: String },
+    Rule { id: u32 },
 }
 
 /// One dependent, with the two halves of its detail line.

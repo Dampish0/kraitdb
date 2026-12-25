@@ -421,7 +421,12 @@ impl<'a> Parser<'a> {
         };
         let mut names = Vec::new();
         loop {
-            names.push(self.qualified_name()?);
+            // PostgreSQL reads the names of relations as lists, and complains
+            // about a long one without a position.
+            names.push(self.qualified_name().map_err(|e| match e.message.strip_prefix("improper qualified name") {
+                Some(rest) if !named => SqlError::new(codes::SYNTAX_ERROR, format!("improper relation name{}", rest)),
+                _ => e,
+            })?);
             if !self.eat(&TokenKind::Comma) {
                 break;
             }

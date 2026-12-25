@@ -90,7 +90,12 @@ routines that use the type.
 ## Functions in stored expressions
 
 Column defaults, CHECK constraints, generated columns, index expressions and
-predicates, domains and row policies can call user functions. The overload is
+predicates, domains and row policies can call user functions and use user
+operators. A table expression stores a user operator with its function and
+its own OID, so that `DROP OPERATOR` and `DROP FUNCTION` see what uses it.
+Views, policies, rules, domains and trigger conditions are bound again to tell.
+Both refuse with 2BP01, and `CASCADE` drops the dependents. A server from
+before this can't read an expression that uses a user operator. The overload is
 resolved when the definition is written and stored by OID, so a later
 search_path, overload or rename of a schema doesn't change it, while CREATE
 OR REPLACE does take effect. Generated columns and indexes require IMMUTABLE
@@ -270,6 +275,19 @@ Triggers receive OLD and NEW fields, TG_OP, TG_NAME, TG_WHEN, TG_LEVEL,
 TG_TABLE_NAME, TG_TABLE_SCHEMA, TG_NARGS and zero-based TG_ARGV subscripts.
 Use ALTER TABLE ... ENABLE or DISABLE TRIGGER with a name, ALL or USER.
 DROP TABLE removes the table's triggers.
+
+`ALTER TABLE ... ENABLE REPLICA TRIGGER` and `ENABLE ALWAYS TRIGGER` name one
+trigger, and `pg_trigger.tgenabled` shows `O`, `D`, `R` or `A`. A superuser
+sets `session_replication_role` to `origin` (the default), `local` or
+`replica`; others get 42501, also for a function's `SET` clause, which is
+checked when the function is created and, for the role that it runs as, when
+it's called. `ORIGIN` triggers fire under `origin` and `local`, `REPLICA`
+triggers under `replica`, and `ALWAYS` triggers under all three. Under
+`replica`, foreign keys aren't checked and their actions don't run. CHECK,
+NOT NULL, UNIQUE, exclusion constraints and generated columns still apply.
+A deferred check or constraint trigger is queued, or not, under the role at
+the row change, not at COMMIT. An INSTEAD OF trigger that doesn't fire leaves
+the row unwritten, and RETURNING still returns it.
 
 ## Event triggers
 
