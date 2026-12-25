@@ -476,6 +476,7 @@ impl Source {
         if r.name.schema.is_none() {
             let frame = engine.changes.try_borrow().map_err(|_|no_transaction())?;
             if let Some((cols,_)) = frame.results.get(&r.name.name) {
+                frame.used.try_borrow_mut().map_err(|_|no_transaction())?.insert(r.name.name.clone());
                 let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
                 let mut scope = Scope::default();
                 let mut columns = cols.clone().ok_or_else(||SqlError::at("0A000",
@@ -532,7 +533,7 @@ impl Source {
         // A partitioned table has no rows of its own.
         let empty = r.only && t.part.key.is_some();
         let only = r.only && t.part.heirs;
-        if !empty && engine.changes.try_borrow().map_err(|_|no_transaction())?.prior.contains_key(&(t.oid,only)) {
+        if !empty && engine.changes.try_borrow().map_err(|_|no_transaction())?.reads((t.oid,only))? {
             return Ok((scope,Source::Prior(t.oid,engine.relation_role(),system,only)));
         }
         if let Some(image) = if empty { None } else { engine.image((t.oid,only),system)? } {

@@ -25,7 +25,7 @@ pub(super) struct Events {
     instead: bool,
     op: &'static str,
     triggers: Vec<(Trigger,Option<Bound>)>,
-    after: Vec<(u32,Vec<Var>,Option<transition::Wants>,Option<constraint_triggers::Deferral>)>,
+    after: Vec<settle::Call>,
     /// Whether transition tables need the old and the new rows.
     keep: (bool,bool),
     captured: transition::Captured,
@@ -201,7 +201,9 @@ impl Engine {
         let e = Events { named:table.oid, cols:cols.to_vec(), router, under:false, lens:None, handed, leaves:BTreeMap::new(),
             touched:BTreeSet::new(), conflict:None, at:None, who, foreign, edits:Vec::new(), visible, reads, checks, table: key,route,instead, op, triggers, after: Vec::new(), keep, captured:Default::default(), projection, memo: query::SharedMemo::default(), result, count: 0 };
         self.take_images()?;
-        e.statement(self,true,&e.captured)?;
+        if self.images.get_mut().command != 0 { self.journal.watch(self.reaches(table.oid)?); }
+        // The statements of one WITH fire these triggers once.
+        if self.changes.get_mut().begins(table.oid,op) { self.statement_triggers(op,&e.triggers,true,&e.captured)?; }
         Ok(e)
     }
 
@@ -304,7 +306,7 @@ impl Engine {
         })
     }
 
-    fn trigger_vars(&mut self, t: &Trigger, condition:&Option<Bound>, op: &str, old: Option<&Row>, new: Option<&Row>)
+    pub(super) fn trigger_vars(&mut self, t: &Trigger, condition:&Option<Bound>, op: &str, old: Option<&Row>, new: Option<&Row>)
         -> Result<Option<Vec<Var>>,SqlError> {
         let table = self.trigger_table(t.table_oid)?;
         if let Some(b)=condition {
@@ -371,16 +373,21 @@ impl Events {
         }
     }
 
-    /// Fire the statement triggers, whose transition tables are in `captured`.
-    fn statement(&self, db: &mut Engine, before: bool, captured: &transition::Captured) -> Result<(),SqlError> {
-        for (t,condition) in &self.triggers {
-            if t.row || t.before != before { continue; }
-            if let Some(vars) = db.trigger_vars(t,condition,self.op,None,None)? {
-                let relations = transition::Wants::of(t,self.op).map(|w| w.relations(captured)).unwrap_or_default();
-                db.invoke_with(t.function_oid,Vec::new(),Vec::new(),vars,relations)?;
-            }
+    /// Whether BEFORE ROW triggers see a row before it is written.
+    fn precede(&self) -> bool {
+        self.triggers.iter().any(|(t,_)| t.row && t.before) || self.route.as_ref().map_or(false,|r| r.base.precede())
+    }
+
+    /// Whether this statement may still change a row: not when another one of
+    /// its WITH did. It fails for a row that a trigger or a function changed
+    /// since the statement started. `early` is before the row's triggers.
+    pub fn free(&self, db: &Engine, spot: Spot, early: bool) -> Result<bool,SqlError> {
+        match db.written(spot.0,spot.1)? {
+            commands::Written::No => Ok(true),
+            commands::Written::Unseen => Ok(false),
+            commands::Written::Same => if db.merging()? { Err(merge::second_time()) } else { Ok(false) },
+            commands::Written::Later => Err(if early && self.precede() { commands::modified("updated") } else { db.overtaken(self.op)? }),
         }
-        Ok(())
     }
 
     /// BEFORE ROW runs before constraints and key projection. A NULL result
@@ -400,7 +407,7 @@ impl Events {
         for (t,condition) in &self.triggers {
             if !t.row || !t.before { continue; }
             if let Some(vars) = db.trigger_vars(t,condition,self.op,old.as_ref(),new.as_ref())? {
-                let mut rows = db.invoke_with(t.function_oid,Vec::new(),Vec::new(),vars,Default::default())?;
+                let mut rows = db.invoke_trigger(t.function_oid,vars,Default::default())?;
                 let row = match rows.pop() { Some(r) => r, None => return Ok(Fate::Skip) };
                 if row.len() != db.tables.get(&self.table).ok_or_else(no_transaction)?.columns.len() {
                     return Err(SqlError::new("42804","returned row structure does not match the structure of the triggering table".to_string()));
@@ -551,6 +558,7 @@ impl Events {
     fn descend(&mut self, db:&mut Engine, oid:u32, tid:store::Tid, new:Option<Row>, source:&[Value],
         mut view:Option<(&views::Projection,&mut Row)>) -> Result<bool,SqlError> {
         let mut leaf = self.leaf(db,oid,self.op)?;
+        if !leaf.free(db,(oid,tid),true)? { self.collect(oid,leaf); return Ok(false); }
         let full = db.tx()?.get(oid,tid)?.ok_or_else(no_transaction)?;
         let mut new = new.map(|row| inherit::laid(&leaf.lens,&full,row));
         let fate = leaf.store(db,Some(tid),&mut Some(full),&mut new,source,&mut view)?;
@@ -562,7 +570,10 @@ impl Events {
     /// move is left in `old` and `new`.
     fn store(&mut self, db:&mut Engine, tid:Option<store::Tid>, old:&mut Option<Row>, new:&mut Option<Row>,
         source:&[Value], view:&mut Option<(&views::Projection,&mut Row)>) -> Result<Fate,SqlError> {
+        let spot = match tid { Some(tid) => Some((db.tables.get(&self.table).ok_or_else(no_transaction)?.oid,tid)), None => None };
+        if let Some(spot) = spot { if !self.free(db,spot,true)? { return Ok(Fate::Skip); } }
         let fate = self.before(db,old,new)?;
+        if let Some(spot) = spot.filter(|_| fate != Fate::Skip) { if !self.free(db,spot,false)? { return Ok(Fate::Skip); } }
         if fate != Fate::Keep { return Ok(fate); }
         // The view's row is read before the write, but its CHECK OPTION
         // fails after the table's own rules and keys.
@@ -654,7 +665,7 @@ impl Events {
             let repeatable = db.settings.isolation() != "read committed";
             if repeatable && !db.tx()?.sees_latest(oid,id)? { return Err(locks::stale()); }
             let Some(u) = update.as_deref_mut() else { return Ok(None); };
-            if affected.contains(&(oid,id)) {
+            if affected.contains(&(oid,id)) || db.written(oid,id)? != commands::Written::No {
                 let mut e = SqlError::new("21000","ON CONFLICT DO UPDATE command cannot affect row a second time".to_string());
                 e.hint = Some("Ensure that no rows proposed for insertion within the same command have duplicate constrained values.".to_string());
                 return Err(e);
@@ -699,6 +710,7 @@ impl Events {
                     Fate::Move => return Err(SqlError::new("0A000","invalid ON UPDATE specification".to_string())
                         .with_detail("The result tuple would appear in a different partition than the original tuple.".to_string())),
                 }
+                if !u.free(db,(oid,id),false)? { return Ok(None); }
                 let result = Self::project_change(db,view,&new);
                 if let Some(tid) = self.apply(db,Some(id),old,new,&[],Some(u))? { affected.insert((oid,tid)); }
                 let result = result?;
@@ -741,6 +753,9 @@ impl Events {
                 }
                 _ => return Err(no_transaction()),
             };
+            let oid = table.oid;
+            drop(slot);
+            db.note_write(oid,tid,live)?;
             (new.as_ref().or(old.as_ref()).ok_or_else(no_transaction)?,live)
         };
         self.count = self.count.saturating_add(1);
@@ -786,43 +801,39 @@ impl Events {
         Ok(live)
     }
 
-    fn fire_rows(&mut self, db: &mut Engine) -> Result<(),SqlError> {
-        if let Some(route) = &mut self.route { route.base.fire(db)?; }
-        for t in db.tables.values().filter(|t| self.touched.contains(&t.oid)).chain(db.tables.get(&self.table)) {
-            for x in &t.indexes {
-                if let Some(mode) = x.extra.options.mode { db.timing.mark(x.oid,mode); }
-            }
-        }
-        db.foreign_changes(&std::mem::take(&mut self.edits))?;
-        db.recheck(false)?;
-        let mut made: BTreeMap<transition::Wants,transition::Relations> = BTreeMap::new();
-        for (function,vars,wants,deferral) in std::mem::take(&mut self.after) {
-            let vars = match deferral {
-                Some(of) => match db.timing.defer(of,function,vars) { Some(vars) => vars, None => continue },
-                None => vars,
-            };
-            let relations = wants.map(|w| made.entry(w.clone()).or_insert_with(|| w.relations(&self.captured)).clone())
-                .unwrap_or_default();
-            db.invoke_with(function,Vec::new(),Vec::new(),vars,relations)?;
-        }
+    /// Hand over what the rows written so far leave to do.
+    fn rows_left(&mut self, db: &Engine, rest: &mut settle::Rest) -> Result<(),SqlError> {
+        if let Some(route) = &mut self.route { route.base.rows_left(db,rest)?; }
+        let mut tables = std::mem::take(&mut self.touched);
+        tables.insert(db.tables.get(&self.table).ok_or_else(no_transaction)?.oid);
+        rest.rows.push(settle::Rows { named:self.named,tables,edits:std::mem::take(&mut self.edits),
+            calls:std::mem::take(&mut self.after),captured:std::mem::take(&mut self.captured) });
         Ok(())
     }
 
+    /// Hand over the AFTER STATEMENT triggers of `events`: those of the
+    /// tables below views first.
+    fn closing(events: &[&Events], rest: &mut settle::Rest) {
+        let below: Vec<&Events> = events.iter().filter_map(|e| e.route.as_ref()).map(|r| &*r.base).collect();
+        if !below.is_empty() { Self::closing(&below,rest); }
+        for e in events {
+            rest.closing.push(settle::Closing { named:e.named,op:e.op,triggers:e.triggers.clone(),after:usize::MAX });
+        }
+    }
+
     pub fn fire(&mut self, db: &mut Engine) -> Result<(),SqlError> {
-        self.fire_rows(db)?;
-        self.statement(db,false,&self.captured)
+        let mut rest = settle::Rest::default();
+        self.rows_left(db,&mut rest)?;
+        Self::closing(&[self],&mut rest);
+        db.conclude(rest)
     }
 
     pub fn finish_insert(mut self, db: &mut Engine, update: Option<Events>) -> Result<QueryResult,SqlError> {
-        if let Some(route)=&mut self.route {
-            route.base.fire_rows(db)?;
-            if let Some(change)=update.as_ref().and_then(|u|u.route.as_ref()) { change.base.statement(db,false,&route.base.captured)?; }
-            route.base.statement(db,false,&route.base.captured)?;
-            self.route=None;
-        }
-        self.fire_rows(db)?;
-        if let Some(u) = update { u.statement(db,false,&self.captured)?; }
-        self.statement(db,false,&self.captured)?;
+        let mut rest = settle::Rest::default();
+        self.rows_left(db,&mut rest)?;
+        let all: Vec<&Events> = update.iter().chain(std::iter::once(&self)).collect();
+        Self::closing(&all,&mut rest);
+        db.conclude(rest)?;
         self.result.tag = format!("INSERT 0 {}",self.count);
         Ok(self.result)
     }
@@ -845,18 +856,12 @@ impl Events {
     /// others, and AFTER STATEMENT runs in the reverse order.
     pub fn finish_merge(db: &mut Engine, mut actions: [Option<Events>;3], main: usize) -> Result<QueryResult,SqlError> {
         let Some(mut first) = actions.get_mut(main).and_then(Option::take) else { return Err(no_transaction()); };
-        if let Some(route) = &mut first.route { route.base.fire_rows(db)?; }
-        for (i,action) in actions.iter().enumerate().rev() {
-            let action = if i == main { Some(&first) } else { action.as_ref() };
-            if let (Some(route),Some(main)) = (action.and_then(|a|a.route.as_ref()),first.route.as_ref()) {
-                route.base.statement(db,false,&main.base.captured)?;
-            }
-        }
-        first.route = None;
-        first.fire_rows(db)?;
-        for (i,action) in actions.iter().enumerate().rev() {
-            if let Some(a) = if i == main { Some(&first) } else { action.as_ref() } { a.statement(db,false,&first.captured)?; }
-        }
+        let mut rest = settle::Rest::default();
+        first.rows_left(db,&mut rest)?;
+        let all: Vec<&Events> = actions.iter().enumerate().rev()
+            .filter_map(|(i,action)| if i == main { Some(&first) } else { action.as_ref() }).collect();
+        Self::closing(&all,&mut rest);
+        db.conclude(rest)?;
         first.result.tag = format!("MERGE {}",first.count);
         Ok(first.result)
     }

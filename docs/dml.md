@@ -272,6 +272,24 @@ TRUNCATE CASCADE emits a notice for each additional table. All target
 tables must pass TRUNCATE checks before the first BEFORE trigger fires.
 See [query execution](query.md#ctes-and-from) for data-modifying CTEs.
 
+## Rows written twice
+
+One statement changes a row at most once. `commands.rs` keeps a journal of the
+rows written while a statement runs, by the statement itself, by functions it
+calls and by triggers, so that a second write of a row can be told apart:
+
+- Another query of the same WITH, or the same UPDATE or DELETE through a join,
+  wrote it: the later write skips the row. ON CONFLICT DO UPDATE and MERGE
+  fail with 21000.
+- A function in WHERE, SET or RETURNING, or a BEFORE trigger, wrote it: 27000,
+  and the statement is rolled back. A change of the row in an AFTER trigger
+  avoids this.
+- A row that another query of the WITH inserted isn't visible and is left
+  alone.
+
+A change that an exception block undid doesn't count. `pg_trigger_depth()`
+tells a trigger whether another one caused it.
+
 ## Savepoints
 
 SAVEPOINT records a store mark, settings and constraint state. The newest matching name

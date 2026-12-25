@@ -57,8 +57,9 @@ pub(super) struct Wants {
 }
 
 impl Wants {
-    pub fn of(t:&Trigger, op:&'static str) -> Option<Wants> {
+    pub fn of(t:&Trigger, op:&str) -> Option<Wants> {
         if t.referencing.is_empty() { return None; }
+        let op = ["INSERT","UPDATE","DELETE"].into_iter().find(|o| *o == op)?;
         Some(Wants { table:t.table_oid, op, old:t.old_table().map(str::to_string), new:t.new_table().map(str::to_string) })
     }
 

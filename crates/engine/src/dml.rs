@@ -436,6 +436,10 @@ impl Engine {
             ix.unique() && ix.eligible() && values.iter().any(|(i,_)|events.beneath(*i).map_or(false,|i| ix.keys.contains(&m.slot(i)))))));
         let mode = if key_change { locks::UPDATE } else { locks::NO_KEY };
         let mut collect = |part:&Table,home:u32,tid:Option<store::Tid>,old:Row| -> Result<bool,SqlError> {
+            // A row that a statement of the same WITH wrote is out of reach.
+            if let Some(t) = tid {
+                if matches!(self.written(home,t)?,commands::Written::Same | commands::Written::Unseen) { return Ok(true); }
+            }
             for f in policy.iter().chain(read.iter()) { if !f.passes(self,&old)? { return Ok(true); } }
             self.check_cancel()?;
             let target = read_row(&old,part,tid)?;
@@ -451,6 +455,7 @@ impl Engine {
                 let mut old = old.clone();
                 let mut tid = tid;
                 if let Some(t) = tid {
+                    if !events.free(self,(home,t),true)? { return Ok(true); }
                     let held = below.get(&home).map_or(part,|m| m.table);
                     let Some((id,replacement)) = self.tx()?.lock_row(held.oid,t,mode,locks::WAIT,&held.name)?
                         else { return Ok(true); };
