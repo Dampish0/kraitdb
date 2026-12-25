@@ -173,6 +173,7 @@ impl Engine {
         if sql::lexer::tokenize(src)?.iter().any(|t| matches!(t.kind, sql::lexer::TokenKind::Param(_))) {
             return Err(error("42P02", "there is no parameter $1".to_string()));
         }
+        let source = self.pinned_rule_source(&mut def, src)?;
         super::rewrite::expand(self, &mut def)?;
         let mut returning = 0usize;
         for action in &def.actions {
@@ -202,7 +203,7 @@ impl Engine {
             None => (self.batch.get_mut().as_mut().ok_or_else(crate::no_transaction)?.catalog_oid()?, b'O'),
         };
         self.save_rule(id, Rule { rel, event: event_code(def.event), instead: def.instead, enabled, name,
-            source: src.to_string(), columns, refs, path: Arc::new(path) })?;
+            source, columns, refs, path: Arc::new(path) })?;
         Ok(QueryResult::command("CREATE RULE".to_string()))
     }
 

@@ -1676,7 +1676,14 @@ impl<'a> Binder<'a> {
                 let r = self.coerce_implicit(r, target)?;
                 Ok((l, r))
             }
-            (a, b) => Err(not_exist_operator(a, symbol, b, at)),
+            (a, b) => {
+                let mut error = not_exist_operator(a, symbol, b, at);
+                // Only the database knows what a user type is called.
+                if let Some(db) = self.engine.filter(|_| matches!(a, Named(_)) || matches!(b, Named(_))) {
+                    error.message = format!("operator does not exist: {} {} {}", db.type_name(a), symbol, db.type_name(b));
+                }
+                Err(error)
+            }
         }
     }
 

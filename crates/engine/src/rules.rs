@@ -157,6 +157,16 @@ pub(super) fn definition(source: &str) -> Result<RuleDef, SqlError> {
     }
 }
 
+/// Every expression in a rule's condition and actions, subexpressions too.
+pub(super) fn expressions(def: &mut RuleDef, found: &mut dyn FnMut(&sql::Expr)) -> Result<(), SqlError> {
+    let mut relation = |_: walk::Relation<'_>| -> Result<(), SqlError> { Ok(()) };
+    let mut expr = |e: &mut sql::Expr| -> Result<bool, SqlError> { found(e); Ok(false) };
+    let mut visit = walk::Visit { relation: &mut relation, expr: &mut expr };
+    for action in &mut def.actions { walk::statement(action, &mut visit)?; }
+    if let Some(qual) = &mut def.qual { walk::expression(qual, &mut visit)?; }
+    Ok(())
+}
+
 impl Engine {
     /// `e`, written under the search path `path`, for a place in text that was
     /// written under `around`.

@@ -73,6 +73,36 @@ impl Engine {
             .unwrap_or_else(|| source.to_string())
     }
 
+    /// The source of a new rule with the types that it casts to pinned.
+    /// `def` is its parse.
+    pub(super) fn pinned_rule_source(&self,def: &mut sql::RuleDef,src: &str) -> Result<String,SqlError> {
+        let mut edits = BTreeMap::new();
+        rules::expressions(def,&mut |e| {
+            let ExprKind::Cast { type_name,.. } = &e.kind else { return; };
+            if let Some(pin) = self.named_pin(type_name) {
+                let suffix = if type_name.dimensions > 0 || type_name.name.ends_with("[]") { "[]" } else { "" };
+                edits.insert(type_name.position,format!("{}{}",pin.write(),suffix));
+            }
+        })?;
+        Self::pinned_sql(src,edits)
+    }
+
+    /// Stored source text as it's shown, with the types' names for their pins.
+    pub(super) fn source_shown(&self,source: &str) -> String {
+        let Ok(tokens) = sql::lexer::tokenize(source) else { return source.to_string(); };
+        let mut out = String::new();
+        let mut at = 0;
+        for token in tokens {
+            let sql::lexer::TokenKind::Word { text,quoted: true } = &token.kind else { continue; };
+            let Some(pin) = TypePin::read(text) else { continue; };
+            out.push_str(source.get(at..token.start).unwrap_or(""));
+            out.push_str(&self.reg_name(2206,pin.oid));
+            at = token.end;
+        }
+        out.push_str(source.get(at..).unwrap_or(""));
+        out
+    }
+
     /// The pin for the name of a user type, as a new definition writes it.
     /// None for a built-in type, and for a name that means nothing, which
     /// binding reports.

@@ -49,7 +49,14 @@ impl Engine {
             let def = self.current_rule(rule)?;
             self.under_path(&Some(rule.path.clone()),|| self.check_rule(&def,rule.rel))
         });
-        facts.map_or(false,|f| f.operators().iter().chain(f.direct()).any(|&id| wanted(id)))
+        let mut casts = false;
+        if let Ok(mut def) = rules::definition(&rule.source) {
+            let read = rules::expressions(&mut def,&mut |e| if let sql::ExprKind::Cast { type_name,.. } = &e.kind {
+                casts |= stored_types::pin_of(&type_name.name).map_or(false,|pin| wanted(pin.oid));
+            });
+            if read.is_err() { casts = false; }
+        }
+        casts || facts.map_or(false,|f| f.operators().iter().chain(f.direct()).any(|&id| wanted(id)))
     }
 
     pub(super) fn condition_uses(&self, t: &plpgsql::Trigger, table: &Table, wanted: &dyn Fn(u32) -> bool) -> bool {
