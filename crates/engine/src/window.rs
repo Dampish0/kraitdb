@@ -172,6 +172,13 @@ impl Input {
 }
 
 impl Call {
+    /// The expression whose values the call gives, if it is the one that
+    /// writes `slot`.
+    pub(crate) fn value_of(&self, slot: usize) -> Option<&Bound> {
+        if self.slot != slot { return None; }
+        self.agg.as_ref().and_then(|a| a.arg.as_ref()).or_else(|| self.args.first())
+    }
+
     pub fn expressions(&self) -> Vec<&Bound> {
         let mut v: Vec<_> = self.args.iter().collect();
         v.extend(self.keys.iter().map(|k| &k.bound));

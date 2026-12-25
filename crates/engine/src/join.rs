@@ -396,8 +396,13 @@ impl Source {
     fn bind(engine: &Engine, r: &TableRef, hidden: &Scope) -> Result<(Scope, Source), SqlError> {
         if let Some(item) = &r.nested {
             let env = Scope { plan_depth: hidden.plan_depth, ctes: hidden.ctes.clone(), locks: hidden.locks.clone(), ..Scope::default() };
-            let (scope,mut inputs) = bind_from(engine,&env,std::slice::from_ref(&**item),hidden.outer.as_deref())?;
-            return Ok((scope,Source::Nested(Box::new(inputs.pop().ok_or_else(no_transaction)?))));
+            // With a LATERAL item inside, it sees what is left of it, and runs for each such row.
+            let lateral = hidden.own() > 0 && has_lateral(item);
+            let around = if lateral { Some(hidden) } else { hidden.outer.as_deref() };
+            let (scope,mut inputs) = bind_from(engine,&env,std::slice::from_ref(&**item),around)?;
+            let mut input = inputs.pop().ok_or_else(no_transaction)?;
+            input.lateral = lateral;
+            return Ok((scope,Source::Nested(Box::new(input))));
         }
         if let Some((expr,ord)) = &r.function {
             let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
@@ -542,14 +547,16 @@ impl Source {
         Ok((scope,Source::Table(t.oid,engine.relation_role(),system,r.only)))
     }
 
-    fn lateral(&self) -> bool { matches!(self, Source::Lateral(_) | Source::Function(_)) }
+    fn lateral(&self) -> bool {
+        matches!(self, Source::Lateral(_) | Source::Function(_)) || matches!(self, Source::Nested(input) if input.lateral)
+    }
 
     /// Whether it has the same rows for every outer row of the statement.
     fn steady(&self, e: &Execution) -> bool {
         match self {
             Source::Table(..) => true,
             Source::Derived(plan) => plan.alone() && !plan.pulled,
-            Source::Nested(input) => input.steady(e),
+            Source::Nested(input) => !input.lateral && input.steady(e),
             Source::Cte(id) => e.steady_cte(*id),
             _ => false,
         }
@@ -572,6 +579,12 @@ impl Source {
             Source::Lateral(plan) if plan.pulled => plan.tracked(e,outer,at,load,keep)?,
             Source::Table(id,..) if *id >= FIRST_USER =>
                 load(at,filter)?.into_iter().map(|(spot,row)| (vec![Some((Some(spot),row.clone()))],row)).collect(),
+            // A sample keeps the rows that it chooses by where they are.
+            Source::Sample(sample,_) if sample.table >= FIRST_USER => {
+                let drawn = e.engine.draw_sample(e,sample,outer)?;
+                load(at,None)?.into_iter().filter(|((part,tid),_)| drawn.keeps(*part,tid.0,u64::from(tid.1)))
+                    .map(|(spot,row)| (vec![Some((Some(spot),row.clone()))],row)).collect()
+            }
             _ => self.rows(e,outer)?.into_iter().map(|row| (vec![Some((None,row.clone()))],row)).collect(),
         })
     }
@@ -1201,6 +1214,8 @@ pub(super) struct Input {
     steps: Vec<Step>,
     /// How many columns its rows have.
     pub(super) width: usize,
+    /// Whether it is a parenthesized join that reads the rows left of it.
+    lateral: bool,
 }
 
 impl Input {
@@ -1337,16 +1352,18 @@ impl Input {
             let mut mark = RowMark { oid:0,who:0,mode:0,how:locks::WAIT,system:0,only:false };
             match src {
                 Source::Derived(plan) | Source::Lateral(plan) if plan.pulled => { out.extend(plan.marks.iter().cloned()); continue; }
-                Source::Sample(..) if lockable => {
-                    return Err(SqlError::new("0A000","row locking of a table with TABLESAMPLE is not supported".to_string()));
-                }
                 Source::Sequence(oid) if lockable => {
                     return Err(SqlError::new("42809",format!("cannot lock rows in sequence \"{}\"",db.reg_name(2205,*oid))));
                 }
                 Source::Prior(..) | Source::Before(..) if lockable => {
                     return Err(SqlError::new("0A000","row locking of a table that the same statement writes is not supported".to_string()));
                 }
-                Source::Table(oid,who,system,only) => {
+                Source::Table(..) | Source::Sample(..) => {
+                    let (oid,who,system,only) = match src {
+                        Source::Table(oid,who,system,only) => (oid,who,system,only),
+                        Source::Sample(s,_) => (&s.table,&s.who,&s.system,&s.only),
+                        _ => return Err(no_transaction()),
+                    };
                     let t = db.input_table(*oid)?;
                     if lockable {
                         db.table_right_as(*who,t,"update",&[])?;
@@ -1388,7 +1405,7 @@ impl Input {
     /// this input, so no additional SELECT or view expansion is needed.
     pub fn target(table:&Table,who:u32,system:u8) -> Self {
         let system = if system_columns::carried(table,system) { system } else { 0 };
-        Self { first:Source::Table(table.oid,who,system,false), steps:Vec::new(),width:0 }
+        Self { first:Source::Table(table.oid,who,system,false), steps:Vec::new(),width:0,lateral:false }
     }
 
     /// What the first source's rows carry of the system columns.
@@ -1498,12 +1515,81 @@ impl Input {
     }
 }
 
+/// Whether a parenthesized join may read the rows left of it: it holds a
+/// LATERAL subquery, or a function whose arguments can name something outside
+/// it. The parser bounds how deep it nests.
+fn has_lateral(item: &sql::FromItem) -> bool {
+    let mut own = BTreeSet::new();
+    range_names(item,&mut own);
+    reads_outside(item,&own)
+}
+
+/// The names by which the tables inside `item` are known.
+fn range_names<'a>(item: &'a sql::FromItem, out: &mut BTreeSet<&'a str>) {
+    for r in std::iter::once(&item.first).chain(item.joins.iter().map(|j| &j.table)) {
+        match &r.nested {
+            Some(nested) => range_names(nested,out),
+            None => { out.insert(r.alias.as_deref().unwrap_or(&r.name.name)); }
+        }
+    }
+}
+
+fn reads_outside(item: &sql::FromItem, own: &BTreeSet<&str>) -> bool {
+    std::iter::once(&item.first).chain(item.joins.iter().map(|j| &j.table)).any(|r|
+        r.lateral && r.derived.is_some() || r.nested.as_deref().is_some_and(|n| reads_outside(n,own))
+            || r.function.iter().map(|f| &f.0).chain(r.rows_from.iter()).any(|call| names_outside(call,own)))
+}
+
+/// Whether `call` has a column reference that no name in `own` qualifies, or a
+/// subquery, which may hold one.
+fn names_outside(call: &sql::Expr, own: &BTreeSet<&str>) -> bool {
+    let mut call = call.clone();
+    let mut pending = vec![&mut call];
+    let mut queries = Vec::new();
+    while let Some(e) = pending.pop() {
+        if let ExprKind::Column { table, .. } = &e.kind {
+            if !table.as_deref().is_some_and(|t| own.contains(t)) { return true; }
+        }
+        views::children(e,&mut pending,&mut queries);
+        if !queries.is_empty() { return true; }
+    }
+    false
+}
+
+/// The right side of a RIGHT or FULL join, which LATERAL can't let read the
+/// left side. `context` holds that left side, `left`, to tell the error.
+fn bind_preserved(engine: &Engine, r: &TableRef, left: &Scope, outer: Option<&Scope>, context: &Scope)
+    -> Result<(Scope, Source), SqlError> {
+    let mut alone = Scope { plan_depth: left.plan_depth, ctes: left.ctes.clone(), ..Scope::default() };
+    alone.enclose(outer,None);
+    alone.locks = context.locks.clone();
+    // The names on the left are there, but can't be referred to.
+    for name in left.names.keys() { alone.hidden.insert(name.clone(), (name.clone(), false)); }
+    Source::bind(engine,r,&alone).map_err(|e| {
+        if e.code != "42P01" || Source::bind(engine,r,context).is_err() { return e; }
+        let mut refused = SqlError { code: codes::INVALID_COLUMN_REFERENCE, ..e };
+        refused.detail = Some("The combining JOIN type must be INNER or LEFT for a LATERAL reference.".to_string());
+        refused.hint = None;
+        refused
+    })
+}
+
 pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], outer: Option<&Scope>) -> Result<(Scope, Vec<Input>), SqlError> {
     let mut scope = Scope::default();
     scope.plan_depth = env.plan_depth;
     scope.ctes = env.ctes.clone();
     let mut inputs = Vec::new();
     for item in from {
+        // A LATERAL item of a join sees the FROM items before the join too. Bound
+        // as one parenthesized join, it runs for each of their rows.
+        let wrapped;
+        let item = if !scope.columns.is_empty() && !item.joins.is_empty() && has_lateral(item) {
+            let first = TableRef { sample: None, column_types: Vec::new(), item_columns: Vec::new(), lateral: false, rows_from: Vec::new(),
+                function: None, derived: None, nested: Some(Box::new(item.clone())), name: item.first.name.clone(), alias: None,
+                columns: Vec::new(), system_columns: item.first.system_columns, known: Vec::new(), only: false };
+            wrapped = sql::FromItem { first, joins: Vec::new() };
+            &wrapped
+        } else { item };
         let mut context = scope.clone();
         context.enclose(outer,None);
         context.locks = env.locks.clone();
@@ -1517,12 +1603,14 @@ pub(super) fn bind_from(engine: &Engine, env: &Scope, from: &[sql::FromItem], ou
             let mut context = local.clone();
             context.enclose(outer,None);
             context.locks = env.locks.clone();
-            let (rhs, right) = Source::bind(engine, &join.table, &context)?;
+            let (rhs, right) = if matches!(join.kind,JoinKind::Right | JoinKind::Full) {
+                bind_preserved(engine,&join.table,&local,outer,&context)?
+            } else { Source::bind(engine, &join.table, &context)? };
             steps.push(Step::bind(engine, &mut local, outer, rhs, right, join)?);
         }
         let width = local.columns.len();
         scope.append(local)?;
-        inputs.push(Input { first, steps, width });
+        inputs.push(Input { first, steps, width, lateral: false });
     }
     Ok((scope, inputs))
 }

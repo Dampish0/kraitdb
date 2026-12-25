@@ -91,6 +91,13 @@ fn filter_tag(event: &str, written: &str) -> Result<String, SqlError> {
 fn missing(name: &str) -> SqlError { SqlError::new("42704", format!("event trigger \"{}\" does not exist", name)) }
 fn duplicate(name: &str) -> SqlError { SqlError::new("42710", format!("event trigger \"{}\" already exists", name)) }
 
+/// Only a superuser may own an event trigger.
+fn require_superuser_owner(superuser: bool, name: &str) -> Result<(), SqlError> {
+    if superuser { return Ok(()); }
+    Err(roles::denied(format!("permission denied to change owner of event trigger \"{}\"", name))
+        .with_hint("The owner of an event trigger must be a superuser.".to_string()))
+}
+
 impl Engine {
     fn save_event_trigger(&mut self, name: &str, t: EventTrigger) -> Result<(), SqlError> {
         let mut bytes = vec![TAG, VERSION, u8::try_from(t.enabled).map_err(|_| invalid())?];
@@ -168,10 +175,7 @@ impl Engine {
             }
             EventTriggerChange::Owner(role) => {
                 let new = self.role_id(&role)?;
-                if !self.sec().admin(new) {
-                    return Err(roles::denied(format!("permission denied to change owner of event trigger \"{}\"", name))
-                        .with_hint("The owner of an event trigger must be a superuser.".to_string()));
-                }
+                require_superuser_owner(self.sec().admin(new), &name)?;
                 t.owner = new;
                 self.save_event_trigger(&name, t)?;
             }
@@ -182,6 +186,29 @@ impl Engine {
             }
         }
         Ok(QueryResult::command("ALTER EVENT TRIGGER".to_string()))
+    }
+
+    /// What `DROP ROLE`'s DETAIL says of the event triggers that `owner` owns.
+    pub(super) fn event_trigger_dependencies(&self, owner: u32) -> Vec<(u32, String)> {
+        self.objects.events.iter().filter(|(_, t)| t.owner == owner)
+            .map(|(name, t)| (t.oid, format!("owner of event trigger {}", name))).collect()
+    }
+
+    /// `REASSIGN OWNED` hands the event triggers of `old` to `new`, and `DROP
+    /// OWNED`, where `new` is 0, removes them.
+    pub(super) fn event_triggers_owned(&mut self, old: u32, new: u32) -> Result<(), SqlError> {
+        let owned: Vec<String> = self.objects.events.iter().filter(|(_, t)| t.owner == old)
+            .map(|(name, _)| name.clone()).collect();
+        for name in owned {
+            if new == 0 {
+                self.delete_event_trigger(&name)?;
+            } else if let Some(mut t) = self.objects.events.get(&name).cloned() {
+                require_superuser_owner(self.sec().admin(new), &name)?;
+                t.owner = new;
+                self.save_event_trigger(&name, t)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn drop_event_triggers(&mut self, skip: bool, names: Vec<String>) -> Result<QueryResult, SqlError> {

@@ -56,7 +56,8 @@ The public schema belongs to pg_database_owner. PUBLIC gets USAGE there.
 Grant CREATE explicitly when needed. A table owner can transfer ownership
 to a role they can assume with CREATE rights in the schema. REASSIGN OWNED
 transfers objects. DROP OWNED drops objects and removes grants. DROP ROLE
-reports remaining dependencies. Catalog OIDs survive role renames.
+reports remaining dependencies. Event triggers count among the objects of all
+three, and only a superuser can take one over. Catalog OIDs survive role renames.
 
 Grants on tables cover SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES,
 TRIGGER and MAINTAIN. Column grants cover the first three and REFERENCES.

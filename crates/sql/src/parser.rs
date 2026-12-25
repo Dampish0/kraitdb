@@ -109,6 +109,9 @@ struct Parser<'a> {
     into: Option<IntoTarget>,
     /// `SELECT`s of the statement's own query so far.
     branches: usize,
+    /// How many of the `query_depth` levels are parentheses around a branch of
+    /// the statement's own query.
+    grouped: usize,
     /// [`TableRef::system_columns`] of the statement being parsed.
     system_columns: u8,
     /// The columns of `PARTITION OF` are written without types.
@@ -459,6 +462,26 @@ impl<'a> Parser<'a> {
         Ok(Statement::Routine(self.src.get(start..self.start()).unwrap_or("").trim().to_string()))
     }
 
+    /// The position of `LANGUAGE` in `CREATE [OR REPLACE] [TRUSTED]
+    /// [PROCEDURAL] LANGUAGE`, if the statement is one.
+    fn language_at(&self) -> Option<usize> {
+        let mut at = if self.is_kw_n(1, "or") && self.is_kw_n(2, "replace") { 3 } else { 1 };
+        if self.is_kw_n(at, "trusted") { at += 1; }
+        if self.is_kw_n(at, "procedural") { at += 1; }
+        self.is_kw_n(at, "language").then_some(at)
+    }
+
+    /// Without a HANDLER, `CREATE LANGUAGE x` is `CREATE EXTENSION x`, and with
+    /// OR REPLACE it is `IF NOT EXISTS`, as in PostgreSQL.
+    fn create_language(&mut self) -> Result<Statement, SqlError> {
+        let at = self.language_at().ok_or_else(|| self.unexpected())?;
+        if self.is_kw_n(at + 2, "handler") { return self.utility(); }
+        let skip = self.is_kw_n(1, "or");
+        for _ in 0..=at { self.bump(); }
+        let name = self.col_id()?.name;
+        Ok(Statement::Extension { create: true, names: vec![name], skip, schema: None, cascade: false })
+    }
+
     // ---- Statements ----
 
     fn setting_value(&mut self, name: &str) -> Result<String,SqlError> {
@@ -645,6 +668,8 @@ impl<'a> Parser<'a> {
                 Err(unsupported("changing text search parsers, templates or dictionaries", position)),
             "create" | "alter" if matches!(self.keyword_n(1),Some("domain"|"type")) => self.type_ddl(),
             "do" => self.utility(),
+            "create" if self.language_at().is_some() => self.create_language(),
+            "drop" if self.is_kw_n(1, "language") || self.is_kw_n(1, "procedural") && self.is_kw_n(2, "language") => self.utility(),
             "create" if (self.is_kw_n(1,"constraint") && self.is_kw_n(2,"trigger")) ||
                 (self.is_kw_n(1,"or") && self.is_kw_n(3,"constraint") && self.is_kw_n(4,"trigger")) => self.utility(),
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
@@ -892,7 +917,7 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
 
 fn statements<'a>(src: &'a str, tokens: Vec<Token>, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0, untyped: false };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog, into: None, branches: 0, grouped: 0, system_columns: 0, untyped: false };
     let mut statements = Vec::new();
     loop {
         while parser.eat(&TokenKind::Semicolon) {}
@@ -917,7 +942,7 @@ pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
     let tokens = tokenize(src)?;
     check_reserved(&tokens)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0, untyped: false };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, grouped: 0, system_columns: 0, untyped: false };
     let ty = parser.type_name()?;
     if !parser.at_eof() { return Err(parser.unexpected()); }
     Ok(ty)

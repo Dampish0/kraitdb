@@ -118,6 +118,7 @@ mod operator_dependencies;
 mod row_compare;
 mod casts;
 mod collations;
+mod languages;
 mod eval;
 mod query;
 mod window;
@@ -310,6 +311,8 @@ struct Target {
     name: String,
     /// The table's OID and the column's number, for a column taken straight from a table.
     origin: Option<(u32, i16)>,
+    /// The collation that a view or `CREATE TABLE AS` column of this gets, or 0.
+    collation: u32,
 }
 
 impl Target {

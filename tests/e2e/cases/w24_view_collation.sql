@@ -1,0 +1,16 @@
+CREATE SCHEMA w24_coll;
+SET search_path TO w24_coll;
+CREATE TABLE src(t text COLLATE "C", u text, n name, v varchar, p text COLLATE "POSIX");
+INSERT INTO src VALUES ('b', 'c', 'n', 'v', 'p');
+CREATE VIEW v1 AS SELECT t, u, n, v, t || u AS tu, upper(t) AS up, 'k' COLLATE "POSIX" AS k, ARRAY[t] AS a, t::varchar AS tv, length(t) AS len, coalesce(u, p) AS cp, CASE WHEN t = 'b' THEN u ELSE p END AS cs, ARRAY['a'::name] AS an, u::text COLLATE "C" AS uc, (SELECT t FROM src) AS sub, max(t) OVER () AS w, min(u) OVER (ORDER BY t) AS w2, lag(t) OVER () AS lg FROM src;
+CREATE VIEW v4 AS SELECT max(t) AS mt, min(p) AS mp, string_agg(u, ',') AS su, array_agg(n) AS an, count(t) AS c FROM src;
+CREATE TABLE ctas AS SELECT * FROM v1;
+CREATE MATERIALIZED VIEW mv AS SELECT t, u, n, t || u AS tu FROM src;
+CREATE VIEW v2 AS SELECT * FROM mv;
+CREATE VIEW v3 AS SELECT t AS x, u AS y, n AS z FROM src UNION ALL SELECT u, u, u FROM src;
+SELECT t AS s, u INTO selinto FROM src;
+SELECT c.relname::text, a.attname::text, a.attcollation::int4 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'w24_coll' AND c.relname <> 'src' AND a.attnum > 0 ORDER BY c.relname, a.attnum;
+SELECT table_name::text, column_name::text, collation_name::text FROM information_schema.columns WHERE table_schema = 'w24_coll' AND table_name <> 'mv' ORDER BY table_name, ordinal_position;
+SELECT x FROM v3 WHERE x < 'c' ORDER BY x;
+SELECT t < u, k < 'z' FROM v1;
+DROP SCHEMA w24_coll CASCADE;

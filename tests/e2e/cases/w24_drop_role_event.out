@@ -1,0 +1,102 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA w24_ev;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+SET search_path TO w24_ev;
+--
+tag: SET
+
+=== #3 (line 3)
+CREATE ROLE w24_ev_owner SUPERUSER;
+--
+tag: CREATE ROLE
+
+=== #4 (line 4)
+CREATE ROLE w24_ev_plain;
+--
+tag: CREATE ROLE
+
+=== #5 (line 5)
+CREATE ROLE w24_ev_next SUPERUSER;
+--
+tag: CREATE ROLE
+
+=== #6 (line 6)
+CREATE FUNCTION evf() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 7)
+CREATE EVENT TRIGGER w24_et ON ddl_command_end EXECUTE FUNCTION evf();
+--
+tag: CREATE EVENT TRIGGER
+
+=== #8 (line 8)
+ALTER EVENT TRIGGER w24_et OWNER TO w24_ev_owner;
+--
+tag: ALTER EVENT TRIGGER
+
+=== #9 (line 9)
+DROP ROLE w24_ev_owner;
+--
+ERROR 2BP01 role "w24_ev_owner" cannot be dropped because some objects depend on it [DETAIL: owner of event trigger w24_et]
+
+=== #10 (line 10)
+REASSIGN OWNED BY w24_ev_owner TO w24_ev_plain;
+--
+ERROR 42501 permission denied to change owner of event trigger "w24_et"
+
+=== #11 (line 11)
+REASSIGN OWNED BY w24_ev_owner TO w24_ev_next;
+--
+tag: REASSIGN OWNED
+
+=== #12 (line 12)
+SELECT evtowner::regrole::text FROM pg_event_trigger WHERE evtname = 'w24_et';
+--
+columns: evtowner (text 25)
+row: w24_ev_next
+tag: SELECT 1
+
+=== #13 (line 13)
+DROP ROLE w24_ev_owner;
+--
+tag: DROP ROLE
+
+=== #14 (line 14)
+DROP ROLE w24_ev_next;
+--
+ERROR 2BP01 role "w24_ev_next" cannot be dropped because some objects depend on it [DETAIL: owner of event trigger w24_et]
+
+=== #15 (line 15)
+DROP OWNED BY w24_ev_next;
+--
+tag: DROP OWNED
+
+=== #16 (line 16)
+SELECT count(*) FROM pg_event_trigger WHERE evtname = 'w24_et';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #17 (line 17)
+DROP ROLE w24_ev_next;
+--
+tag: DROP ROLE
+
+=== #18 (line 18)
+DROP ROLE w24_ev_plain;
+--
+tag: DROP ROLE
+
+=== #19 (line 19)
+DROP SCHEMA w24_ev CASCADE;
+--
+notice: NOTICE 00000 drop cascades to function evf()
+tag: DROP SCHEMA

@@ -31,12 +31,35 @@ pub(super) fn sig(a: &Option<Argument>) -> u32 {
     a.as_ref().map_or(0, |a| signature::declared_oid(a.ty, &a.declared))
 }
 
+/// The built-in functions behind prefix operators: name, operator and argument.
+pub(super) const PREFIX: [(&str, &str, Type); 29] = [
+    ("int2um", "-", Type::Int2), ("int4um", "-", Type::Int4), ("int8um", "-", Type::Int8),
+    ("float4um", "-", Type::Float4), ("float8um", "-", Type::Float8), ("numeric_uminus", "-", Type::Numeric),
+    ("interval_um", "-", Type::Interval),
+    ("int2up", "+", Type::Int2), ("int4up", "+", Type::Int4), ("int8up", "+", Type::Int8),
+    ("float4up", "+", Type::Float4), ("float8up", "+", Type::Float8), ("numeric_uplus", "+", Type::Numeric),
+    ("int2abs", "@", Type::Int2), ("int4abs", "@", Type::Int4), ("int8abs", "@", Type::Int8),
+    ("float4abs", "@", Type::Float4), ("float8abs", "@", Type::Float8), ("numeric_abs", "@", Type::Numeric),
+    ("int2not", "~", Type::Int2), ("int4not", "~", Type::Int4), ("int8not", "~", Type::Int8),
+    ("bitnot", "~", Type::Bit), ("inetnot", "~", Type::Inet), ("macaddr_not", "~", Type::Macaddr),
+    ("macaddr8_not", "~", Type::Macaddr8),
+    ("dsqrt", "|/", Type::Float8), ("dcbrt", "||/", Type::Float8), ("tsquery_not", "!!", Type::TsQuery)
+];
+
+pub(super) fn unary_op(symbol: &str) -> sql::UnaryOp {
+    match symbol {
+        "-" => sql::UnaryOp::Minus,
+        "+" => sql::UnaryOp::Plus,
+        other => sql::UnaryOp::Other(other.to_string()),
+    }
+}
+
 /// The operator that means what a built-in function computes, and whether it
 /// takes one argument.
 pub(super) fn builtin_symbol(name: &str) -> Option<(&'static str, bool)> {
     let binary = |s| Some((s, false));
+    if let Some(&(_, symbol, _)) = PREFIX.iter().find(|p| p.0 == name) { return Some((symbol, true)); }
     match name {
-        "int4um" | "int2um" | "int8um" | "float8um" | "float4um" | "numeric_uminus" => return Some(("-", true)),
         "textcat" | "byteacat" | "jsonb_concat" | "array_cat" | "array_append" | "array_prepend" => return binary("||"),
         "booleq" => return binary("="),
         _ => {}
@@ -94,6 +117,8 @@ pub(super) fn link(objects: &mut functions_user::Catalog) -> Result<(), SqlError
 
 fn builtin_result(function: u32, def: &OperatorDef) -> Option<Type> {
     let (name, ..) = aggregates::builtin_line(function)?;
+    // Each prefix operator gives the type it takes.
+    if let Some(&(.., ty)) = PREFIX.iter().find(|p| p.0 == name) { return Some(ty); }
     let (symbol, _) = builtin_symbol(name)?;
     if matches!(symbol, "=" | "<>" | "<" | "<=" | ">" | ">=") { return Some(Type::Bool); }
     def.left.as_ref().or(def.right.as_ref()).map(|a| a.ty)

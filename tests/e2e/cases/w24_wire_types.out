@@ -1,0 +1,69 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w24_wire CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA w24_wire;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path TO w24_wire;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TABLE o(a oid, n name, c regclass, i int, t text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+INSERT INTO o VALUES (1,'n','pg_class',2,'t');
+--
+tag: INSERT 0 1
+
+=== #6 (line 8)
+SELECT coalesce(a, i), coalesce(i, a), coalesce(t, n), coalesce(n, t), greatest(a, i), nullif(a, i), array[a, i], array[n, t] FROM o;
+--
+columns: coalesce (oid 26) | coalesce (oid 26) | coalesce (text 25) | coalesce (name 19) | greatest (oid 26) | nullif (oid 26) | array (? 1028) | array (? 1003)
+row: 1 | 2 | t | n | 2 | 1 | {1,2} | {n,t}
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT coalesce((SELECT a FROM o), 2), CASE WHEN true THEN (SELECT n FROM o) ELSE 'x' END, coalesce((VALUES (1::oid)), 2), ARRAY(SELECT a FROM o), ARRAY(SELECT n FROM o), ARRAY(SELECT c FROM o);
+--
+columns: coalesce (oid 26) | case (name 19) | coalesce (oid 26) | array (? 1028) | array (? 1003) | array (? 2210)
+row: 1 | n | 1 | {1} | {n} | {pg_class}
+tag: SELECT 1
+
+=== #8 (line 10)
+WITH w AS (SELECT a, n FROM o) SELECT coalesce((SELECT a FROM w), 1), ARRAY(SELECT a FROM w), CASE WHEN false THEN 'z' ELSE (SELECT n FROM w) END FROM w;
+--
+columns: coalesce (oid 26) | array (? 1028) | n (name 19)
+row: 1 | {1} | n
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT pg_typeof((SELECT a FROM o)), pg_typeof(coalesce((SELECT a FROM o), 2)), pg_typeof(ARRAY(SELECT n FROM o));
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: oid | oid | name[]
+tag: SELECT 1
+
+=== #10 (line 12)
+SELECT (SELECT c FROM o)::text;
+--
+columns: c (text 25)
+row: pg_class
+tag: SELECT 1
+
+=== #11 (line 14)
+DROP SCHEMA w24_wire CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table o
+tag: DROP SCHEMA

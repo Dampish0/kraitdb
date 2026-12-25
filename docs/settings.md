@@ -105,6 +105,8 @@ collations that sort that way and keeps their names: `default`, `C`,
 `pg_get_indexdef`, `information_schema` and `collation for (x)` report them,
 with the schema where the search path finds another collation of that name
 first. `pg_collation_is_visible` answers the same question.
+A column of a view, a materialized view or `CREATE TABLE AS` gets the
+collation of its expression, as PostgreSQL derives it.
 
 `CREATE COLLATION` takes `FROM` another one, `locale`, or `lc_collate` and
 `lc_ctype`, naming `C`, `POSIX` or `C.UTF-8`, with provider `libc` or

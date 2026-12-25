@@ -127,6 +127,12 @@ pub(crate) fn explicit(e: &Expr, depth: usize) -> Option<(&str, usize)> {
     }
 }
 
+/// The collation of a value made of two: the one that isn't the default, or
+/// none (0) if they name two.
+pub(crate) fn merged(a: u32, b: u32) -> u32 {
+    if a == b || b == DEFAULT { a } else if a == DEFAULT { b } else { 0 }
+}
+
 /// 42P21 for two operands that name different collations.
 pub(crate) fn conflict(left: &Expr, right: &Expr) -> Res<()> {
     let (Some((a, _)), Some((b, at))) = (explicit(left, DEPTH), explicit(right, DEPTH)) else { return Ok(()); };
@@ -363,6 +369,58 @@ impl Engine {
         }
         self.put_collation(oid, c)?;
         Ok(result)
+    }
+}
+
+/// What a result's expression reads by its place.
+pub(crate) struct Read<'a> {
+    pub columns: &'a [join::Slot],
+    pub aggregates: &'a [bind::AggSpec],
+    pub windows: &'a [window::Call],
+}
+
+impl Engine {
+    /// The collation of `bound`, which reads `read` and was written as
+    /// `expr`: 0 for a type without one.
+    pub(crate) fn derived_collation(&self, expr: Option<&Expr>, bound: &Bound, read: &Read) -> u32 {
+        if !collatable(bound.ty) { return 0; }
+        if let Some(found) = expr.and_then(|e| explicit(e, DEPTH)).and_then(|(name, _)| self.collation_oid(name).ok()) {
+            return found;
+        }
+        self.implicit_collation(bound, read, DEPTH).unwrap_or(DEFAULT)
+    }
+
+    /// The collation that `b` takes from what it reads, or `None` if it reads
+    /// nothing that has one.
+    fn implicit_collation(&self, b: &Bound, read: &Read, depth: usize) -> Option<u32> {
+        let depth = depth.checked_sub(1)?;
+        // A `name` sorts by "C" unless something says otherwise.
+        let own = || if b.wire().or_else(|| builtin::wire(b).map(|w| w.0)) == Some(19) { 950 } else { DEFAULT };
+        match &b.kind {
+            Kind::Column(i) | Kind::WireColumn(i, _) => {
+                let slot = read.columns.get(*i).filter(|s| collatable(s.ty))?;
+                let declared = slot.origin.and_then(|(table, number)| self.tables.of(table)?
+                    .columns.get(usize::try_from(number).ok()?.checked_sub(1)?)).map(|c| c.collation).filter(|&c| c != 0);
+                Some(declared.unwrap_or_else(|| if slot.wire == Some(19) { 950 } else { own() }))
+            }
+            Kind::Agg(i) => self.implicit_collation(read.aggregates.get(*i)?.arg.as_ref()?, read, depth),
+            Kind::Extra(slot) => self.implicit_collation(read.windows.iter().find_map(|w| w.value_of(*slot))?, read, depth),
+            Kind::Scalar(plan) | Kind::ArrayQuery(plan) =>
+                plan.targets.first().map(|t| t.collation).filter(|&c| c != 0),
+            _ => {
+                let parts: Vec<&Bound> = match &b.kind {
+                    // The conditions of CASE say nothing of its results.
+                    Kind::Case { whens, else_result } => whens.iter().map(|w| &w.1).chain(else_result.as_deref()).collect(),
+                    _ => b.children(),
+                };
+                let found = parts.into_iter().filter_map(|p| self.implicit_collation(p, read, depth)).reduce(merged);
+                match found {
+                    Some(c) if c != DEFAULT => Some(c),
+                    _ if collatable(b.ty) && own() != DEFAULT => Some(own()),
+                    found => found,
+                }
+            }
+        }
     }
 }
 

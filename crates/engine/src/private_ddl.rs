@@ -55,7 +55,7 @@ fn kept(src: &str, own: &dyn Fn(&QualifiedName) -> bool, permanent: &dyn Fn(&Qua
         // Comments on what the whole cluster shares, and on large objects,
         // are not kept among this database's definitions.
         Ok(Utility::Object(ObjectCommand::Comment(target, _))) => !matches!(target, Target::Role(_) | Target::Database(_)
-            | Target::LargeObject(_) | Target::Extension(_) | Target::EventTrigger(_) | Target::Unsupported(_)),
+            | Target::LargeObject(_) | Target::Extension(_) | Target::Language(_) | Target::EventTrigger(_) | Target::Unsupported(_)),
         _ => false,
     }
 }

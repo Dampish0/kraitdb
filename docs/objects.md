@@ -153,6 +153,7 @@ has 32 bits and a negative number wraps (22003 outside), a `name` is cut to
 operations that mix these with other types find their type as PostgreSQL's
 `select_common_type` does: `coalesce(o, 1)` is `oid`, `array[o, 1]` is
 `oid[]`, and mixed with a number that does not convert it is 42846 or 42804.
+A scalar subquery and `ARRAY(SELECT ...)` report the type of their column.
 `oid` orders unsigned.
 
 Because the value is a `bigint` or `text`, some things differ from PostgreSQL:

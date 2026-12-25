@@ -301,7 +301,13 @@ pub(super) fn columns(plan: &query::Plan, names: &[sql::Ident]) -> Result<Vec<Co
         // A column that shows as `oid` or another built-in type keeps it.
         let domain = t.seen().and_then(builtin_domains::of_wire)
             .filter(|&(id,array)| builtin_domains::base(id,array) == ty).map_or(0,|(id,_)| id);
-        let collation = if domain == 19 { 950 } else { 0 };
+        // 0 stands for the default of a text type, which an array doesn't have.
+        let collation = match t.collation {
+            _ if !collations::collatable(ty) => 0,
+            0 | 100 if domain == 19 => 950,
+            100 if ty.element().is_none() => 0,
+            found => found,
+        };
         out.push(ColumnDef { collation,physical:Default::default(), generated:None, identity:None,small:false,domain,name,ty,dimensions: u16::from(ty.element().is_some()),not_null: false,
             max_length: usize::try_from(t.bound.typmod).ok()
                 .and_then(|n| if t.bound.ty.element().unwrap_or(t.bound.ty).is_bits() { Some(n) } else { n.checked_sub(4) }),default: None });

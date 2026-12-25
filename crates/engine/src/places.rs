@@ -5,7 +5,8 @@
 //! value, the subscripts and the new value, where a step is `.FIELD` or
 //! `[AXES` (see `subscripts` in the parser). Binding turns field names into
 //! numbers: `#ext#set@STEP,STEP`. A target of subscripts alone is `#set...`,
-//! which `arrays` and `row_compare` own.
+//! which `arrays`, `row_compare` and `hstore_ext` own. A path may end in the
+//! subscripts of a jsonb or hstore value.
 
 use super::*;
 use sql::Expr;
@@ -20,15 +21,18 @@ struct Leaf {
     domain: u32,
     /// The start of the message about a value of another type.
     what: String,
+    /// The value that each subscript belongs to, in order.
+    keys: Vec<Type>,
 }
 
 fn mismatch(message: String, at: usize) -> SqlError { SqlError::at(codes::DATATYPE_MISMATCH, message, at) }
 
-/// Follow `path`, `COLUMN\0STEP...`, from a column of type `ty`.
-fn walk(db: &Engine, path: &str, ty: Type, at: usize) -> Res<Leaf> {
+/// Follow `path`, `COLUMN\0STEP...`, from a column of type `ty`. `subs` are
+/// the positions of the subscripts.
+fn walk(db: &Engine, path: &str, ty: Type, at: usize, subs: &[usize]) -> Res<Leaf> {
     let mut parts = path.split('\0');
     let mut name = parts.next().unwrap_or("");
-    let mut leaf = Leaf { code: String::new(), ty, modifier: None, domain: 0, what: String::new() };
+    let mut leaf = Leaf { code: String::new(), ty, modifier: None, domain: 0, what: String::new(), keys: Vec::new() };
     for step in parts {
         if !leaf.code.is_empty() { leaf.code.push(','); }
         if let Some(field) = step.strip_prefix('.') {
@@ -50,14 +54,35 @@ fn walk(db: &Engine, path: &str, ty: Type, at: usize) -> Res<Leaf> {
             name = field;
         } else {
             let axes = step.strip_prefix('[').unwrap_or("");
-            let Some(element) = leaf.ty.element().or_else(|| crate::geometry::element(leaf.ty)) else {
-                if matches!(leaf.ty, Type::Jsonb | Type::Hstore) {
-                    return Err(SqlError::at("0A000", format!("assigning to a subscript of {} here is not supported", db.type_name(leaf.ty)), at));
-                }
+            let keyed = matches!(leaf.ty, Type::Jsonb | Type::Hstore);
+            let element = match leaf.ty {
+                Type::Jsonb => Some(Type::Jsonb),
+                Type::Hstore => Some(Type::Text),
+                ty => ty.element().or_else(|| crate::geometry::element(ty)),
+            };
+            let Some(element) = element else {
                 return Err(mismatch(format!("cannot subscript type {} because it does not support subscripting", db.type_name(leaf.ty)), at));
             };
+            if leaf.ty == Type::Hstore && axes != "i" {
+                return Err(SqlError::new("0A000", "hstore allows only one subscript".to_string()));
+            }
+            if leaf.ty == Type::Jsonb && axes.chars().any(|c| c != 'i') {
+                // At the slice's upper bound, as PostgreSQL points.
+                let mut before = leaf.keys.len();
+                let mut upper = None;
+                for c in axes.chars() {
+                    if c == 'i' { before = before.saturating_add(1); continue; }
+                    upper = match c { 'b' => Some(before.saturating_add(1)), 'r' => Some(before), _ => None };
+                    break;
+                }
+                let first = upper.and_then(|n| subs.get(n)).copied().unwrap_or(at);
+                return Err(mismatch("jsonb subscript does not support slices".to_string(), first));
+            }
             leaf.code.push('[');
             leaf.code.push_str(axes);
+            let container = if keyed { leaf.ty } else { Type::Int4 };
+            let width = axes.chars().fold(0usize, |n, c| n.saturating_add(match c { 'a' => 0, 'b' => 2, _ => 1 }));
+            for _ in 0..width { leaf.keys.push(container); }
             if axes.chars().all(|c| c == 'i') { leaf.ty = element; }
             leaf.modifier = None;
             leaf.domain = 0;
@@ -86,13 +111,22 @@ impl<'a> Binder<'a> {
         let db = self.engine.ok_or_else(crate::no_transaction)?;
         let value = bounds.pop().ok_or_else(crate::no_transaction)?;
         let ty = bounds.first().map_or(Type::Unknown, |b| b.ty);
-        let leaf = walk(db, path, ty, at)?;
+        let subs: Vec<usize> = bounds.iter().skip(1).map(|b| b.pos).collect();
+        let leaf = walk(db, path, ty, at, &subs)?;
         let mut args = Vec::new();
         for (i, b) in bounds.into_iter().enumerate() {
             let pos = b.pos;
-            args.push(if i == 0 { b } else {
-                self.try_coerce(b, Type::Int4, None, Coercion::Assignment, pos)?
-                    .ok_or_else(|| mismatch("array subscript must have type integer".to_string(), pos))?
+            args.push(match i.checked_sub(1).and_then(|n| leaf.keys.get(n)) {
+                None => b,
+                Some(Type::Jsonb) => self.json_key(b)?,
+                Some(Type::Hstore) => {
+                    if !(b.ty.is_text() || b.ty == Type::Unknown) {
+                        return Err(mismatch("hstore subscript must have type text".to_string(), pos));
+                    }
+                    self.coerce_implicit(b, Type::Text)?
+                }
+                Some(_) => self.try_coerce(b, Type::Int4, None, Coercion::Assignment, pos)?
+                    .ok_or_else(|| mismatch("array subscript must have type integer".to_string(), pos))?,
             });
         }
         args.push(self.fitted(value, &leaf, at)?);
@@ -121,7 +155,8 @@ impl<'a> Binder<'a> {
             let path = name.strip_prefix("#put\0").unwrap_or("");
             // As for a whole column, literals borrow the type of their target.
             if output.bound.ty == Type::Unknown {
-                let leaf = walk(db, path, column.ty, place.position)?;
+                let subs: Vec<usize> = args.iter().skip(1).map(|e| e.position).collect();
+                let leaf = walk(db, path, column.ty, place.position, &subs)?;
                 output.bound = self.fitted(output.bound.clone(), &leaf, place.position)?;
             }
             let mut bounds = vec![whole];
@@ -180,6 +215,12 @@ fn replace(db: &Engine, old: Value, ty: Type, steps: &[&str], subs: &[Value], va
     let mine = subs.get(..width).unwrap_or(subs);
     let mut args = vec![old];
     args.extend(mine.iter().cloned());
+    // Nothing follows the subscripts of a jsonb or hstore value.
+    if ty == Type::Jsonb || ty == Type::Hstore {
+        args.push(value.clone());
+        return if ty == Type::Jsonb { crate::row_compare::json_apply(true, &args) }
+            else { crate::scalar::apply(db, "#ext#seti", &args, ty) };
+    }
     let new = if rest.is_empty() { value.clone() } else {
         let inner = ty.element().unwrap_or(ty);
         let part = crate::arrays::apply(&format!("#get{}", axes), &args, inner)?;

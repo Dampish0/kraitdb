@@ -62,7 +62,8 @@ fn builtin_type(oid: u32) -> Option<Type> {
 /// and strictness.
 pub(super) fn builtin_line(oid: u32) -> Option<(&'static str, Vec<u32>, u32, bool)> {
     let prefix = format!("{}|", oid);
-    let mut f = syscat::metadata::PROCS.lines().find(|l| l.starts_with(&prefix))?.split('|').skip(1);
+    let mut f = syscat::metadata::PROCS.lines().chain(syscat::builtin_objects::procs())
+        .find(|l| l.starts_with(&prefix))?.split('|').skip(1);
     let name = f.next()?;
     let args = f.next()?.split_whitespace().filter_map(|n| n.parse().ok()).collect();
     let result = f.next()?.parse().ok()?;
@@ -256,7 +257,7 @@ impl Engine {
         if let Some((_, support)) = found { return Ok(support); }
         let n = qualified(name);
         if n.schema.as_deref().map_or(true, |s| s == "pg_catalog") {
-            for line in syscat::metadata::PROCS.lines() {
+            for line in syscat::metadata::PROCS.lines().chain(syscat::builtin_objects::procs()) {
                 let Some(oid) = line.split('|').next().and_then(|v| v.parse::<u32>().ok()) else { continue; };
                 if line.split('|').nth(1) != Some(n.name.as_str())
                     || !aggregate_call::is_support(&n.name) && operators::builtin_symbol(&n.name).is_none() { continue; }
