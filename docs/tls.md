@@ -27,9 +27,10 @@ psql "host=localhost hostaddr=127.0.0.1 user=alice sslmode=verify-full sslrootce
   file and wipe the fixed-size key buffer after use. The key limit is
   4096 bytes. A missing file, malformed chain or mismatched key fails startup.
   The operator must check chain order, issuer trust and validity before deployment.
-* Replace both files, then send SIGHUP. rattleDB loads the pair before swapping
+* Replace both files, then send SIGHUP or call `pg_reload_conf()`. rattleDB loads the pair before swapping
   the shared identity. Failed reloads retain the old identity. Established
-  sessions keep their original binding. HBA and users files still need restart.
+  sessions keep their original binding. The same signal loads the
+  [access rules and the users file](auth.md) again.
 * `--ssl on` requires both files. `--ssl off` requires neither.
   `--ssl-min-protocol-version TLSv1.3` accepts this one value.
   `--ssl-ciphers` takes a colon-separated ordered subset of the names below.

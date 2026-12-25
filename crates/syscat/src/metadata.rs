@@ -660,6 +660,7 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 3096|pg_try_advisory_xact_lock_shared|23 23|16|f|v|t|f|pg_try_advisory_xact_lock_shared_int4
 3296|pg_notification_queue_usage||701|f|v|t|f|pg_notification_queue_usage
 2096|pg_terminate_backend|23 20|16|f|v|t|f|pg_terminate_backend
+2621|pg_reload_conf||16|f|v|t|f|pg_reload_conf
 2848|pg_switch_wal||3220|f|v|t|f|pg_switch_wal
 3098|pg_create_restore_point|25|3220|f|v|t|f|pg_create_restore_point
 2026|pg_backend_pid||23|f|s|t|f|pg_backend_pid
@@ -781,6 +782,7 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 2517|bool_and|16|16|a|i|f|f|aggregate_dummy
 2518|bool_or|16|16|a|i|f|f|aggregate_dummy
 2560|pg_postmaster_start_time||1184|f|s|t|f|pg_postmaster_start_time
+2034|pg_conf_load_time||1184|f|s|t|f|pg_conf_load_time
 2641|var_samp|20|1700|a|i|f|f|aggregate_dummy
 2642|var_samp|23|1700|a|i|f|f|aggregate_dummy
 2643|var_samp|21|1700|a|i|f|f|aggregate_dummy

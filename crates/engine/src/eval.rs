@@ -373,6 +373,10 @@ fn operation(db: &crate::Engine, name: &str, values: &[Value]) -> Result<Value, 
         let wait = if *pid as u32 == db.settings.pid { 0 } else { timeout };
         return Ok(Value::Bool(node.sessions.signal(*pid as u32, name == "pg_terminate_backend", wait, &allowed)?));
     }
+    if name == "pg_reload_conf" {
+        if !db.superuser() { return Err(SqlError::new("42501", "permission denied for function pg_reload_conf".to_string())); }
+        return Ok(Value::Bool(node.sessions.reload()));
+    }
     if matches!(name, "pg_switch_wal" | "pg_create_restore_point" | "pg_promote" | "pg_create_physical_replication_slot" | "pg_drop_replication_slot")
         && db.tx()?.read_view() {
         db.tx()?.deny();

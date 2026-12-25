@@ -37,11 +37,14 @@ Use a local disk whose fsync is reliable, and one directory per server.
 | Signal | Effect |
 |---|---|
 | SIGTERM, SIGINT | Checkpoint, then exit with `rattled: clean shutdown` |
-| SIGHUP | Load the TLS certificate and key again; established sessions keep the old ones |
+| SIGHUP | Load the TLS certificate and key, the access rules and the users file again; established sessions stay as they are |
 | SIGUSR1 | Promote a standby |
 
-The access rules and the users file are read once at start: restart the
-server after changing them. Give the supervisor time for the checkpoint
+`SELECT pg_reload_conf()` does the same as SIGHUP and returns whether all
+files were loaded. What can't be loaded keeps its previous contents, with
+the reason in the log. A new name in the users file needs a restart.
+
+Give the supervisor time for the checkpoint
 before it kills the process (`docker stop --time 60`). A kill loses no
 committed transaction, but the next start has more to recover.
 

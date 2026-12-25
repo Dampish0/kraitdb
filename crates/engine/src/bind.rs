@@ -2104,6 +2104,7 @@ impl<'a> Binder<'a> {
                 }
                 Ok(Bound::new(Kind::Func(Func::Replication(func), args), Type::Bool, pos))
             }
+            ("pg_reload_conf", 0) => Ok(Bound::new(Kind::Func(Func::Replication("pg_reload_conf"), Vec::new()), Type::Bool, pos)),
             ("pg_create_restore_point", 1) |
             ("pg_switch_wal" | "pg_is_in_recovery" | "pg_promote" | "pg_last_wal_receive_lsn" | "pg_last_wal_replay_lsn"
                 | "pg_last_xact_replay_timestamp" | "pg_current_wal_lsn" | "rattledb_replication_status", 0)
