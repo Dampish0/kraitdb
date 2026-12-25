@@ -128,10 +128,10 @@ impl StatisticsObject {
     }
 
     /// `a, b, (c + 1)`.
-    pub(super) fn definition(&self) -> String {
+    pub(super) fn definition(&self, db: &Engine) -> String {
         self.items.iter().map(|i| match i {
             Item::Column(name) => system::quote(name),
-            Item::Expression(source) => source.clone(),
+            Item::Expression(source) => db.statistics_shown(source),
         }).collect::<Vec<_>>().join(", ")
     }
 
@@ -311,11 +311,8 @@ impl Engine {
                     return Err(unsupported_type("expression".to_string(), bound.ty));
                 }
                 unqualify(&mut e);
-                let mut source = system::deparse::expression(self, &e).ok_or_else(||
+                let source = self.statistics_source(&e).ok_or_else(||
                     SqlError::new("0A000", "this statistics expression is not supported yet".to_string()))?;
-                if !matches!(e.kind, ExprKind::Function { .. }) && !source.starts_with('(') {
-                    source = format!("({})", source);
-                }
                 words.push("expr".to_string());
                 expressions.push(source);
             }
@@ -436,10 +433,7 @@ impl Engine {
                         Item::Expression(source) => {
                             let mut e = policies::stored_expression(source)?;
                             alter::rename_columns(vec![&mut e], column, new, false);
-                            let text = system::deparse::expression(self, &e).ok_or_else(invalid)?;
-                            *source = if !matches!(e.kind, ExprKind::Function { .. }) && !text.starts_with('(') {
-                                format!("({})", text)
-                            } else { text };
+                            *source = self.statistics_source(&e).ok_or_else(invalid)?;
                         }
                     }
                 },

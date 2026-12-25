@@ -414,6 +414,40 @@ def objects(root):
     print("object crash passed, private temp ACLs, two refreshed rows and recovered grants")
 
 
+def stored_types(root):
+    """Definitions that name user types, read back by a later server."""
+    root.mkdir()
+    setup = """create type mood as enum ('x','y'); create type pair as (v int);
+        create domain code as text default 'q'::text check (value <> 'y'::mood::text);
+        create table t(id int, m mood default 'x'::mood check (m <> 'y'::mood), c code,
+          p pair default row(1)::pair, a mood[] default array['x']::mood[],
+          g mood generated always as ('x'::mood) stored, s text check (s::mood = 'x'));
+        create index ti on t (id) where m = 'x'::mood;
+        create table parts(m mood) partition by list (m);
+        create table px partition of parts for values in ('x'::mood);
+        alter type mood rename to feeling;"""
+    insert = "insert into t(id,s) values (1,'x')"
+    probe = "select m::text, c::text, p::text, a::text, g::text from t"
+    row = ["x", "q", "(1)", "{x}", "x"]
+    with server(root):
+        with connect() as c:
+            query(c, "create database second_types")
+        for database in ("rattledb", "second_types"):
+            with connect_to(database) as c:
+                query(c, setup)
+                query(c, insert)
+    with server(root):
+        for database in ("rattledb", "second_types"):
+            with connect_to(database) as c:
+                assert query(c, probe).rows == [row]
+                query(c, insert)
+                assert query(c, probe).rows == [row, row]
+                error(c, "insert into t(id,s) values (2,'y')", "23514")
+                error(c, "insert into t(id,m) values (2,'y')", "23514")
+                query(c, "insert into parts values ('x')")
+                error(c, "drop type feeling", "2BP01")
+
+
 def restart(root):
     # Refusal must precede even creation of a lock file or base directory.
     other = root / "other"
@@ -489,6 +523,7 @@ def restart(root):
         assert query(c, "select * from items where id=3").rows == [["3", "abc", "X  ", "42"]]
         query(c, "insert into emptied values(1)")
         check_big(c)
+    stored_types(root / "types")
     print("restart passed, SIGTERM and SIGINT, 256 rows updated, 128 retained, 2 frames")
 
 

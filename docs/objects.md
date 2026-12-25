@@ -116,7 +116,15 @@ holds its values. Type definitions refer to other types by OID.
 Dropping a type, domain or table follows the
 [dependency rules](dml.md#sequences) of sequences and functions: routines,
 domains, columns and composite fields that use it are reported, and CASCADE
-removes them.
+removes them. So are the column defaults, CHECK constraints and indexes whose
+expressions cast to the type ([stored form](catalog.md)); CASCADE removes just
+those. An enum can be replaced in one transaction: drop the default, create the
+new type, `ALTER COLUMN ... TYPE ... USING col::text::new`, drop the old type,
+rename the new one and set the default again.
+
+Reading or writing an enum, composite, range or multirange as text is stable,
+not immutable, so an index expression or predicate and a partition key that do
+it are refused (42P17).
 
 ## Object identifier types
 

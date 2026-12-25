@@ -81,9 +81,21 @@ fn missing(name: &str, table: &Table) -> SqlError {
 
 impl Engine {
     /// A stored check, bound to evaluate it. Only the database knows a range
-    /// type's constructor.
+    /// type's constructor or the fields of a composite value.
     pub(super) fn bound_check(&self,t: &Table,expr: &sql::Expr) -> Result<Bound,SqlError> {
-        check(t,expr,None).or_else(|e| if e.code == "42883" { check(t,expr,Some(self)) } else { Err(e) })
+        check(t,expr,None).or_else(|_| check(t,expr,Some(self)))
+    }
+
+    /// `bound_check` of the constraint `oid`, for the rows of a table.
+    fn row_check(&self,oid: u32,t: &Table,expr: &sql::Expr) -> Result<Bound,SqlError> {
+        if self.engine_checks.try_borrow().map_or(false,|known| known.contains(&oid)) { return check(t,expr,Some(self)); }
+        check(t,expr,None).or_else(|_| {
+            let bound = check(t,expr,Some(self))?;
+            // Binding with the database works for any check, so an entry
+            // that outlives its constraint costs nothing.
+            if let Ok(mut known) = self.engine_checks.try_borrow_mut() { known.insert(oid); }
+            Ok(bound)
+        })
     }
 
     pub(super) fn add_rule(&mut self, t: &mut Table, spec: &Constraint, invalid: bool) -> Result<(),SqlError> {
@@ -173,7 +185,7 @@ impl Engine {
             self.check_cancel()?;
             match &rule.test {
                 Test::Check(expr) => {
-                    if matches!(eval(&Execution::new(self),&self.bound_check(t,expr)?,&row,&[])?,Value::Bool(false)) {
+                    if matches!(eval(&Execution::new(self),&self.row_check(rule.oid,t,expr)?,&row,&[])?,Value::Bool(false)) {
                         return Err(SqlError::new("23514",format!("check constraint \"{}\" of relation \"{}\" is violated by some row",name,t.name)));
                     }
                 }
@@ -187,7 +199,7 @@ impl Engine {
     pub(super) fn checks(&self, t: &Table, row: &[Value], visible:&Visibility) -> Result<(),SqlError> {
         for rule in &t.rules {
             if let Test::Check(expr) = &rule.test {
-                if matches!(eval(&Execution::new(self),&self.bound_check(t,expr)?,row,&[])?,Value::Bool(false)) {
+                if matches!(eval(&Execution::new(self),&self.row_check(rule.oid,t,expr)?,row,&[])?,Value::Bool(false)) {
                     return Err(visible.failure(SqlError::new("23514",format!("new row for relation \"{}\" violates check constraint \"{}\"",t.name,rule.name))
                         .with_constraint(self.space_name(t.schema),&t.name,&rule.name),t,row));
                 }

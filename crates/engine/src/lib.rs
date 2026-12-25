@@ -76,6 +76,7 @@ mod persistence;
 mod methods;
 mod exclusion;
 mod stored;
+mod stored_types;
 mod access;
 mod explain;
 mod explained;
@@ -226,6 +227,9 @@ pub struct Engine {
     temporary: Temporary,
     /// Temporary state that a called routine changed (see `take_back`).
     returned: RefCell<Option<temporary::Returned>>,
+    /// The CHECK constraints that only bind with the database, so that the
+    /// attempt without it isn't made again for every row.
+    engine_checks: RefCell<std::collections::BTreeSet<u32>>,
     /// The count of `Runtime::edits` that the definitions here include.
     edits: usize,
     /// Which commits the statements of the routine that runs here see.

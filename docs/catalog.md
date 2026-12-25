@@ -264,6 +264,17 @@ have no operator OID and open as before.
 These names, and `#type:OID` for types, go past a schema's USAGE, so SQL
 that a user writes can't hold them (42939): `sql::parse` refuses them, and
 only `sql::parse_stored`, for the source of a definition, reads them.
+A cast to a user type in a column default, a CHECK (of a table or a domain),
+a generated column, an index expression or predicate or a partition key is
+stored with the type's pin in place of its name, in the expression tree and
+in a domain's history: `#type:OID`, `#type:OID:BASE:MODIFIER` for a domain,
+with `[]` after it for an array. It is read without a search path, so it
+survives a rename or `SET SCHEMA`, and `DROP TYPE` finds it. Definitions
+without pins load as before. A server from before this form can't open a
+table or domain that holds one (it refuses the name), and there is no
+downgrade. A policy without subqueries stores pins in its source too.
+Triggers, views, rules and policies with subqueries record the types that
+they bind instead.
 Quoted bodies use runtime resolution. Recreate legacy conditional triggers
 to record the intended bindings. They use the bootstrap namespace until then.
 Record size limits still apply. There is no downgrade.

@@ -1,0 +1,916 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create schema styp;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+set search_path = styp;
+--
+tag: SET
+
+=== #3 (line 4)
+create type a as enum ('x', 'y');
+--
+tag: CREATE TYPE
+
+=== #4 (line 5)
+create domain dd as text check (value <> 'zz');
+--
+tag: CREATE DOMAIN
+
+=== #5 (line 6)
+create type cc as (v int);
+--
+tag: CREATE TYPE
+
+=== #6 (line 7)
+create type rg as range (subtype = int);
+--
+tag: CREATE TYPE
+
+=== #7 (line 8)
+create function fa(a) returns int language sql immutable as 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 9)
+create function ft(text) returns a language sql immutable as $$select $1::styp.a$$;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 10)
+create table c1(id int, s a default 'x'::a);
+--
+tag: CREATE TABLE
+
+=== #10 (line 11)
+create table c2(id int, s a, check (s <> 'y'::a));
+--
+tag: CREATE TABLE
+
+=== #11 (line 12)
+create table c2d(id int, s a, check (s = any(array['x','y']::a[])));
+--
+tag: CREATE TABLE
+
+=== #12 (line 13)
+create table c2e(id int, s text, check (s::dd is not null));
+--
+tag: CREATE TABLE
+
+=== #13 (line 14)
+create table c2h(id int, s text, check (s::a = 'x'));
+--
+tag: CREATE TABLE
+
+=== #14 (line 15)
+create table c2i(id int, s cc, check ((s).v > 1));
+--
+tag: CREATE TABLE
+
+=== #15 (line 16)
+create table c2j(id int, s cc, check (s is distinct from row(1)::cc));
+--
+tag: CREATE TABLE
+
+=== #16 (line 17)
+create table c2k(id int, s text check (s::styp.a <> 'y'::styp.a) default 'x'::dd);
+--
+tag: CREATE TABLE
+
+=== #17 (line 18)
+insert into c1(id) values (1);
+--
+tag: INSERT 0 1
+
+=== #18 (line 19)
+select id, s::text from c1;
+--
+columns: id (int4 23) | s (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #19 (line 20)
+insert into c2 values (1, 'y');
+--
+ERROR 23514 new row for relation "c2" violates check constraint "c2_s_check"
+
+=== #20 (line 21)
+insert into c2e values (1, 'zz');
+--
+ERROR 23514 value for domain dd violates check constraint "dd_check"
+
+=== #21 (line 22)
+insert into c2h values (1, 'y');
+--
+ERROR 23514 new row for relation "c2h" violates check constraint "c2h_s_check"
+
+=== #22 (line 23)
+insert into c2i values (1, row(0));
+--
+ERROR 23514 new row for relation "c2i" violates check constraint "c2i_s_check"
+
+=== #23 (line 24)
+insert into c2i values (1, row(2)::cc);
+--
+tag: INSERT 0 1
+
+=== #24 (line 25)
+insert into c2j values (1, row(1));
+--
+ERROR 23514 new row for relation "c2j" violates check constraint "c2j_s_check"
+
+=== #25 (line 26)
+insert into c2j values (1, row(2));
+--
+tag: INSERT 0 1
+
+=== #26 (line 27)
+create table c3(s a, g int generated always as (case when s = 'x'::a then 1 else 0 end) stored);
+--
+tag: CREATE TABLE
+
+=== #27 (line 28)
+create table c3c(s text, g a generated always as (ft(s)) stored);
+--
+tag: CREATE TABLE
+
+=== #28 (line 29)
+insert into c3 values ('x');
+--
+tag: INSERT 0 1
+
+=== #29 (line 30)
+insert into c3c values ('y');
+--
+tag: INSERT 0 1
+
+=== #30 (line 31)
+select g from c3;
+--
+columns: g (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #31 (line 32)
+select g::text from c3c;
+--
+columns: g (text 25)
+row: y
+tag: SELECT 1
+
+=== #32 (line 33)
+create table t(id int, s a, v text, d dd, c cc);
+--
+tag: CREATE TABLE
+
+=== #33 (line 34)
+create index on t (s) where s = 'x'::a;
+--
+tag: CREATE INDEX
+
+=== #34 (line 35)
+create index on t (s) where s = 'x';
+--
+tag: CREATE INDEX
+
+=== #35 (line 36)
+create index on t ((s::text));
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #36 (line 37)
+create index on t ((v::dd));
+--
+tag: CREATE INDEX
+
+=== #37 (line 38)
+create index on t ((fa(s)));
+--
+tag: CREATE INDEX
+
+=== #38 (line 39)
+create index on t ((coalesce(s, 'y'::a)));
+--
+tag: CREATE INDEX
+
+=== #39 (line 40)
+create unique index tu on t (id) where s = 'x'::a;
+--
+tag: CREATE INDEX
+
+=== #40 (line 41)
+insert into t(id, s) values (1, 'x') on conflict (id) where s = 'x'::a do update set s = 'y'::a;
+--
+tag: INSERT 0 1
+
+=== #41 (line 42)
+insert into t(id, s) values (1, 'x') on conflict (id) where s = 'x'::a do update set s = 'y'::a;
+--
+tag: INSERT 0 1
+
+=== #42 (line 43)
+select id, s::text from t;
+--
+columns: id (int4 23) | s (text 25)
+row: 1 | y
+tag: SELECT 1
+
+=== #43 (line 44)
+alter table t alter column s set default ft('x');
+--
+tag: ALTER TABLE
+
+=== #44 (line 45)
+alter table t add column n1 a default 'x'::a;
+--
+tag: ALTER TABLE
+
+=== #45 (line 46)
+alter table t add column n3 a not null default 'x';
+--
+tag: ALTER TABLE
+
+=== #46 (line 47)
+alter table t add column n4 a default ft('y');
+--
+tag: ALTER TABLE
+
+=== #47 (line 48)
+alter table t add column n5 int default fa('x'::a);
+--
+tag: ALTER TABLE
+
+=== #48 (line 49)
+alter table t add column n6 a[] default array['x']::a[];
+--
+tag: ALTER TABLE
+
+=== #49 (line 50)
+alter table t add column n7 a[] default '{}'::a[];
+--
+tag: ALTER TABLE
+
+=== #50 (line 51)
+alter table t add column n8 dd default 'q'::dd;
+--
+tag: ALTER TABLE
+
+=== #51 (line 52)
+alter table t add column n9 cc default row(1)::cc;
+--
+tag: ALTER TABLE
+
+=== #52 (line 53)
+alter table t add column n10 rg default '[1,2)'::rg;
+--
+tag: ALTER TABLE
+
+=== #53 (line 54)
+alter table t add constraint k1 check (s <> 'y'::a) not valid;
+--
+tag: ALTER TABLE
+
+=== #54 (line 55)
+alter table t add constraint k2 check (s::text <> 'q');
+--
+tag: ALTER TABLE
+
+=== #55 (line 56)
+alter table t alter column v type a using v::a;
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #56 (line 57)
+alter table t alter column v type text using v::text;
+--
+tag: ALTER TABLE
+
+=== #57 (line 58)
+alter table t alter column v type a using ft(v);
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #58 (line 59)
+alter table t alter column v type text using (case v when 'x'::a then 'one' else 'two' end);
+--
+ERROR 42883 operator does not exist: text = a [position 54]
+
+=== #59 (line 60)
+alter table t alter column v type a[] using array[v]::a[];
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #60 (line 61)
+select id, s::text, n1::text, n3::text, n4::text, n5, n6::text, n7::text, n8::text, n9::text, n10::text, v from t;
+--
+columns: id (int4 23) | s (text 25) | n1 (text 25) | n3 (text 25) | n4 (text 25) | n5 (int4 23) | n6 (text 25) | n7 (text 25) | n8 (text 25) | n9 (text 25) | n10 (text 25) | v (text 25)
+row: 1 | y | x | x | y | 1 | {x} | {} | q | "(1)" | [1,2) | NULL
+tag: SELECT 1
+
+=== #61 (line 62)
+create table p(s a, id int) partition by list (s);
+--
+tag: CREATE TABLE
+
+=== #62 (line 63)
+create table p1 partition of p for values in ('x'::a);
+--
+tag: CREATE TABLE
+
+=== #63 (line 64)
+create table p2 partition of p for values in ('y');
+--
+tag: CREATE TABLE
+
+=== #64 (line 65)
+create table pp(s text) partition by list ((s::a));
+--
+ERROR 42P17 functions in partition key expression must be marked IMMUTABLE
+
+=== #65 (line 66)
+create domain da as a default 'x'::a check (value <> 'y'::a);
+--
+tag: CREATE DOMAIN
+
+=== #66 (line 67)
+create domain db as a check (value in ('x','y'));
+--
+tag: CREATE DOMAIN
+
+=== #67 (line 68)
+create table ud(x da, y db);
+--
+tag: CREATE TABLE
+
+=== #68 (line 69)
+insert into ud(y) values ('x');
+--
+tag: INSERT 0 1
+
+=== #69 (line 70)
+insert into ud(x) values ('y');
+--
+ERROR 23514 value for domain da violates check constraint "da_check"
+
+=== #70 (line 71)
+select x::text, y::text from ud;
+--
+columns: x (text 25) | y (text 25)
+row: x | x
+tag: SELECT 1
+
+=== #71 (line 72)
+alter table t enable row level security;
+--
+tag: ALTER TABLE
+
+=== #72 (line 73)
+create policy po on t using (s = 'x'::a);
+--
+tag: CREATE POLICY
+
+=== #73 (line 74)
+create function tg() returns trigger language plpgsql as 'begin return new; end';
+--
+tag: CREATE FUNCTION
+
+=== #74 (line 75)
+create trigger tr before insert on t for each row when (new.s = 'x'::a) execute function tg();
+--
+tag: CREATE TRIGGER
+
+=== #75 (line 76)
+create view vw as select s::text from t where s = 'x'::a;
+--
+tag: CREATE VIEW
+
+=== #76 (line 77)
+create table li(like c2 including all);
+--
+tag: CREATE TABLE
+
+=== #77 (line 78)
+create table ch(extra int) inherits (c2);
+--
+tag: CREATE TABLE
+
+=== #78 (line 79)
+insert into li values (1, 'y');
+--
+ERROR 23514 new row for relation "li" violates check constraint "c2_s_check"
+
+=== #79 (line 80)
+insert into ch values (1, 'y', 1);
+--
+ERROR 23514 new row for relation "ch" violates check constraint "c2_s_check"
+
+=== #80 (line 81)
+create statistics stx on (s = 'x'::a), id from t;
+--
+tag: CREATE STATISTICS
+
+=== #81 (line 82)
+select table_name, column_name, column_default from information_schema.columns where table_schema = 'styp' and column_default is not null order by table_name, ordinal_position;
+--
+columns: table_name (name 19) | column_name (name 19) | column_default (varchar 1043)
+row: c1 | s | 'x'::a
+row: c2k | s | "('x'::text)::dd"
+row: t | s | ft('x'::text)
+row: t | n1 | 'x'::a
+row: t | n3 | 'x'::a
+row: t | n4 | ft('y'::text)
+row: t | n5 | fa('x'::a)
+row: t | n6 | ARRAY['x'::a]
+row: t | n7 | '{}'::a[]
+row: t | n8 | "('q'::text)::dd"
+row: t | n9 | ROW(1)::cc
+row: t | n10 | '[1,2)'::rg
+tag: SELECT 12
+
+=== #82 (line 83)
+select conrelid::regclass, conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'styp'::regnamespace and contype = 'c' order by 1::text, 2;
+--
+columns: conrelid (? 2205) | conname (name 19) | pg_get_constraintdef (text 25)
+row: ch | c2_s_check | CHECK ((s <> 'y'::a))
+row: li | c2_s_check | CHECK ((s <> 'y'::a))
+row: c2 | c2_s_check | CHECK ((s <> 'y'::a))
+row: c2d | c2d_s_check | CHECK ((s = ANY (ARRAY['x'::a, 'y'::a])))
+row: c2e | c2e_s_check | CHECK (((s)::dd IS NOT NULL))
+row: c2h | c2h_s_check | CHECK (((s)::a = 'x'::a))
+row: c2i | c2i_s_check | CHECK (((s).v > 1))
+row: c2j | c2j_s_check | CHECK ((s IS DISTINCT FROM ROW(1)::cc))
+row: c2k | c2k_s_check | CHECK (((s)::a <> 'y'::a))
+row: - | da_check | CHECK ((VALUE <> 'y'::a))
+row: - | db_check | CHECK ((VALUE = ANY (ARRAY['x'::a, 'y'::a])))
+row: - | dd_check | CHECK ((VALUE <> 'zz'::text))
+row: t | k1 | CHECK ((s <> 'y'::a)) NOT VALID
+row: t | k2 | CHECK (((s)::text <> 'q'::text))
+tag: SELECT 14
+
+=== #83 (line 84)
+select indexdef from pg_indexes where schemaname = 'styp' order by indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX t_coalesce_idx ON styp.t USING btree (COALESCE(s, 'y'::a))
+row: CREATE INDEX t_fa_idx ON styp.t USING btree (fa(s))
+row: CREATE INDEX t_s_idx ON styp.t USING btree (s) WHERE (s = 'x'::a)
+row: CREATE INDEX t_s_idx1 ON styp.t USING btree (s) WHERE (s = 'x'::a)
+row: CREATE INDEX t_v_idx ON styp.t USING btree (((v)::dd))
+row: CREATE UNIQUE INDEX tu ON styp.t USING btree (id) WHERE (s = 'x'::a)
+tag: SELECT 6
+
+=== #84 (line 85)
+select domain_name, domain_default from information_schema.domains where domain_schema = 'styp' order by 1;
+--
+columns: domain_name (name 19) | domain_default (varchar 1043)
+row: da | 'x'::a
+row: db | NULL
+row: dd | NULL
+tag: SELECT 3
+
+=== #85 (line 86)
+select c.relname, pg_get_expr(c.relpartbound, c.oid) from pg_class c where c.relnamespace = 'styp'::regnamespace and c.relispartition and c.relkind = 'r' order by 1;
+--
+columns: relname (name 19) | pg_get_expr (text 25)
+row: p1 | FOR VALUES IN ('x')
+row: p2 | FOR VALUES IN ('y')
+tag: SELECT 2
+
+=== #86 (line 87)
+select policyname, qual from pg_policies where schemaname = 'styp';
+--
+columns: policyname (name 19) | qual (text 25)
+row: po | "(s = 'x'::a)"
+tag: SELECT 1
+
+=== #87 (line 88)
+select pg_get_triggerdef(oid) from pg_trigger where tgname = 'tr';
+--
+columns: pg_get_triggerdef (text 25)
+row: CREATE TRIGGER tr BEFORE INSERT ON styp.t FOR EACH ROW WHEN ((new.s = 'x'::a)) EXECUTE FUNCTION tg()
+tag: SELECT 1
+
+=== #88 (line 89)
+select column_name, generation_expression from information_schema.columns where table_schema = 'styp' and is_generated = 'ALWAYS' order by table_name;
+--
+columns: column_name (name 19) | generation_expression (varchar 1043)
+row: g | "\nCASE\n    WHEN (s = 'x'::a) THEN 1\n    ELSE 0\nEND"
+row: g | ft(s)
+tag: SELECT 2
+
+=== #89 (line 90)
+set search_path = public;
+--
+tag: SET
+
+=== #90 (line 91)
+select table_name, column_name, column_default from information_schema.columns where table_schema = 'styp' and table_name in ('c1', 'c2k', 't') and column_default is not null order by table_name, ordinal_position;
+--
+columns: table_name (name 19) | column_name (name 19) | column_default (varchar 1043)
+row: c1 | s | 'x'::styp.a
+row: c2k | s | "('x'::text)::styp.dd"
+row: t | s | styp.ft('x'::text)
+row: t | n1 | 'x'::styp.a
+row: t | n3 | 'x'::styp.a
+row: t | n4 | styp.ft('y'::text)
+row: t | n5 | styp.fa('x'::styp.a)
+row: t | n6 | ARRAY['x'::styp.a]
+row: t | n7 | '{}'::styp.a[]
+row: t | n8 | "('q'::text)::styp.dd"
+row: t | n9 | ROW(1)::styp.cc
+row: t | n10 | '[1,2)'::styp.rg
+tag: SELECT 12
+
+=== #91 (line 92)
+select conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'styp'::regnamespace and contype = 'c' and conname in ('c2_s_check', 'c2k_s_check', 'da_check') order by 1;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: c2_s_check | CHECK ((s <> 'y'::styp.a))
+row: c2_s_check | CHECK ((s <> 'y'::styp.a))
+row: c2_s_check | CHECK ((s <> 'y'::styp.a))
+row: c2k_s_check | CHECK (((s)::styp.a <> 'y'::styp.a))
+row: da_check | CHECK ((VALUE <> 'y'::styp.a))
+tag: SELECT 5
+
+=== #92 (line 93)
+select indexdef from pg_indexes where schemaname = 'styp' and indexname in ('tu', 't_coalesce_idx') order by indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX t_coalesce_idx ON styp.t USING btree (COALESCE(s, 'y'::styp.a))
+row: CREATE UNIQUE INDEX tu ON styp.t USING btree (id) WHERE (s = 'x'::styp.a)
+tag: SELECT 2
+
+=== #93 (line 94)
+drop schema styp cascade;
+--
+notice: NOTICE 00000 drop cascades to 25 other objects
+tag: DROP SCHEMA
+
+=== #94 (line 96)
+create schema sdump;
+--
+tag: CREATE SCHEMA
+
+=== #95 (line 97)
+select pg_catalog.set_config('search_path', '', false);
+--
+columns: set_config (text 25)
+row: ""
+tag: SELECT 1
+
+=== #96 (line 98)
+create type sdump.mood as enum ('x', 'y');
+--
+tag: CREATE TYPE
+
+=== #97 (line 99)
+create type sdump.pair as (a integer, b text);
+--
+tag: CREATE TYPE
+
+=== #98 (line 100)
+create domain sdump.code as text constraint code_check check ((value <> 'zz'::text));
+--
+tag: CREATE DOMAIN
+
+=== #99 (line 101)
+create table sdump.t (
+    id integer not null,
+    m sdump.mood default 'x'::sdump.mood,
+    ms sdump.mood[] default array['x'::sdump.mood, 'y'::sdump.mood],
+    c sdump.code default ('q'::text)::sdump.code,
+    p sdump.pair default row(1, 'a'::text)::sdump.pair,
+    constraint k check ((m <> 'y'::sdump.mood))
+);
+--
+tag: CREATE TABLE
+
+=== #100 (line 109)
+create index t_m on sdump.t using btree (id) where (m = 'x'::sdump.mood);
+--
+tag: CREATE INDEX
+
+=== #101 (line 110)
+insert into sdump.t(id) values (1);
+--
+tag: INSERT 0 1
+
+=== #102 (line 111)
+select id, m::text, ms::text, c::text, p::text from sdump.t;
+--
+columns: id (int4 23) | m (text 25) | ms (text 25) | c (text 25) | p (text 25)
+row: 1 | x | {x,y} | q | "(1,a)"
+tag: SELECT 1
+
+=== #103 (line 112)
+insert into sdump.t(id, m) values (2, 'y');
+--
+ERROR 23514 new row for relation "t" violates check constraint "k"
+
+=== #104 (line 113)
+select column_name, column_default from information_schema.columns where table_schema = 'sdump' and column_default is not null order by ordinal_position;
+--
+columns: column_name (name 19) | column_default (varchar 1043)
+row: m | 'x'::sdump.mood
+row: ms | ARRAY['x'::sdump.mood, 'y'::sdump.mood]
+row: c | "('q'::text)::sdump.code"
+row: p | ROW(1, 'a'::text)::sdump.pair
+tag: SELECT 4
+
+=== #105 (line 114)
+select conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'sdump'::regnamespace and contype = 'c' order by 1;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: code_check | CHECK ((VALUE <> 'zz'::text))
+row: k | CHECK ((m <> 'y'::sdump.mood))
+tag: SELECT 2
+
+=== #106 (line 115)
+select indexdef from pg_indexes where schemaname = 'sdump';
+--
+columns: indexdef (text 25)
+row: CREATE INDEX t_m ON sdump.t USING btree (id) WHERE (m = 'x'::sdump.mood)
+tag: SELECT 1
+
+=== #107 (line 116)
+drop schema sdump cascade;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA
+
+=== #108 (line 118)
+create schema sj;
+--
+tag: CREATE SCHEMA
+
+=== #109 (line 119)
+set search_path = sj;
+--
+tag: SET
+
+=== #110 (line 120)
+create type mood as enum ('x', 'y');
+--
+tag: CREATE TYPE
+
+=== #111 (line 121)
+create domain dm as text;
+--
+tag: CREATE DOMAIN
+
+=== #112 (line 122)
+create table j(id int, m mood default json_value('"x"', '$' returning mood), d dm default json_value('"q"', '$' returning dm), check (json_value('"y"', '$' returning mood) is not null), g mood generated always as (json_value('"x"', '$' returning mood)) stored);
+--
+tag: CREATE TABLE
+
+=== #113 (line 123)
+create table j2(t text, check (json_value(t::jsonb, '$.a' returning mood default 'x'::mood on empty) <> 'y'));
+--
+tag: CREATE TABLE
+
+=== #114 (line 124)
+create table j3(t jsonb);
+--
+tag: CREATE TABLE
+
+=== #115 (line 125)
+create index on j3 ((json_value(t, '$.a' returning int))) where json_value(t, '$.a' returning mood) = 'x';
+--
+tag: CREATE INDEX
+
+=== #116 (line 126)
+create table r(s mood, t text);
+--
+tag: CREATE TABLE
+
+=== #117 (line 127)
+create table rlog(s text);
+--
+tag: CREATE TABLE
+
+=== #118 (line 128)
+create rule r1 as on insert to r where new.s = 'x'::mood do also insert into rlog values (new.s::text || 'y'::mood::text);
+--
+tag: CREATE RULE
+
+=== #119 (line 129)
+create statistics rst on (s = 'x'::mood), (t || 'x'::mood::text) from r;
+--
+tag: CREATE STATISTICS
+
+=== #120 (line 130)
+create table src(id int, s mood default 'x'::mood check (s <> 'y'::mood));
+--
+tag: CREATE TABLE
+
+=== #121 (line 131)
+create table lk(like src including all);
+--
+tag: CREATE TABLE
+
+=== #122 (line 132)
+create table inh(n int) inherits (src);
+--
+tag: CREATE TABLE
+
+=== #123 (line 133)
+alter type mood rename to feeling;
+--
+tag: ALTER TYPE
+
+=== #124 (line 134)
+alter domain dm rename to dm2;
+--
+tag: ALTER DOMAIN
+
+=== #125 (line 135)
+create schema sj2;
+--
+tag: CREATE SCHEMA
+
+=== #126 (line 136)
+alter type feeling set schema sj2;
+--
+tag: ALTER TYPE
+
+=== #127 (line 137)
+insert into j(id) values (1);
+--
+tag: INSERT 0 1
+
+=== #128 (line 138)
+select id, m::text, d::text, g::text from j;
+--
+columns: id (int4 23) | m (text 25) | d (text 25) | g (text 25)
+row: 1 | x | q | x
+tag: SELECT 1
+
+=== #129 (line 139)
+insert into j2 values ('{"a":"x"}');
+--
+tag: INSERT 0 1
+
+=== #130 (line 140)
+insert into j2 values ('{"a":"y"}');
+--
+ERROR 23514 new row for relation "j2" violates check constraint "j2_t_check"
+
+=== #131 (line 141)
+insert into r values ('x', 'a');
+--
+tag: INSERT 0 1
+
+=== #132 (line 142)
+select s from rlog;
+--
+columns: s (text 25)
+row: xy
+tag: SELECT 1
+
+=== #133 (line 143)
+insert into lk(id) values (1);
+--
+tag: INSERT 0 1
+
+=== #134 (line 144)
+insert into inh(id) values (2);
+--
+tag: INSERT 0 1
+
+=== #135 (line 145)
+insert into lk values (1, 'y');
+--
+ERROR 23514 new row for relation "lk" violates check constraint "src_s_check"
+
+=== #136 (line 146)
+select id, s::text from src order by id;
+--
+columns: id (int4 23) | s (text 25)
+row: 2 | x
+tag: SELECT 1
+
+=== #137 (line 147)
+select table_name, column_name, column_default, generation_expression from information_schema.columns where table_schema = 'sj' and (column_default is not null or generation_expression is not null) order by 1, ordinal_position;
+--
+columns: table_name (name 19) | column_name (name 19) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: inh | s | 'x'::sj2.feeling | NULL
+row: j | m | "JSON_VALUE('\"x\"'::text, '$' RETURNING sj2.feeling)" | NULL
+row: j | d | "JSON_VALUE('\"q\"'::text, '$' RETURNING dm2)" | NULL
+row: j | g | NULL | "JSON_VALUE('\"x\"'::text, '$' RETURNING sj2.feeling)"
+row: lk | s | 'x'::sj2.feeling | NULL
+row: src | s | 'x'::sj2.feeling | NULL
+tag: SELECT 6
+
+=== #138 (line 148)
+select conrelid::regclass::text, conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'sj'::regnamespace and contype = 'c' order by 1, 2;
+--
+columns: conrelid (text 25) | conname (name 19) | pg_get_constraintdef (text 25)
+row: inh | src_s_check | CHECK ((s <> 'y'::sj2.feeling))
+row: j | j_check | "CHECK ((JSON_VALUE('\"y\"'::text, '$' RETURNING sj2.feeling) IS NOT NULL))"
+row: j2 | j2_t_check | "CHECK ((JSON_VALUE((t)::jsonb, '$.\"a\"' RETURNING sj2.feeling DEFAULT 'x'::sj2.feeling ON EMPTY) <> 'y'::sj2.feeling))"
+row: lk | src_s_check | CHECK ((s <> 'y'::sj2.feeling))
+row: src | src_s_check | CHECK ((s <> 'y'::sj2.feeling))
+tag: SELECT 5
+
+=== #139 (line 149)
+select indexdef from pg_indexes where schemaname = 'sj';
+--
+columns: indexdef (text 25)
+row: "CREATE INDEX j3_json_value_idx ON sj.j3 USING btree (JSON_VALUE(t, '$.\"a\"' RETURNING integer)) WHERE (JSON_VALUE(t, '$.\"a\"' RETURNING sj2.feeling) = 'x'::sj2.feeling)"
+tag: SELECT 1
+
+=== #140 (line 150)
+select pg_get_ruledef(oid) from pg_rewrite where rulename = 'r1';
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE r1 AS\n    ON INSERT TO sj.r\n   WHERE (new.s = 'x'::sj2.feeling) DO  INSERT INTO rlog (s)\n  VALUES (((new.s)::text || ('y'::sj2.feeling)::text));"
+tag: SELECT 1
+
+=== #141 (line 151)
+select pg_get_statisticsobjdef(oid) from pg_statistic_ext where stxname = 'rst';
+--
+columns: pg_get_statisticsobjdef (text 25)
+row: "CREATE STATISTICS sj.rst ON (s = 'x'::sj2.feeling), (t || 'x'::sj2.feeling::text) FROM r"
+tag: SELECT 1
+
+=== #142 (line 152)
+drop type sj2.feeling;
+--
+ERROR 2BP01 cannot drop type sj2.feeling because other objects depend on it
+
+=== #143 (line 153)
+drop type dm2;
+--
+ERROR 2BP01 cannot drop type dm2 because other objects depend on it
+
+=== #144 (line 154)
+drop schema sj cascade;
+--
+notice: NOTICE 00000 drop cascades to 9 other objects
+tag: DROP SCHEMA
+
+=== #145 (line 155)
+drop schema sj2 cascade;
+--
+notice: NOTICE 00000 drop cascades to type sj2.feeling
+tag: DROP SCHEMA
+
+=== #146 (line 157)
+create schema sf;
+--
+tag: CREATE SCHEMA
+
+=== #147 (line 158)
+set search_path = sf;
+--
+tag: SET
+
+=== #148 (line 159)
+create type cc as (v int);
+--
+tag: CREATE TYPE
+
+=== #149 (line 160)
+create table comp(s cc, check ((s).nosuch > 1));
+--
+ERROR 42703 column "nosuch" not found in data type cc [position 33]
+
+=== #150 (line 161)
+create table comp(s cc, check ((s).v > 'a'));
+--
+ERROR 22P02 invalid input syntax for type integer: "a" [position 40]
+
+=== #151 (line 162)
+create table comp(s cc, check ((s).v));
+--
+ERROR 42804 argument of CHECK must be type boolean, not type integer [position 33]
+
+=== #152 (line 163)
+create table comp(s cc, check ((s).v > 1), check (nosuch > 1));
+--
+ERROR 42703 column "nosuch" does not exist [position 51]
+
+=== #153 (line 164)
+create table comp(s cc, n text, check ((s).v > 1 and n::int > 0));
+--
+tag: CREATE TABLE
+
+=== #154 (line 165)
+insert into comp values (row(2), '1'), (row(3), '2');
+--
+tag: INSERT 0 2
+
+=== #155 (line 166)
+insert into comp values (row(0), '1');
+--
+ERROR 23514 new row for relation "comp" violates check constraint "comp_check"
+
+=== #156 (line 167)
+drop schema sf cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA
