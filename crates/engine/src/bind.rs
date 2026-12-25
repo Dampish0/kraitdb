@@ -1197,6 +1197,7 @@ impl<'a> Binder<'a> {
             Some(c) => c,
             None => return Err(SqlError::at(codes::UNDEFINED_COLUMN, String::from("column index out of range"), at)),
         };
+        scope.allowed(index, at)?;
         if let Some(db) = self.engine { db.reached(scope.columns.len().saturating_sub(index))?; }
         if let (Some(db),Some((oid,n)))=(self.engine,column.origin) {
             if !db.defining_view.get() && !db.sec().admin(db.relation_role()) && oid>=16384 {

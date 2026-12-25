@@ -266,6 +266,8 @@ impl Plan {
         for b in &self.group { check(b)?; }
         if let Some(b) = &self.filter { check(b)?; }
         if let Some(b) = &self.having { check(b)?; }
+        for b in self.limit.iter().chain(&self.offset) { check(b)?; }
+        for w in &self.windows { for b in w.expressions() { check(b)?; } }
         for spec in &self.aggregates {
             if let Some(b) = &spec.arg { check(b)?; }
             if let Some(b) = &spec.separator { check(b)?; }
@@ -824,8 +826,13 @@ impl Plan {
             return rec.execute(self.set.as_ref().ok_or_else(scalar::bad)?,engine,outer,usize::MAX);
         }
         for input in &self.inputs { input.access(engine.engine)?; }
-        let offset = eval_limit(engine, &self.offset, "OFFSET")?.unwrap_or(0);
-        let limit = eval_limit(engine, &self.limit, "LIMIT")?.unwrap_or(usize::MAX);
+        let mut around = Vec::new();
+        if self.limit.is_some() || self.offset.is_some() {
+            around.resize(self.width,Value::Null);
+            around.extend_from_slice(outer);
+        }
+        let offset = eval_limit(engine, &self.offset, &around, "OFFSET")?.unwrap_or(0);
+        let limit = eval_limit(engine, &self.limit, &around, "LIMIT")?.unwrap_or(usize::MAX);
         if limit == 0 { return Ok(Vec::new()); }
         if !self.marks.is_empty() { return self.locking(engine,outer,offset,limit); }
         let grouped = !self.sets.is_empty();
@@ -1332,12 +1339,14 @@ impl Engine {
         }
         binder.aggregates_allowed = true;
         let distinct = bind_distinct(&mut binder, s, &targets, &mut sort)?;
+        let unset;
+        let around = if s.set.is_some() { unset = namespace.outside(); &unset } else { &namespace };
         let offset = match &s.offset {
-            Some(e) => Some(bind_limit(self, &env, e, "OFFSET")?),
+            Some(e) => Some(bind_limit(self, around, e, "OFFSET")?),
             None => None,
         };
         let limit = match &s.limit {
-            Some(e) => Some(bind_limit(self, &env, e, "LIMIT")?),
+            Some(e) => Some(bind_limit(self, around, e, "LIMIT")?),
             None => None,
         };
         let mut sets = Vec::new();

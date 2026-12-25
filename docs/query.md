@@ -14,6 +14,8 @@ from the back, so late aggregate discovery in ORDER BY preserves indexes.
 5. Apply the final ordering, DISTINCT or DISTINCT ON, OFFSET, and LIMIT.
 
 [Locking SELECT](locks.md) locks sorted candidates before OFFSET and LIMIT.
+LIMIT, OFFSET and window frame offsets can read the columns of outer queries,
+as in `LATERAL (… LIMIT t.n)`, but not those of their own (42P10).
 Other simple queries without grouping, windows or SRFs retain the direct projection
 path and can stop a scan early. A comparison against a row-independent
 expression can supply an index endpoint. Binding folds immutable operands

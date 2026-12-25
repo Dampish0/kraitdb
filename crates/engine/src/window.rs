@@ -122,10 +122,15 @@ impl Binder<'_> {
                         t => return Err(SqlError::at("0A000",format!("RANGE with offset PRECEDING/FOLLOWING is not supported for column type {}",t.name()),f.position)),
                     }
                 } else { Int8 };
-                self.column_ban = Some(("42P10","argument of ROWS must not contain variables"));
-                let b = self.bind(e)?;
-                self.column_ban = None;
-                Ok(Boundary::Offset(matches!(edge,Edge::After(_)),self.coerce_implicit(b,ty)?))
+                // Columns of outer queries are fine.
+                let (name,clause) = match f.unit.as_str() {
+                    "range" => ("RANGE","window RANGE"), "groups" => ("GROUPS","window GROUPS"), _ => ("ROWS","window ROWS"),
+                };
+                let scope = self.scope.map(|s| s.barring(name));
+                let mut binder = Binder::new(scope.as_ref(),clause);
+                binder.engine = self.engine;
+                let b = binder.bind(e)?;
+                Ok(Boundary::Offset(matches!(edge,Edge::After(_)),binder.coerce_implicit(b,ty)?))
             };
             Frame { unit:f.unit.clone(), exclude:f.exclude.clone(), start:bind_edge(&f.start)?, end:bind_edge(&f.end)? }
         } else {
@@ -174,6 +179,9 @@ impl Call {
             v.extend(a.arg.iter());
             v.extend(a.separator.iter());
             v.extend(a.filter.iter());
+        }
+        for edge in [&self.frame.start,&self.frame.end] {
+            if let Boundary::Offset(_,b) = edge { v.push(b); }
         }
         v
     }
@@ -323,7 +331,7 @@ impl Call {
             Boundary::Current => return Ok(current),
             Boundary::Offset(after,b) => (*after,b),
         };
-        let offset = eval(db,b,&[],&[])?;
+        let offset = eval(db,b,rows.get(i).map_or(&[],|r| r.row.as_slice()),&[])?;
         let label = if end { "ending" } else { "starting" };
         if offset.is_null() {
             return Err(SqlError::new("22004",format!("frame {} offset must not be null",label)));

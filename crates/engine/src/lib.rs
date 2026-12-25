@@ -348,17 +348,11 @@ fn compare_keys(a: &[Value], b: &[Value], keys: &[SortKey]) -> Ordering {
     Ordering::Equal
 }
 
-/// Binds `LIMIT` or `OFFSET`, which must be a `bigint` that uses no columns.
+/// Binds `LIMIT` or `OFFSET`, which must be a `bigint` that uses no columns
+/// but those of outer queries.
 fn bind_limit(engine: &Engine, scope: &Scope, e: &sql::Expr, clause: &'static str) -> Result<Bound, SqlError> {
-    let mut binder = Binder::query(engine, Some(scope), clause);
-    binder.column_ban = Some((
-        codes::INVALID_COLUMN_REFERENCE,
-        if clause == "LIMIT" {
-            "argument of LIMIT must not contain variables"
-        } else {
-            "argument of OFFSET must not contain variables"
-        },
-    ));
+    let scope = scope.barring(clause);
+    let mut binder = Binder::query(engine, Some(&scope), clause);
     let b = binder.bind(e)?;
     let (from, pos) = (b.ty, b.pos);
     match binder.try_coerce(b, Type::Int8, None, Coercion::Assignment, pos)? {
@@ -371,13 +365,14 @@ fn bind_limit(engine: &Engine, scope: &Scope, e: &sql::Expr, clause: &'static st
     }
 }
 
-/// Evaluates a bound `LIMIT` or `OFFSET`; `None` means no limit.
-fn eval_limit(engine: &Execution, b: &Option<Bound>, clause: &str) -> Result<Option<usize>, SqlError> {
+/// Evaluates a bound `LIMIT` or `OFFSET`; `None` means no limit. Only the
+/// outer part of `row` counts.
+fn eval_limit(engine: &Execution, b: &Option<Bound>, row: &[Value], clause: &str) -> Result<Option<usize>, SqlError> {
     let b = match b {
         Some(b) => b,
         None => return Ok(None),
     };
-    match eval(engine, b, &[], &[])? {
+    match eval(engine, b, row, &[])? {
         Value::Int8(n) if n < 0 => Err(SqlError::new(
             if clause == "LIMIT" { codes::INVALID_ROW_COUNT_IN_LIMIT_CLAUSE } else { codes::INVALID_ROW_COUNT_IN_RESULT_OFFSET_CLAUSE },
             format!("{} must not be negative", clause),

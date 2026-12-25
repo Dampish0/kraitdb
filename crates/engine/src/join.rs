@@ -68,6 +68,9 @@ pub(crate) struct Scope {
     aliased: BTreeMap<String, String>,
     /// The row locks of the query whose FROM clause is being bound.
     pub locks: Vec<sql::RowLock>,
+    /// The clause that may read outer columns, but not those whose distance
+    /// from the end of `columns` is in this range. Queries inside keep it.
+    barred: Option<(&'static str, usize, usize)>,
 }
 
 impl Scope {
@@ -82,8 +85,31 @@ impl Scope {
         if let Some(s) = outer {
             self.columns.extend(s.columns.iter().cloned());
             self.outer = Some(Box::new(s.clone()));
+            self.barred = s.barred;
         }
     }
+
+    /// How many of the columns are this query's own.
+    fn own(&self) -> usize { self.columns.len().saturating_sub(self.outer.as_ref().map_or(0, |o| o.columns.len())) }
+
+    /// The scope of a clause that is evaluated once for all rows, as LIMIT is.
+    pub fn barring(&self, clause: &'static str) -> Scope {
+        let n = self.columns.len();
+        Scope { barred: Some((clause, n.saturating_sub(self.own()), n)), ..self.clone() }
+    }
+
+    /// 42P10 if the column is one that the clause may not read.
+    pub fn allowed(&self, slot: usize, at: usize) -> Result<(), SqlError> {
+        let distance = self.columns.len().saturating_sub(slot);
+        match self.barred {
+            Some((clause, above, last)) if distance > above && distance <= last => Err(SqlError::at(codes::INVALID_COLUMN_REFERENCE,
+                format!("argument of {} must not contain variables", clause), at)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The scope of a set operation's LIMIT, which sees no result column.
+    pub fn outside(&self) -> Scope { self.without(0..self.own()) }
 
     pub fn table(t: &Table, r: &TableRef) -> Result<Scope, SqlError> {
         let mut scope = Scope::default();
