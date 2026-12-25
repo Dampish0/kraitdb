@@ -23,11 +23,7 @@ impl<'a> Parser<'a> {
         match self.keyword() {
             Some("schema") => {
                 self.bump();
-                let skip = self.eat_kw("if");
-                if skip { self.expect_kw("not")?; self.expect_kw("exists")?; }
-                let name = self.col_id()?.name;
-                let owner = if self.eat_kw("authorization") { Some(self.label()?) } else { None };
-                Ok(Statement::CreateSchema(name, skip, owner))
+                self.create_schema()
             }
             Some("sequence") => self.sequence(false),
             Some("unique" | "index") => {

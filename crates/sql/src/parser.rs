@@ -17,6 +17,7 @@ mod expr;
 mod json;
 mod query;
 mod rule;
+mod schema;
 pub use rule::{rule_command, RuleCommand, RuleDef, RuleEvent};
 mod interval;
 mod statistics;

@@ -219,7 +219,7 @@ impl Engine {
                 }
                 Ok(QueryResult::command(if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" }.to_string()))
             }
-            Statement::CreateSchema(n,skip,role) => self.create_schema(n,*skip,role.as_deref()),
+            Statement::CreateSchema(n,skip,role,elements) => self.create_schema(n,*skip,role.as_deref(),elements),
             Statement::DropSchema(names,skip,cascade) => self.drop_schema(names,*skip,*cascade),
             Statement::Statistics(s) => self.statistics_statement(s),
             Statement::RenameSchema(old,new) => self.rename_schema(old,new),

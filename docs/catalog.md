@@ -20,6 +20,14 @@ JOIN pg_attribute a ON a.attrelid=c.oid
 WHERE c.oid='inventory.part'::regclass ORDER BY a.attnum;
 ```
 
+`CREATE SCHEMA` takes the objects to make in it: tables, sequences, views,
+indexes, triggers and grants, in any order. They belong to the schema's owner,
+are found there first, and are made in PostgreSQL's order (sequences, tables,
+views, indexes, triggers, grants). One that names another schema is refused
+(42P15), and `IF NOT EXISTS` takes none (0A000). `CREATE SCHEMA AUTHORIZATION
+role` names the schema after the role. `CREATE RECURSIVE VIEW` isn't accepted
+as an element (42601); PostgreSQL accepts it.
+
 ## Persistence and visibility
 
 The opaque catalog heap and WAL carry all changes. The first byte identifies the record.

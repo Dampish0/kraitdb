@@ -36,7 +36,9 @@ pub enum Statement {
     /// The tables, each with whether it was written with `ONLY`; mode; `NOWAIT`.
     LockTable(Vec<(QualifiedName,bool)>,u8,bool),
     Owner(QualifiedName, bool, String),
-    CreateSchema(String, bool, Option<String>),
+    /// The name, or nothing for that of the owner; `IF NOT EXISTS`; the owner;
+    /// what to make in it, in the order in which it is made.
+    CreateSchema(String, bool, Option<String>, Vec<Statement>),
     DropSchema(Vec<String>, bool, bool),
     RenameSchema(String, String),
     /// `COMMENT ON`, as written.

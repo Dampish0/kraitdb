@@ -47,6 +47,38 @@ fn check_name(name: &str) -> Result<(),SqlError> {
     Ok(())
 }
 
+/// The statement with its object in `schema`, where CREATE SCHEMA must put it.
+fn placed(element: &Statement,schema: &str) -> Result<Statement,SqlError> {
+    let mut element = element.clone();
+    let mut inner = &mut element;
+    if let Statement::Existing(s) = inner { inner = &mut **s; }
+    let written = match inner {
+        Statement::CreateTable(t) => &mut t.name.schema,
+        Statement::Sequence { name,.. } => &mut name.schema,
+        Statement::View(v) => &mut v.name.schema,
+        Statement::CreateIndex(x) => &mut x.table.schema,
+        Statement::Routine(src) => {
+            // GRANT isn't one of these.
+            if let Ok(plpgsql::Utility::Trigger(t)) = plpgsql::parse_utility(src) {
+                same(functions_user::qualified(&t.table).schema.as_deref(),schema)?;
+            }
+            return Ok(element);
+        }
+        _ => return Ok(element),
+    };
+    same(written.as_deref(),schema)?;
+    *written = Some(schema.to_string());
+    Ok(element)
+}
+
+fn same(written: Option<&str>,schema: &str) -> Result<(),SqlError> {
+    match written {
+        Some(other) if other != schema => Err(SqlError::new("42P15",
+            format!("CREATE specifies a schema ({}) different from the one being created ({})",other,schema))),
+        _ => Ok(()),
+    }
+}
+
 impl Engine {
     pub(super) fn space_id(&self,name: &str) -> Option<u32> {
         if name == "pg_temp" && self.spaces.contains_key(&temporary::TEMP) { return Some(temporary::TEMP); }
@@ -152,23 +184,56 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn create_schema(&mut self,name: &str,skip: bool,owner: Option<&str>) -> Result<QueryResult,SqlError> {
+    pub(super) fn create_schema(&mut self,name: &str,skip: bool,owner: Option<&str>,elements: &[Statement]) -> Result<QueryResult,SqlError> {
+        // CREATE SCHEMA AUTHORIZATION names the schema after the role.
+        let named = match owner { Some(s) if name.is_empty() => self.sec().name(self.role_id(s)?).to_string(),_ => name.to_string() };
+        let name = named.as_str();
         let result = QueryResult::command("CREATE SCHEMA".to_string());
+        self.require(self.sec().database,"database",&self.settings.database,"create")?;
+        let creator=match owner { Some(s)=>self.role_id(s)?,None=>self.uid() };
+        let role=self.sec().name(creator);
+        if !self.sec().has(self.uid(),creator,"set") { return Err(roles::denied(format!("must be able to SET ROLE \"{}\"",role))); }
         check_name(name)?;
         if self.space_id(name).is_some() {
             if skip { return Ok(result.with_notice("NOTICE",SqlError::new("42P06",
                 format!("schema \"{}\" already exists, skipping",name)))); }
             return Err(SqlError::new("42P06",format!("schema \"{}\" already exists",name)));
         }
-        self.require(self.sec().database,"database",&self.settings.database,"create")?;
-        let creator=match owner { Some(s)=>self.role_id(s)?,None=>self.uid() };
-        let role=self.sec().name(creator);
-        if !self.sec().has(self.uid(),creator,"set") { return Err(roles::denied(format!("must be able to SET ROLE \"{}\"",role))); }
         let space = Namespace { name: name.to_string(), owner: role.to_string(), comment: String::new() };
         let oid = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.create_relation()?;
         self.put_schema(oid,space)?;
         self.initial_acl(oid,"schema",0,creator)?;
+        if elements.is_empty() { return Ok(result); }
+        let saved = self.settings.clone();
+        let made = self.schema_elements(name,creator,elements);
+        self.settings = saved;
+        let mut result = result;
+        result.notices = made?;
         Ok(result)
+    }
+
+    /// What CREATE SCHEMA makes in the new schema belongs to the schema's owner,
+    /// who makes it with the schema in front of the `search_path`.
+    fn schema_elements(&mut self,schema: &str,owner: u32,elements: &[Statement]) -> Result<Vec<Notice>,SqlError> {
+        if owner != self.uid() {
+            let [login,session,_] = self.settings.identities;
+            self.settings.identities = [login,session,owner];
+            self.settings.user = self.sec().name(owner).to_string();
+            self.settings.is_superuser = self.sec().admin(owner);
+            self.settings.restricted = true;
+            self.settings.maintaining = false;
+        }
+        let path = format!("\"{}\", {}",schema.replace('"',"\"\""),self.settings.search_path());
+        self.settings.run("set","search_path",Some(&path))?;
+        let mut notices = Vec::new();
+        for element in elements {
+            let element = placed(element,schema)?;
+            self.keep_private(&element)?;
+            self.invalidate();
+            // Event triggers see one CREATE SCHEMA with all it made.
+            notices.extend(self.run_statement(&element)?.notices);
+        }
+        Ok(notices)
     }
 
     pub(super) fn rename_schema(&mut self,old: &str,new: &str) -> Result<QueryResult,SqlError> {

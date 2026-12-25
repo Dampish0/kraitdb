@@ -223,7 +223,9 @@ impl Engine {
         }
         // Sequences come before the table that they serve, and are given to
         // its column after it.
-        made.sort_by_key(|(k, o)| (match o.kind { "schema" => 0, "sequence" => 1, "index" => 3, "trigger" => 4, _ => 2 }, k.1));
+        // CREATE SCHEMA makes its other objects one by one.
+        let each = tag == "CREATE SCHEMA";
+        made.sort_by_key(|(k, o)| (match o.kind { "schema" => 0, "sequence" => 1, "index" if !each => 3, "trigger" if !each => 4, _ => 2 }, k.1));
         let own_tag = |kind: &str| {
             let main = tag.strip_prefix("CREATE ").map_or(false, |rest| match kind {
                 "table" => matches!(rest, "TABLE" | "TABLE AS"),
