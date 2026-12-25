@@ -28,7 +28,7 @@ Upstream publishes no binaries. Its bootstrap is reproducible, so a compiler bui
 Either:
 
 1. **Build it**: run upstream's `./bootstrap.sh` at the pinned commit (4–6 hours on 12 cores, 32 GiB of memory). Or,
-2. **Download one**, from any source, and let the hash decide. For example, take only `bin/rattle` from the community [rattleup](https://github.com/mikamika06/rattleup) release `rattle-3237c1496`.
+2. **Use someone else's build** of that commit, from any source, and let the hash decide. The setup script below refuses every other file. We don't know of a public download at the moment: the community release that this page used to name is gone.
 
 Then run, from this repository:
 
