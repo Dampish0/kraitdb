@@ -14,6 +14,8 @@ from the back, so late aggregate discovery in ORDER BY preserves indexes.
 5. Apply the final ordering, DISTINCT or DISTINCT ON, OFFSET, and LIMIT.
 
 [Locking SELECT](locks.md) locks sorted candidates before OFFSET and LIMIT.
+LIMIT, OFFSET and window frame offsets can read the columns of outer queries,
+as in `LATERAL (… LIMIT t.n)`, but not those of their own (42P10).
 Other simple queries without grouping, windows or SRFs retain the direct projection
 path and can stop a scan early. A comparison against a row-independent
 expression can supply an index endpoint. Binding folds immutable operands
@@ -49,9 +51,10 @@ argument in the low bit.
 
 An SRF used as a grouping key expands before aggregate transition. Its
 output slot is retained with the representative group row. Other target
-SRFs expand during projection. Aggregates in scalar subqueries whose
-arguments refer exclusively to the immediately enclosing SELECT are
-computed by that SELECT and passed down as finished values.
+SRFs expand during projection. An aggregate in a subquery whose arguments
+read only an outer query belongs to that query, in whichever clause of the
+subquery it stands. That query computes it and passes it down as a finished
+value (`Lift` in bind.rs).
 
 `sum` and `avg` of `interval` keep a running total by interval addition, and
 `avg` divides it as `interval / n` does; `time` is taken as an interval, as
@@ -108,6 +111,15 @@ A lateral subquery or table function receives the preceding row as its
 outer scope. LEFT JOIN pads an empty or filtered result with NULLs.
 ROWS FROM and multiple target SRFs zip by position, padding shorter sets.
 WITH ORDINALITY numbers the zipped result from one.
+
+A subquery that reads no outer column runs once per statement. One that
+equates a column of its own with an outer value, as in `EXISTS (SELECT 1
+FROM b WHERE b.aid = a.id)`, reads its tables twice at most: from the second
+outer row on, the rows that pass its own conditions are kept by the equated
+values, and the subquery runs over those that match. This covers EXISTS, IN,
+scalar, ARRAY and LATERAL subqueries over tables, views and CTEs. A subquery
+whose WHERE calls a volatile or user-defined function, that locks rows, or
+whose rows need more than 128 MB is still read for every outer row.
 
 ## SELECT INTO
 

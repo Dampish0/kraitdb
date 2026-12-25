@@ -1,0 +1,54 @@
+-- Subqueries that a statement runs once for every outer row.
+CREATE SCHEMA corr;
+SET search_path = corr;
+CREATE TABLE a (id int PRIMARY KEY, x int, t text, d date);
+CREATE TABLE b (id bigint PRIMARY KEY, aid int, v varchar(9), n numeric(8,2));
+CREATE TABLE c (bid bigint, w int);
+INSERT INTO a SELECT i, i % 5, CASE WHEN i % 7 = 0 THEN NULL ELSE 't' || (i % 4) END, date '2024-01-01' + i FROM generate_series(1, 40) i;
+INSERT INTO b SELECT i, CASE WHEN i % 11 = 0 THEN NULL ELSE i % 25 END, 't' || (i % 6), i * 1.5 FROM generate_series(1, 90) i;
+INSERT INTO c SELECT i % 30, i FROM generate_series(1, 60) i;
+INSERT INTO a VALUES (100, NULL, NULL, NULL);
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.aid = a.id) ORDER BY id;
+SELECT id FROM a WHERE NOT EXISTS (SELECT 1 FROM b WHERE b.aid = a.id AND b.n > 60) ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b, c WHERE b.aid = a.id AND c.bid = b.id) ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b JOIN c ON c.bid = b.id AND c.w > 20 WHERE a.id = b.aid AND c.w > a.x * 8) ORDER BY id;
+SELECT id, (SELECT count(*) FROM b WHERE b.aid = a.id), (SELECT max(n) FROM b WHERE b.aid = a.id AND b.id > 30) FROM a ORDER BY id;
+SELECT id, (SELECT b.v FROM b WHERE b.aid = a.id ORDER BY b.n DESC LIMIT 1), (SELECT b.id FROM b WHERE b.aid = a.id ORDER BY b.id LIMIT 1 OFFSET 1) FROM a ORDER BY a.id;
+SELECT id, ARRAY(SELECT b.id FROM b WHERE b.aid = a.x ORDER BY b.id) FROM a WHERE id < 12 ORDER BY id;
+SELECT id, (SELECT string_agg(b.v, ',' ORDER BY b.id) FROM b WHERE b.aid = a.x GROUP BY b.aid HAVING count(*) > 2) FROM a WHERE id < 12 ORDER BY id;
+SELECT id, (SELECT sum(b.n) FILTER (WHERE b.id % 2 = a.id % 2) FROM b WHERE b.aid = a.id) FROM a WHERE id < 12 ORDER BY id;
+SELECT a.id, l.id, l.r FROM a, LATERAL (SELECT b.id, row_number() OVER (ORDER BY b.id DESC) AS r FROM b WHERE b.aid = a.id) l WHERE a.id < 8 ORDER BY 1, 2;
+SELECT a.id, l.id FROM a LEFT JOIN LATERAL (SELECT b.id FROM b WHERE b.aid = a.id AND b.v = a.t LIMIT 1) l ON true WHERE a.id < 20 ORDER BY 1;
+SELECT id FROM a WHERE t IN (SELECT b.v FROM b WHERE b.aid = a.id) ORDER BY id;
+SELECT id FROM a WHERE t NOT IN (SELECT b.v FROM b WHERE b.aid = a.id) ORDER BY id;
+SELECT id FROM a WHERE x > ALL (SELECT c.w % 5 FROM c WHERE c.bid = a.id) ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.aid = a.id AND b.v LIKE '%1' AND b.v IS DISTINCT FROM a.t) ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE lower(b.v) = lower(a.t) AND b.id = a.id) ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.aid = a.id AND a.x = 2 AND b.id < 50) ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.aid = a.id AND NOT EXISTS (SELECT 1 FROM c WHERE c.bid = b.id AND c.w > a.id)) ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM (SELECT aid, count(*) AS k FROM b GROUP BY aid) s WHERE s.aid = a.id AND s.k > 3) ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM (SELECT aid FROM b WHERE b.id > a.id * 2) s WHERE s.aid = a.id) ORDER BY id;
+WITH s AS (SELECT aid, sum(n) AS n FROM b GROUP BY aid) SELECT id, (SELECT s.n FROM s WHERE s.aid = a.id) FROM a WHERE id < 10 ORDER BY id;
+CREATE VIEW bv AS SELECT aid, v FROM b WHERE id % 2 = 0;
+SELECT id, (SELECT count(*) FROM bv WHERE bv.aid = a.id AND bv.v = a.t) FROM a WHERE id < 26 ORDER BY id;
+SELECT x, (SELECT count(*) FROM b WHERE b.aid = a.x), count(*) FROM a GROUP BY x ORDER BY x;
+SELECT id, (SELECT b.v FROM b WHERE b.aid = a.id) FROM a WHERE id IN (22, 23, 30) ORDER BY id;
+-- Neither side's errors may come from rows that the other conditions leave out.
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE a.id < 30 AND b.aid = 10 / (30 - a.id)) AND id <> 30 ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM c WHERE c.bid = 10 / (a.id - 30) AND c.w > 100) AND id < 30 ORDER BY id;
+SELECT id FROM a WHERE EXISTS (SELECT 1 FROM b WHERE b.id = a.id AND 10 / (b.id - 200) = 0) ORDER BY id;
+-- What a statement writes stays unseen by its own subqueries.
+UPDATE a SET x = (SELECT count(*) FROM a a2 WHERE a2.x = a.x) WHERE id < 10 RETURNING id, x, (SELECT count(*) FROM a a3 WHERE a3.x = a.x);
+DELETE FROM b WHERE EXISTS (SELECT 1 FROM b b2 WHERE b2.aid = b.aid AND b2.id < b.id) RETURNING id, (SELECT count(*) FROM b b3 WHERE b3.aid = b.aid);
+SELECT count(*) FROM b;
+INSERT INTO b SELECT 200 + id, id, 'new', 0 FROM a WHERE NOT EXISTS (SELECT 1 FROM b WHERE b.aid = a.id) ORDER BY id RETURNING id, (SELECT count(*) FROM b b2 WHERE b2.aid = b.aid);
+CREATE FUNCTION tally(i int) RETURNS bigint LANGUAGE sql AS 'SELECT (SELECT count(*) FROM b WHERE b.aid = a.id) FROM a WHERE a.id = $1';
+SELECT id, tally(id) FROM a WHERE id < 6 ORDER BY id;
+SELECT relname, (SELECT count(*) FROM pg_attribute t WHERE t.attrelid = k.oid AND t.attnum > 0) FROM pg_class k WHERE relnamespace = 'corr'::regnamespace AND relkind = 'r' ORDER BY 1;
+-- Types whose equal values are written differently.
+CREATE TABLE p (k numeric, f float8, i interval, h char(5));
+CREATE TABLE q (k numeric, f float8, i interval, h char(5), n int);
+INSERT INTO p VALUES (1.0, 0, '1 month', 'ab'), (2.50, 'NaN', '24 hours', 'cd'), (3, 1e10, '1 day', '');
+INSERT INTO q VALUES (1.00, -0.0, '30 days', 'ab ', 1), (2.5, 'NaN', '1 day', 'cd', 2), (3.000, 10000000000, '24:00', ' ', 3);
+SELECT k, (SELECT n FROM q WHERE q.k = p.k), (SELECT n FROM q WHERE q.f = p.f), (SELECT max(n) FROM q WHERE q.i = p.i), (SELECT n FROM q WHERE q.h = p.h) FROM p ORDER BY k;
+DROP SCHEMA corr CASCADE;

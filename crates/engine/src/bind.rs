@@ -57,6 +57,19 @@ pub(crate) enum AggFunc {
     Max,
 }
 
+/// An aggregate of a query further out, by who computes it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Lift {
+    /// The next query out; the position is for a refusal.
+    Next(AggSpec, usize),
+    /// One beyond that.
+    Beyond(Box<Lift>),
+}
+
+/// Where a subquery finds the value of an outer aggregate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum OuterSlot { Own(usize), Passed(usize) }
+
 /// An aggregate call in a query, computed once per group.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AggSpec {
@@ -518,7 +531,8 @@ pub(crate) struct Binder<'a> {
     pub column_ban: Option<(&'static str, &'static str)>,
     in_aggregate: bool,
     pub aggregates: Vec<AggSpec>,
-    pub lifted: Vec<AggSpec>,
+    /// While an aggregate is bound for a query further out: what it lifted.
+    raised: Option<Vec<Lift>>,
     pub named: Vec<(sql::Ident, sql::Window)>,
     pub windows: Vec<crate::window::Call>,
     pub srfs: Vec<(usize, crate::srf::Function)>,
@@ -610,17 +624,28 @@ impl<'a> Binder<'a> {
         }
         let engine = self.engine.ok_or_else(|| SqlError::at(codes::FEATURE_NOT_SUPPORTED,
             format!("cannot use subquery in {}", if self.clause=="statistics expressions" { "statistics expression" } else { self.clause }), at))?;
-        let mut plan = engine.plan(q,self.scope,None)?;
-        if !plan.lifted.is_empty() {
-            if !self.aggregates_allowed || self.in_aggregate {
-                return Err(SqlError::at("42803",format!("aggregate functions are not allowed in {}",self.clause),at));
-            }
-            for spec in std::mem::take(&mut plan.lifted) {
-                plan.outer_slots.push(self.aggregates.len());
-                self.aggregates.push(spec);
-            }
+        let (mut plan, lifts) = engine.lifting(|| engine.plan(q,self.scope,None))?;
+        for lift in lifts {
+            plan.outer_slots.push(match lift {
+                Lift::Next(_,at) if !self.aggregates_allowed || self.in_aggregate =>
+                    return Err(SqlError::at("42803",format!("aggregate functions are not allowed in {}",self.clause),at)),
+                Lift::Next(spec,_) => {
+                    self.aggregates.push(spec);
+                    OuterSlot::Own(self.aggregates.len().saturating_sub(1))
+                }
+                Lift::Beyond(next) => OuterSlot::Passed(self.lift(engine,*next)?),
+            });
         }
         Ok(Box::new(plan))
+    }
+
+    /// Hand an aggregate to the queries further out, and say which of theirs
+    /// it is.
+    fn lift(&mut self, engine: &crate::Engine, lift: Lift) -> Result<usize, SqlError> {
+        match &mut self.raised {
+            Some(raised) => { raised.push(lift); Ok(raised.len().saturating_sub(1)) }
+            None => engine.lift(lift),
+        }
     }
 
     pub fn new(scope: Option<&'a Scope>, clause: &'static str) -> Binder<'a> {
@@ -631,7 +656,7 @@ impl<'a> Binder<'a> {
             aggregates_allowed: false,
             column_ban: None,
             in_aggregate: false,
-            aggregates: Vec::new(), lifted: Vec::new(),
+            aggregates: Vec::new(), raised: None,
             named: Vec::new(), windows: Vec::new(), srfs: Vec::new(),
             extra: 0, in_window: false, grouping: Vec::new(), target: None,
             row_argument: None, ready: Vec::new(),
@@ -1172,6 +1197,7 @@ impl<'a> Binder<'a> {
             Some(c) => c,
             None => return Err(SqlError::at(codes::UNDEFINED_COLUMN, String::from("column index out of range"), at)),
         };
+        scope.allowed(index, at)?;
         if let Some(db) = self.engine { db.reached(scope.columns.len().saturating_sub(index))?; }
         if let (Some(db),Some((oid,n)))=(self.engine,column.origin) {
             if !db.defining_view.get() && !db.sec().admin(db.relation_role()) && oid>=16384 {
@@ -2027,14 +2053,6 @@ impl<'a> Binder<'a> {
                 (AggFunc::FloatStats(op),Some(self.coerce_implicit(y,Type::Float8)?),
                     if op == "regr_count" { Type::Int8 } else { Type::Float8 })
             } else { self.aggregate_signature(name, star, bound, at)? };
-            if !self.aggregates_allowed {
-                return Err(SqlError::at(
-                    codes::GROUPING_ERROR,
-                    format!("aggregate functions are not allowed in {}",if self.clause=="trigger WHEN condition" { "trigger WHEN conditions" }
-                        else if self.clause=="index expression" { "index expressions" } else { self.clause }),
-                    at,
-                ));
-            }
             if distinct && matches!(func,AggFunc::Any | AggFunc::Collect | AggFunc::StringAgg | AggFunc::JsonArray(..) | AggFunc::JsonObject(..)) {
                 for b in arg.iter().chain(separator.iter()) {
                     if !order.iter().any(|k| k.bound == *b) {
@@ -2058,13 +2076,24 @@ impl<'a> Binder<'a> {
                     if !reads.is_empty() && reads.iter().all(|i|*i>=width) {
                         let mut parent = Binder::query(db,Some(outer),"SELECT");
                         parent.aggregates_allowed = true;
+                        parent.raised = Some(Vec::new());
                         parent.function(name,args,star,distinct,builtin,at,pos,opts)?;
-                        let lifted = parent.aggregates.pop().ok_or_else(crate::scalar::bad)?;
-                        let slot = self.lifted.len();
-                        self.lifted.push(lifted);
-                        return Ok(Bound::new(Kind::OuterAgg(slot),ty,pos));
+                        let lift = match (parent.aggregates.pop(),parent.raised.and_then(|mut r| r.pop())) {
+                            (Some(spec),_) => Lift::Next(spec,at),
+                            (None,Some(further)) => Lift::Beyond(Box::new(further)),
+                            (None,None) => return Err(crate::scalar::bad()),
+                        };
+                        return Ok(Bound::new(Kind::OuterAgg(self.lift(db,lift)?),ty,pos));
                     }
                 }
+            }
+            if !self.aggregates_allowed {
+                return Err(SqlError::at(
+                    codes::GROUPING_ERROR,
+                    format!("aggregate functions are not allowed in {}",if self.clause=="trigger WHEN condition" { "trigger WHEN conditions" }
+                        else if self.clause=="index expression" { "index expressions" } else { self.clause }),
+                    at,
+                ));
             }
             let index = match self.aggregates.iter().position(|a| a == &spec) {
                 Some(i) => i,

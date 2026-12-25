@@ -68,6 +68,9 @@ pub(crate) struct Scope {
     aliased: BTreeMap<String, String>,
     /// The row locks of the query whose FROM clause is being bound.
     pub locks: Vec<sql::RowLock>,
+    /// The clause that may read outer columns, but not those whose distance
+    /// from the end of `columns` is in this range. Queries inside keep it.
+    barred: Option<(&'static str, usize, usize)>,
 }
 
 impl Scope {
@@ -82,8 +85,31 @@ impl Scope {
         if let Some(s) = outer {
             self.columns.extend(s.columns.iter().cloned());
             self.outer = Some(Box::new(s.clone()));
+            self.barred = s.barred;
         }
     }
+
+    /// How many of the columns are this query's own.
+    fn own(&self) -> usize { self.columns.len().saturating_sub(self.outer.as_ref().map_or(0, |o| o.columns.len())) }
+
+    /// The scope of a clause that is evaluated once for all rows, as LIMIT is.
+    pub fn barring(&self, clause: &'static str) -> Scope {
+        let n = self.columns.len();
+        Scope { barred: Some((clause, n.saturating_sub(self.own()), n)), ..self.clone() }
+    }
+
+    /// 42P10 if the column is one that the clause may not read.
+    pub fn allowed(&self, slot: usize, at: usize) -> Result<(), SqlError> {
+        let distance = self.columns.len().saturating_sub(slot);
+        match self.barred {
+            Some((clause, above, last)) if distance > above && distance <= last => Err(SqlError::at(codes::INVALID_COLUMN_REFERENCE,
+                format!("argument of {} must not contain variables", clause), at)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The scope of a set operation's LIMIT, which sees no result column.
+    pub fn outside(&self) -> Scope { self.without(0..self.own()) }
 
     pub fn table(t: &Table, r: &TableRef) -> Result<Scope, SqlError> {
         let mut scope = Scope::default();
@@ -400,10 +426,22 @@ impl Source {
         if let Some(s) = &r.derived {
             let locks = handed(&hidden.locks,r);
             let around = if r.lateral { Some(hidden) } else { hidden.outer.as_deref() };
-            let plan = if locks.is_empty() || cursors::is_values(s) { engine.plan(s,around,Some(hidden))? } else {
+            let bound = |s: &sql::Select| {
+                if !r.lateral { return engine.plan(s,around,Some(hidden)); }
+                let (mut plan, lifts) = engine.lifting(|| engine.plan(s,around,Some(hidden)))?;
+                for lift in lifts {
+                    plan.outer_slots.push(match lift {
+                        bind::Lift::Next(_,at) => return Err(SqlError::at("42803",
+                            "aggregate functions are not allowed in FROM clause of their own query level".to_string(),at)),
+                        bind::Lift::Beyond(next) => bind::OuterSlot::Passed(engine.lift(*next)?),
+                    });
+                }
+                Ok(plan)
+            };
+            let plan = if locks.is_empty() || cursors::is_values(s) { bound(s)? } else {
                 let mut locked = (**s).clone();
                 locked.locks.extend(locks);
-                let mut plan = engine.plan(&locked,around,Some(hidden))?;
+                let mut plan = bound(&locked)?;
                 if s.locks.is_empty() { plan.pull(); }
                 plan
             };
@@ -505,6 +543,17 @@ impl Source {
 
     fn lateral(&self) -> bool { matches!(self, Source::Lateral(_) | Source::Function(_)) }
 
+    /// Whether it has the same rows for every outer row of the statement.
+    fn steady(&self, e: &Execution) -> bool {
+        match self {
+            Source::Table(..) => true,
+            Source::Derived(plan) => plan.alone() && !plan.pulled,
+            Source::Nested(input) => input.steady(e),
+            Source::Cte(id) => e.steady_cte(*id),
+            _ => false,
+        }
+    }
+
     /// How many parts a row of it has.
     fn leaves(&self) -> usize {
         match self {
@@ -566,7 +615,8 @@ impl Source {
                 Ok(vec![vec![Value::Int8(c.value),Value::Int8(c.log),Value::Bool(c.called)]])
             }
             Source::Function(f) => f.rows(engine,outer),
-            Source::Lateral(plan) => plan.execute(engine,outer),
+            Source::Lateral(plan) if plan.outer_slots.is_empty() => plan.execute(engine,outer),
+            Source::Lateral(plan) => plan.execute(&plan.beneath(engine,&[])?,outer),
             Source::Cte(id) => engine.cte(*id),
             Source::Before(id,who,system,image,only) => {
                 let Some(before) = image.rows()? else { return Source::Table(*id,*who,*system,*only).rows(engine,outer); };
@@ -1352,6 +1402,15 @@ impl Input {
         let table = engine.input_table(sample.table)?;
         lines.push(format!("{}  Filter: {}"," ".repeat(depth),explain::expression(engine,table,filter,sql::MAX_HEIGHT)));
         Ok(())
+    }
+
+    /// Whether it has the same rows for every outer row of the statement.
+    pub fn steady(&self, e: &Execution) -> bool {
+        self.first.steady(e) && self.steps.iter().all(|s| {
+            let width = s.left_width.saturating_add(s.right_width);
+            s.right.steady(e) && s.on.as_ref().map_or(true,|on| correlated::local(on,width))
+                && s.pairs.iter().all(|(a,b,_)| correlated::local(a,width) && correlated::local(b,width))
+        })
     }
 
     pub fn predicates(&self) -> Vec<(&Bound, usize)> {
