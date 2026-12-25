@@ -295,9 +295,9 @@ alter table t alter column v type a using ft(v);
 ERROR 42P17 functions in index expression must be marked IMMUTABLE
 
 === #58 (line 59)
-alter table t alter column v type text using (case v when 'x'::a then 'one' else 'two' end);
+alter table t alter column v type text using (case when v = 'x'::a then 'one' else 'two' end);
 --
-ERROR 42883 operator does not exist: text = a [position 54]
+ERROR 42883 operator does not exist: text = a [position 59]
 
 === #59 (line 60)
 alter table t alter column v type a[] using array[v]::a[];
@@ -432,11 +432,12 @@ row: t | n10 | '[1,2)'::rg
 tag: SELECT 12
 
 === #82 (line 83)
-select conrelid::regclass, conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'styp'::regnamespace and contype = 'c' order by 1::text, 2;
+select conrelid::regclass, conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'styp'::regnamespace and contype = 'c' order by conrelid::regclass::text, 2;
 --
 columns: conrelid (? 2205) | conname (name 19) | pg_get_constraintdef (text 25)
-row: ch | c2_s_check | CHECK ((s <> 'y'::a))
-row: li | c2_s_check | CHECK ((s <> 'y'::a))
+row: - | da_check | CHECK ((VALUE <> 'y'::a))
+row: - | db_check | CHECK ((VALUE = ANY (ARRAY['x'::a, 'y'::a])))
+row: - | dd_check | CHECK ((VALUE <> 'zz'::text))
 row: c2 | c2_s_check | CHECK ((s <> 'y'::a))
 row: c2d | c2d_s_check | CHECK ((s = ANY (ARRAY['x'::a, 'y'::a])))
 row: c2e | c2e_s_check | CHECK (((s)::dd IS NOT NULL))
@@ -444,9 +445,8 @@ row: c2h | c2h_s_check | CHECK (((s)::a = 'x'::a))
 row: c2i | c2i_s_check | CHECK (((s).v > 1))
 row: c2j | c2j_s_check | CHECK ((s IS DISTINCT FROM ROW(1)::cc))
 row: c2k | c2k_s_check | CHECK (((s)::a <> 'y'::a))
-row: - | da_check | CHECK ((VALUE <> 'y'::a))
-row: - | db_check | CHECK ((VALUE = ANY (ARRAY['x'::a, 'y'::a])))
-row: - | dd_check | CHECK ((VALUE <> 'zz'::text))
+row: ch | c2_s_check | CHECK ((s <> 'y'::a))
+row: li | c2_s_check | CHECK ((s <> 'y'::a))
 row: t | k1 | CHECK ((s <> 'y'::a)) NOT VALID
 row: t | k2 | CHECK (((s)::text <> 'q'::text))
 tag: SELECT 14

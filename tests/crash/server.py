@@ -425,6 +425,12 @@ def stored_types(root):
         create index ti on t (id) where m = 'x'::mood;
         create table parts(m mood) partition by list (m);
         create table px partition of parts for values in ('x'::mood);
+        create table ruled(s text); create table ruled_log(s text);
+        create rule r1 as on insert to ruled where new.s::mood = 'x'::mood
+          do also insert into ruled_log values (new.s::mood::text);
+        create statistics st on (s = 'x'::mood::text), id from t;
+        create table lk(like t including all);
+        create table inh(n int) inherits (t);
         alter type mood rename to feeling;"""
     insert = "insert into t(id,s) values (1,'x')"
     probe = "select m::text, c::text, p::text, a::text, g::text from t"
@@ -445,6 +451,14 @@ def stored_types(root):
                 error(c, "insert into t(id,s) values (2,'y')", "23514")
                 error(c, "insert into t(id,m) values (2,'y')", "23514")
                 query(c, "insert into parts values ('x')")
+                query(c, "insert into ruled values ('x')")
+                assert query(c, "select s from ruled_log").rows == [["x"]]
+                for table in ("lk", "inh"):
+                    query(c, f"insert into {table}(id,s) values (1,'x')")
+                    error(c, f"insert into {table}(id,s,m) values (2,'x','y')", "23514")
+                shown = query(c, "select pg_get_ruledef(r.oid), pg_get_statisticsobjdef(s.oid) "
+                                 "from pg_rewrite r, pg_statistic_ext s where r.rulename='r1'").rows
+                assert all("feeling" in text and "#type" not in text for text in shown[0]), shown
                 error(c, "drop type feeling", "2BP01")
 
 

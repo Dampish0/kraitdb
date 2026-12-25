@@ -592,3 +592,86 @@ drop schema sk cascade;
 --
 notice: NOTICE 00000 drop cascades to table s1
 tag: DROP SCHEMA
+
+=== #104 (line 118)
+create schema sr;
+--
+tag: CREATE SCHEMA
+
+=== #105 (line 119)
+set search_path = sr;
+--
+tag: SET
+
+=== #106 (line 120)
+create type e as enum ('x', 'y');
+--
+tag: CREATE TYPE
+
+=== #107 (line 121)
+create table r(s text);
+--
+tag: CREATE TABLE
+
+=== #108 (line 122)
+create table rlog(s text);
+--
+tag: CREATE TABLE
+
+=== #109 (line 123)
+create rule r1 as on insert to r where new.s::e = 'x'::e do also insert into rlog values (new.s::e::text || 'y'::e::text);
+--
+tag: CREATE RULE
+
+=== #110 (line 124)
+alter type e rename to f;
+--
+tag: ALTER TYPE
+
+=== #111 (line 125)
+insert into r values ('x');
+--
+tag: INSERT 0 1
+
+=== #112 (line 126)
+select s from rlog;
+--
+columns: s (text 25)
+row: xy
+tag: SELECT 1
+
+=== #113 (line 127)
+select pg_get_ruledef(oid) from pg_rewrite where rulename = 'r1';
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE r1 AS\n    ON INSERT TO sr.r\n   WHERE ((new.s)::f = 'x'::f) DO  INSERT INTO rlog (s)\n  VALUES ((((new.s)::f)::text || ('y'::f)::text));"
+tag: SELECT 1
+
+=== #114 (line 128)
+drop type f;
+--
+ERROR 2BP01 cannot drop type f because other objects depend on it
+
+=== #115 (line 129)
+drop type f cascade;
+--
+notice: NOTICE 00000 drop cascades to rule r1 on table r
+tag: DROP TYPE
+
+=== #116 (line 130)
+insert into r values ('x');
+--
+tag: INSERT 0 1
+
+=== #117 (line 131)
+select count(*) from rlog;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #118 (line 132)
+drop schema sr cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA
