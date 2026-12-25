@@ -55,7 +55,7 @@ pub fn find(name: &str) -> Option<&'static Setting> {
 /// Every parameter, sorted by lower-case name.
 pub fn all() -> &'static [Setting] { &SETTINGS }
 
-static SETTINGS: [Setting; 225] = [
+static SETTINGS: [Setting; 230] = [
     row("allow_in_place_tablespaces", Bool, "superuser", "", "off", ("", ""), "", "Developer Options",
         "Allows tablespaces directly inside pg_tblspc, for testing.", "", Fixed),
     row("allow_system_table_mods", Bool, "superuser", "", "off", ("", ""), "", "Developer Options",
@@ -64,6 +64,14 @@ static SETTINGS: [Setting; 225] = [
         "Sets the application name to be reported in statistics and logs.", "", Used),
     row("array_nulls", Bool, "user", "", "on", ("", ""), "", "Version and Platform Compatibility / Previous PostgreSQL Versions",
         "Enable input of NULL elements in arrays.", "When turned on, unquoted NULL in an array input value means a null value; otherwise it is taken literally.", Fixed),
+    row("autovacuum", Bool, "sighup", "", "on", ("", ""), "", "Autovacuum",
+        "Starts the autovacuum subprocess.", "", Server),
+    row("autovacuum_analyze_scale_factor", Real, "sighup", "", "0.1", ("0", "100"), "", "Autovacuum",
+        "Number of tuple inserts, updates, or deletes prior to analyze as a fraction of reltuples.", "", Server),
+    row("autovacuum_analyze_threshold", Int, "sighup", "", "50", ("0", "2147483647"), "", "Autovacuum",
+        "Minimum number of tuple inserts, updates, or deletes prior to analyze.", "", Server),
+    row("autovacuum_naptime", Int, "sighup", "s", "60", ("1", "2147483"), "", "Autovacuum",
+        "Time to sleep between autovacuum runs.", "", Server),
     row("backend_flush_after", Int, "user", "8kB", "0", ("0", "256"), "", "Resource Usage / Asynchronous Behavior",
         "Number of pages after which previously performed writes are flushed to disk.", "", Free),
     row("backslash_quote", Enum, "user", "", "safe_encoding", ("", ""), "safe_encoding,on,off", "Version and Platform Compatibility / Previous PostgreSQL Versions",
@@ -320,7 +328,7 @@ static SETTINGS: [Setting; 225] = [
         "A variant of \"effective_io_concurrency\" that is used for maintenance work.", "", Free),
     row("maintenance_work_mem", Int, "user", "kB", "65536", ("64", "2147483647"), "", "Resource Usage / Memory",
         "Sets the maximum memory to be used for maintenance operations.", "This includes operations such as VACUUM and CREATE INDEX.", Free),
-    row("max_connections", Int, "postmaster", "", "262143", ("1", "262143"), "", "Connections and Authentication / Connection Settings",
+    row("max_connections", Int, "postmaster", "", "100", ("1", "262143"), "", "Connections and Authentication / Connection Settings",
         "Sets the maximum number of concurrent connections.", "", Server),
     row("max_function_args", Int, "internal", "", "100", ("100", "100"), "", "Preset Options",
         "Shows the maximum number of function arguments.", "", Server),
@@ -410,6 +418,8 @@ static SETTINGS: [Setting; 225] = [
         "Sets the maximum allowed duration of any statement.", "A value of 0 turns off the timeout.", Used),
     row("stats_fetch_consistency", Enum, "user", "", "cache", ("", ""), "none,cache,snapshot", "Statistics / Cumulative Query and Index Statistics",
         "Sets the consistency of accesses to statistics data.", "", Free),
+    row("superuser_reserved_connections", Int, "postmaster", "", "3", ("0", "262143"), "", "Connections and Authentication / Connection Settings",
+        "Sets the number of connection slots reserved for superusers.", "", Server),
     row("synchronize_seqscans", Bool, "user", "", "on", ("", ""), "", "Version and Platform Compatibility / Previous PostgreSQL Versions",
         "Enable synchronized sequential scans.", "", Free),
     row("synchronous_commit", Enum, "user", "", "on", ("", ""), "local,remote_write,remote_apply,on,off", "Write-Ahead Log / Settings",

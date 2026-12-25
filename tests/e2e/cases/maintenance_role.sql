@@ -1,0 +1,32 @@
+-- Functions in index and statistics expressions run as the table's owner when
+-- someone else maintains the table.
+CREATE ROLE mr_owner;
+CREATE SCHEMA mr AUTHORIZATION mr_owner;
+SET ROLE mr_owner;
+CREATE TABLE mr.t (a int);
+INSERT INTO mr.t VALUES (1);
+CREATE FUNCTION mr.f(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE 'user %, path %', current_user, current_setting('search_path'); RETURN $1; END $$;
+CREATE FUNCTION mr.g(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'user %, path %', current_user, current_setting('search_path'); END $$;
+CREATE FUNCTION mr.up(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN PERFORM set_config('role', 'none', false); RETURN $1; END $$;
+CREATE INDEX t_f ON mr.t (mr.f(a));
+RESET ROLE;
+SELECT current_user = session_user AS same;
+REINDEX TABLE mr.t;
+REINDEX INDEX mr.t_f;
+CREATE INDEX t_f1 ON mr.t (mr.f(a + 1));
+DROP INDEX mr.t_f1;
+INSERT INTO mr.t VALUES (2);
+DROP INDEX mr.t_f;
+CREATE STATISTICS mr.s ON (mr.g(a)), a FROM mr.t;
+ANALYZE mr.t;
+SHOW search_path;
+SELECT current_user = session_user AS same;
+DROP STATISTICS mr.s;
+CREATE INDEX t_up ON mr.t (mr.up(a));
+SELECT current_user = session_user AS same;
+DROP TABLE mr.t;
+DROP FUNCTION mr.f(int);
+DROP FUNCTION mr.g(int);
+DROP FUNCTION mr.up(int);
+DROP SCHEMA mr;
+DROP ROLE mr_owner;

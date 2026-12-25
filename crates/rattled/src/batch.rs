@@ -72,6 +72,8 @@ pub struct Batch<'a> {
     /// The statement runs again on newer definitions.
     again: bool,
     vacuum: bool,
+    /// The open transaction stores ANALYZE's result and nothing else.
+    pub statistics: bool,
     pub capture_portal: bool,
     pub portal_pin: Option<SnapshotGuard>,
     /// The current statement is one of several in a simple Query.
@@ -94,7 +96,7 @@ impl<'a> Batch<'a> {
             saved: None, refresh: true, shared, space, admin, canceled_wait: false,
             status: b'I', begin_lsn: 0, lease: None, db: None, version: 0, cluster: 0,
             ddl: false, registered: false, pinned: None, pinned_effects: None, sxid: None, ssi_poisoned: Arc::new(AtomicBool::new(false)), force: false, entry: 0, joined: true, again: false,
-            vacuum: false, capture_portal: false, implicit_block: false,
+            vacuum: false, statistics: false, capture_portal: false, implicit_block: false,
             portal_pin: None, charge: 0, attached: false, command: 0,
             was_standby: false, invalid: false, leaving: false, cancel, two_phase: Default::default(),
         }
@@ -732,7 +734,7 @@ impl<'a> Batch<'a> {
                 db.catalog_published();
                 self.version = version;
                 root.version = version;
-                if !own_only { root.breaks = version; }
+                if !own_only && !self.statistics { root.breaks = version; }
                 if revises { root.revised = version; }
                 root.schema = schema;
                 root.effects = effects;

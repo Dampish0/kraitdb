@@ -6,6 +6,7 @@
 use super::*;
 use statistics::analyze::{self, Params};
 use statistics::{ColumnStat, RelationStat, Slot};
+use statistics_objects::StatisticsObject;
 use sql::Maintain;
 use std::sync::Arc;
 
@@ -161,9 +162,33 @@ fn fit(mut stat: ColumnStat) -> Result<Vec<u8>, SqlError> {
     }
 }
 
-struct Target {
+/// A table that ANALYZE or VACUUM was asked for.
+pub struct Target {
+    relid: u32,
     key: String,
     columns: Option<Vec<String>>,
+}
+
+impl Target {
+    pub fn oid(&self) -> u32 { self.relid }
+
+    /// Its rows are only in the session, so no other snapshot has them.
+    pub fn temporary(&self) -> bool { counters::is_local(self.relid) }
+}
+
+/// What one pass over a table's rows found, still to be stored.
+pub struct Sample {
+    relid: u32,
+    display: String,
+    verbose: bool,
+    analyze: bool,
+    vacuum: bool,
+    defs: Vec<(String, Type)>,
+    total: usize,
+    kept: usize,
+    now: i64,
+    columns: Vec<ColumnStat>,
+    extended: Vec<StatisticsObject>,
 }
 
 impl Engine {
@@ -215,6 +240,21 @@ impl Engine {
         if vacuum && !spec.targets.is_empty() && !p.analyze && spec.targets.iter().any(|t| !t.1.is_empty()) {
             return Err(SqlError::new("0A000", "ANALYZE option must be specified when a column list is provided".to_string()));
         }
+        let (targets, mut result) = self.targets(vacuum, spec)?;
+        for t in targets {
+            self.check_cancel()?;
+            let notices = self.maintain_table(&p, &t)?;
+            result.notices.extend(notices);
+        }
+        self.dirty = true;
+        self.invalidate();
+        Ok(result)
+    }
+
+    /// The tables that `spec` names, or all that the user may maintain,
+    /// with the warnings about those that are skipped.
+    fn targets(&mut self, vacuum: bool, spec: &Maintain) -> Result<(Vec<Target>, QueryResult), SqlError> {
+        let what = if vacuum { "VACUUM" } else { "ANALYZE" };
         let mut result = QueryResult::command(what.to_string());
         let mut targets = Vec::new();
         if spec.targets.is_empty() {
@@ -223,10 +263,8 @@ impl Engine {
                 .map(|t| (t.oid, t.key())).collect();
             all.sort();
             for (oid, key) in all {
-                let Some(t) = self.tables.get(&key) else { continue };
                 if !self.allowed(self.uid(), oid, "table", "maintain", "", false) { continue; }
-                let _ = t;
-                targets.push(Target { key, columns: None });
+                targets.push(Target { relid: oid, key, columns: None });
             }
         } else {
             for (name, columns) in &spec.targets {
@@ -251,22 +289,26 @@ impl Engine {
                     }
                     names.push(c.name.clone());
                 }
-                targets.push(Target { key: t.key(), columns: if columns.is_empty() { None } else { Some(names) } });
+                targets.push(Target { relid: t.oid, key: t.key(), columns: if columns.is_empty() { None } else { Some(names) } });
             }
         }
-        for t in targets {
-            self.check_cancel()?;
-            let notices = self.maintain_table(&p, &t)?;
-            result.notices.extend(notices);
-        }
-        self.dirty = true;
-        self.invalidate();
-        Ok(result)
+        Ok((targets, result))
     }
 
     fn maintain_table(&mut self, p: &Plan, target: &Target) -> Result<Vec<Notice>, SqlError> {
-        let mut notices = Vec::new();
-        let Some(table) = self.tables.get(&target.key) else { return Ok(notices) };
+        if p.vacuum && self.tables.get(&target.key).is_some() { self.reclaim(p, &target.key)?; }
+        match self.sample_table(p, target, &|| Ok(()))? {
+            Some(sample) => self.store_sample(sample, false),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Count the table's rows and, for ANALYZE, compute its statistics. Only
+    /// reads, so it can run on a snapshot. `pause` is asked now and then
+    /// whether to go on. None if the table is gone.
+    fn sample_table(&mut self, p: &Plan, target: &Target, pause: &dyn Fn() -> Result<(), SqlError>)
+        -> Result<Option<Sample>, SqlError> {
+        let Some(table) = self.tables.get(&target.key).filter(|t| t.oid == target.relid) else { return Ok(None) };
         let relid = table.oid;
         let display = format!("{}.{}", self.space_name(table.schema), table.name);
         let defs: Vec<(String, Type)> = table.columns.iter().map(|c| (c.name.clone(), c.ty)).collect();
@@ -276,11 +318,6 @@ impl Engine {
         };
         let targets: Vec<usize> = picked.iter().map(|&i| defs.get(i).map_or(0, |d| self.column_target(relid, &d.0))).collect();
         let sample_cap = 300usize.saturating_mul(if p.analyze { targets.iter().copied().max().unwrap_or(0) } else { 0 });
-        if p.verbose {
-            if p.analyze { notices.push(Notice { severity: "INFO", error: SqlError::new("00000", format!("analyzing \"{}\"", display)) }); }
-            if p.vacuum { notices.push(Notice { severity: "INFO", error: SqlError::new("00000", format!("vacuuming \"{}.{}\"", self.settings.database, display)) }); }
-        }
-        if p.vacuum { self.reclaim(p, &target.key)?; }
         // One pass: count every row and keep a reservoir of the picked columns.
         let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ u64::from(relid));
         let mut total = 0usize;
@@ -291,7 +328,10 @@ impl Engine {
                 let n = total;
                 total += 1;
                 // Cancellation and statement_timeout, as in PostgreSQL's vacuum_delay_point.
-                if n % 256 == 0 { self.check_cancel()?; }
+                if n % 256 == 0 {
+                    self.check_cancel()?;
+                    pause()?;
+                }
                 if sample_cap == 0 { return Ok(true); }
                 if kept.len() < sample_cap {
                     kept.push((n, picked.iter().map(|&i| row.get(i).cloned().unwrap_or(Value::Null)).collect()));
@@ -306,13 +346,14 @@ impl Engine {
         }
         kept.sort_by_key(|k| k.0);
         let now = micros()?;
-        let mut width_sum = 0usize;
-        let mut written: Vec<ColumnStat> = Vec::new();
+        let mut columns: Vec<ColumnStat> = Vec::new();
         if p.analyze && total > 0 {
             for (k, &i) in picked.iter().enumerate() {
                 let Some((name, ty)) = defs.get(i) else { continue };
                 let tgt = targets.get(k).copied().unwrap_or(0);
                 if tgt == 0 { continue; }
+                self.check_cancel()?;
+                pause()?;
                 let sample: Vec<Value> = kept.iter().map(|r| r.1.get(k).cloned().unwrap_or(Value::Null)).collect();
                 let params = Params { ty: *ty, target: tgt, totalrows: total as f64,
                     eq: analyze::eq_operator(*ty), lt: analyze::lt_operator(*ty),
@@ -321,7 +362,33 @@ impl Engine {
                 stat.relid = relid;
                 stat.column = name.clone();
                 stat.slots = stat.slots.into_iter().map(normalize).collect();
-                stat.id = match self.stats_of(relid).columns.get(&(relid, name.clone(), false)) {
+                columns.push(stat);
+            }
+        }
+        let kept = kept.len();
+        let extended = if p.analyze { self.maintaining(relid, |db| db.measure_extended(relid, pause))? } else { Vec::new() };
+        Ok(Some(Sample { relid, display, verbose: p.verbose, analyze: p.analyze, vacuum: p.vacuum, defs, total, kept, now,
+            columns, extended }))
+    }
+
+    /// Store what `sample_table` found, for the table as it is by now.
+    fn store_sample(&mut self, sample: Sample, automatic: bool) -> Result<Vec<Notice>, SqlError> {
+        let Sample { relid, display, verbose, analyze, vacuum, defs: sampled, total, kept, now, columns, extended } = sample;
+        let mut notices = Vec::new();
+        // Dropped meanwhile.
+        let Some(table) = self.tables.of(relid) else { return Ok(notices) };
+        let defs: Vec<(String, Type)> = table.columns.iter().map(|c| (c.name.clone(), c.ty)).collect();
+        if verbose {
+            if analyze { notices.push(Notice { severity: "INFO", error: SqlError::new("00000", format!("analyzing \"{}\"", display)) }); }
+            if vacuum { notices.push(Notice { severity: "INFO", error: SqlError::new("00000", format!("vacuuming \"{}.{}\"", self.settings.database, display)) }); }
+        }
+        let mut width_sum = 0usize;
+        if analyze && total > 0 {
+            let mut written: Vec<ColumnStat> = Vec::new();
+            for mut stat in columns {
+                // A column that changed since it was read has no statistics.
+                if !sampled.iter().any(|d| d.0 == stat.column && defs.contains(d)) { continue; }
+                stat.id = match self.stats_of(relid).columns.get(&(relid, stat.column.clone(), false)) {
                     Some(old) => old.id,
                     None => self.stat_id(relid)?,
                 };
@@ -348,21 +415,22 @@ impl Engine {
         if rel.id == 0 { rel.id = self.stat_id(relid)?; }
         rel.relid = relid;
         rel.reltuples = total as f32;
-        let row_bytes = round8(23 + defs.len() / 8 + 1) + if p.analyze && width_sum > 0 { round8(width_sum) } else { round8(defs.len().saturating_mul(8)) } + 4;
+        let row_bytes = round8(23 + defs.len() / 8 + 1) + if analyze && width_sum > 0 { round8(width_sum) } else { round8(defs.len().saturating_mul(8)) } + 4;
         rel.relpages = if total == 0 { 0 } else { i32::try_from(total.saturating_mul(row_bytes) / 8168 + 1).unwrap_or(i32::MAX) };
-        if p.analyze { rel.analyzed = now; rel.analyze_count = rel.analyze_count.saturating_add(1); }
-        if p.vacuum { rel.vacuumed = now; rel.vacuum_count = rel.vacuum_count.saturating_add(1); }
+        // PostgreSQL counts autovacuum's runs apart from the commands.
+        if analyze && !automatic { rel.analyzed = now; rel.analyze_count = rel.analyze_count.saturating_add(1); }
+        if vacuum { rel.vacuumed = now; rel.vacuum_count = rel.vacuum_count.saturating_add(1); }
         self.stat_put(relid, rel.id, &rel.encode())?;
         let live = i64::try_from(total).unwrap_or(i64::MAX);
-        if p.analyze { self.counters.analyzed(relid, live, now); }
-        if p.vacuum { self.counters.vacuumed(relid, live, now); }
-        if p.verbose && p.analyze {
+        if analyze { self.counters.analyzed(relid, live, now, automatic); }
+        if vacuum { self.counters.vacuumed(relid, live, now); }
+        if verbose && analyze {
             notices.push(Notice { severity: "INFO", error: SqlError::new("00000", format!(
                 "\"{}\": scanned {} of {} pages, containing {} live rows and 0 dead rows; {} rows in sample, {} estimated total rows",
-                display.rsplit('.').next().unwrap_or(""), rel.relpages, rel.relpages, total, kept.len(), total)) });
+                display.rsplit('.').next().unwrap_or(""), rel.relpages, rel.relpages, total, kept, total)) });
         }
         Arc::make_mut(&mut self.stats_mut(relid).relations).insert(relid, Arc::new(rel));
-        if p.analyze { self.analyze_extended(relid)?; }
+        for measured in extended { self.store_extended(measured)?; }
         Ok(notices)
     }
 
@@ -467,6 +535,53 @@ impl Engine {
         self.stats_mut(relid).forget(relid);
         self.counters.forget(relid, indexes);
         Ok(())
+    }
+}
+
+/// ANALYZE beside writers: the server reads each table from a snapshot, then
+/// stores the result in a transaction of its own.
+impl Engine {
+    /// The tables of an ANALYZE command, and its result so far: the warnings
+    /// about those that are skipped.
+    pub fn analyze_targets(&mut self, spec: &Maintain) -> Result<(Vec<Target>, QueryResult), SqlError> {
+        plan(false, spec)?;
+        self.targets(false, spec)
+    }
+
+    /// Read one table for ANALYZE. It writes nothing.
+    pub fn analyze_read(&mut self, spec: &Maintain, target: &Target, pause: &dyn Fn() -> Result<(), SqlError>)
+        -> Result<Option<Sample>, SqlError> {
+        let p = plan(false, spec)?;
+        self.sample_table(&p, target, pause)
+    }
+
+    /// Store what `analyze_read` found. `automatic` counts it for autovacuum.
+    pub fn analyze_write(&mut self, sample: Sample, automatic: bool) -> Result<Vec<Notice>, SqlError> {
+        let notices = self.store_sample(sample, automatic)?;
+        self.dirty = true;
+        self.invalidate();
+        Ok(notices)
+    }
+
+    /// The tables that automatic ANALYZE should read now: those with more
+    /// than `threshold + scale * reltuples` changed rows since the last one,
+    /// the table's storage parameters in place of these.
+    pub fn analyze_due(&self, threshold: f64, scale: f64) -> Vec<Target> {
+        let mut due: Vec<(u32, String)> = Vec::new();
+        for t in self.tables.values() {
+            if t.oid < 16384 || counters::is_local(t.oid) || t.part.key.is_some()
+                || t.view.as_ref().map_or(false, |v| !v.materialized) { continue; }
+            let option = |name: &str| t.settings.options.iter().find(|o| o.0 == name).map(|o| o.1.as_str());
+            if option("autovacuum_enabled").map_or(false, |v| !parameters::enabled(v)) { continue; }
+            let number = |name: &str, or: f64| option(name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(or);
+            let Some(count) = self.counters.table(t.oid) else { continue };
+            let reltuples = self.objects.statistics.relations.get(&t.oid).map_or(0.0, |r| f64::from(r.reltuples).max(0.0));
+            let limit = number("autovacuum_analyze_threshold", threshold)
+                + number("autovacuum_analyze_scale_factor", scale) * reltuples;
+            if count.modified as f64 > limit { due.push((t.oid, t.key())); }
+        }
+        due.sort();
+        due.into_iter().map(|(relid, key)| Target { relid, key, columns: None }).collect()
     }
 }
 

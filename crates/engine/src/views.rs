@@ -508,6 +508,7 @@ impl Engine {
         self.settings.identities=[login,session,owner];
         self.settings.user=self.sec().name(owner).to_string();
         self.settings.restricted=true;
+        self.settings.maintaining=false;
         // Never allow the invoker to supply a routine via search_path.
         let result=self.settings.run("set","search_path",Some("pg_catalog, pg_temp"))
             .and_then(|_|self.refresh_as_owner(table,name,concurrent,data));

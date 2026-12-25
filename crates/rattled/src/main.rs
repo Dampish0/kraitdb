@@ -11,6 +11,9 @@ mod protocol;
 mod copy;
 mod login;
 mod config;
+mod slots;
+mod analyzing;
+mod autovacuum;
 
 use std::io::{self, Read, Write};
 use std::net::TcpListener;
@@ -41,6 +44,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use activity::Registry;
+use slots::Slots;
 use repl::Sessions;
 
 use engine::Engine;
@@ -49,9 +53,13 @@ use wire::Startup;
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:5432";
 const OUTPUT_LIMIT: usize = 64 * 1024;
+/// Enough to read the startup packets and to run TLS and SCRAM. A session
+/// gets its large stack only once it has logged in.
+const LOGIN_STACK: usize = 2 * 1024 * 1024;
 
 fn usage() -> ! {
     eprintln!("usage: rattled --data DIR [--buffers N] [--listen ADDRESS:PORT] [--hba FILE] [--users FILE] [--authentication-timeout SECONDS] [--max-prepared-transactions N]");
+    eprintln!("       [--max-connections N] [--autovacuum on|off]");
     eprintln!("       [--tls-cert FILE --tls-key FILE] [--ssl on|off] [--ssl-min-protocol-version TLSv1.3] [--ssl-ciphers LIST]");
     eprintln!("       [--proxy-protocol-from CIDR[,CIDR]]");
     eprintln!("       [--standby-of HOST:PORT] [--slot NAME] [--replication-user USER] [--sync-standbys N] [--max-slot-wal-keep MB]");
@@ -108,6 +116,8 @@ fn main() {
     let mut proxy = None;
     let mut ciphers = tls::CIPHERS.to_string();
     let mut zones = None;
+    let mut connections = None;
+    let mut autovacuum_on = None;
     while let Some(flag) = args.next() {
         let value = match args.next() {
             Some(value) => value,
@@ -149,6 +159,13 @@ fn main() {
                 Ok(n) if n <= 262143 => prepared = Some(n),
                 _ => usage(),
             },
+            "--max-connections" if connections.is_none() => match value.parse::<u32>() {
+                Ok(n) if n >= 1 && n <= 262143 => connections = Some(n as usize),
+                _ => usage(),
+            },
+            "--autovacuum" if autovacuum_on.is_none() => autovacuum_on = Some(match value.as_str() {
+                "on" => true, "off" => false, _ => usage(),
+            }),
             "--timezone-dir" if zones.is_none() && !value.is_empty() => zones = Some(value),
             "--hba" if hba.is_none() => hba = Some(value),
             "--users" if users.is_none() => users = Some(value),
@@ -197,6 +214,16 @@ fn main() {
         std::process::exit(1);
     }
     if slot.is_some() && standby.is_none() { usage(); }
+    let connections = connections.unwrap_or(100);
+    if connections <= slots::RESERVED {
+        eprintln!("rattled: superuser_reserved_connections ({}) plus reserved_connections (0) must be less than max_connections ({})",
+            slots::RESERVED, connections);
+        std::process::exit(1);
+    }
+    let autovacuum_on = autovacuum_on.unwrap_or(true);
+    // Seconds; for tests, which can't wait a minute.
+    let naptime = std::env::var("RATTLEDB_AUTOVACUUM_NAPTIME").ok().and_then(|v| v.parse::<u32>().ok())
+        .filter(|n| *n >= 1 && *n <= 2_147_483).unwrap_or(60);
     let mut options = store::Options::default();
     // 128 MB, like PostgreSQL and as SHOW shared_buffers says.
     options.frames = frames.unwrap_or(16384);
@@ -294,18 +321,37 @@ fn main() {
     println!("rattled: listening on {}", listen);
     let (address, port) = listen.rsplit_once(':').unwrap_or((listen.as_str(), "5432"));
     let mut server = vec![("data_directory", dir.clone()), ("listen_addresses", address.trim_matches(|c| matches!(c,'[' | ']')).to_string()),
-        ("port", port.to_string())];
+        ("port", port.to_string()),
+        ("max_connections", connections.to_string()),
+        ("autovacuum", String::from(if autovacuum_on { "on" } else { "off" })),
+        ("autovacuum_naptime", naptime.to_string())];
     // Pages of 8 kB, shown in the largest whole unit.
     if let Some(n) = frames { server.push(("shared_buffers", n.to_string())); }
     if let Some(n) = prepared { server.push(("max_prepared_transactions", n.to_string())); }
     let server = Arc::new(server);
 
+    if autovacuum_on {
+        if let Err(e) = autovacuum::start(engine.clone(), std::time::Duration::from_secs(u64::from(naptime))) {
+            eprintln!("rattled: cannot start autovacuum: {}", e);
+            std::process::exit(1);
+        }
+    }
+
+    let slots = Arc::new(Slots::new(connections));
     let mut next_pid = 1u32;
     for stream in listener.incoming() {
         match stream {
-            Ok(raw) => {
+            Ok(mut raw) => {
                 let security = Arc::clone(&security);
                 let control = match raw.try_clone() { Ok(s) => s, Err(_) => continue };
+                // Before a thread is made for it.
+                let Some(arrival) = Slots::arrive(&slots, &raw) else {
+                    // Never wait on a socket here.
+                    if raw.set_nonblocking(true).is_ok() {
+                        let _ = raw.write_all(&wire::error_response("FATAL", "53300", slots::TOO_MANY));
+                    }
+                    continue;
+                };
                 let mut stream = Arc::new(TcpStream::new(raw));
                 let pid = next_pid;
                 next_pid = if next_pid >= 2_000_000_000 { 1 } else { next_pid.saturating_add(1) };
@@ -313,10 +359,25 @@ fn main() {
                 let policy = config.policy();
                 let server = Arc::clone(&server);
                 let sessions = Arc::clone(&sessions);
-                let started = thread::Builder::new().stack_size(engine::SESSION_STACK).spawn(move || {
+                let slots = Arc::clone(&slots);
+                let started = thread::Builder::new().stack_size(LOGIN_STACK).spawn(move || {
                     // A disconnect or a failed write ends just this session.
-                    let _ = serve(&mut stream, control, pid, &shared, &policy, &sessions, &security, &server);
-                    if let Some(s) = Arc::get_mut(&mut stream) { s.close_notify(); }
+                    let login = greet(&mut stream, &shared, &policy, &sessions, &security);
+                    if let Ok(Some(login)) = login {
+                        drop(arrival);
+                        let started = thread::Builder::new().stack_size(engine::SESSION_STACK).spawn(move || {
+                            let _ = serve(&mut stream, login, control, pid, &shared, &policy, &sessions, &slots, &security, &server);
+                            if let Some(s) = Arc::get_mut(&mut stream) { s.close_notify(); }
+                        });
+                        if let Err(error) = started {
+                            eprintln!("rattled: can't start session: {}", error);
+                        }
+                        return;
+                    }
+                    if let Some(s) = Arc::get_mut(&mut stream) {
+                        if arrival.evicted() { let _ = fatal(s, "53300", slots::TOO_MANY); }
+                        s.close_notify();
+                    }
                 });
                 if let Err(error) = started {
                     eprintln!("rattled: can't start session: {}", error);
@@ -325,6 +386,14 @@ fn main() {
             Err(error) => eprintln!("rattled: accept failed: {}", error),
         }
     }
+}
+
+/// A client that has proved who it is.
+struct Login {
+    params: Vec<(String, String)>,
+    role: engine::Admission,
+    /// Whether the server offers TLS.
+    tls: bool,
 }
 
 fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
@@ -337,7 +406,8 @@ fn fatal_detail(stream: &mut TcpStream, code: &str, message: &str, detail: &str)
     stream.write_all(&out)
 }
 
-fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security, server: &[(&str, String)]) -> io::Result<()> {
+/// Everything up to authentication. None if the connection ends there.
+fn greet(socket: &mut Arc<TcpStream>, engine: &Shared, policy: &login::Policy, sessions: &Registry, security: &Security) -> io::Result<Option<Login>> {
     let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
     // Send each protocol reply as soon as it is written. Without this,
     // Nagle holds the tail of the login reply for the client's delayed
@@ -358,18 +428,18 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                 negotiated = 2;
                 continue;
             }
-            return Ok(());
+            return Ok(None);
         }
         let length = match wire::startup_length(header).and_then(|n| n.checked_sub(4)) {
             Some(length) => length,
-            None => return Ok(()),
+            None => return Ok(None),
         };
         let mut body = vec![0u8; length as usize];
         deadline.read(stream, &mut body)?;
         match wire::classify(&body) {
             Some(Startup::SslRequest) | Some(Startup::GssEncRequest) => {
                 if negotiated >= 2 || body.len() != 4 {
-                    return fatal(stream, "08P01", "too many encryption requests");
+                    return fatal(stream, "08P01", "too many encryption requests").map(|_| None);
                 }
                 if wire::classify(&body) == Some(Startup::SslRequest) {
                     if let Some(id) = &identity {
@@ -387,30 +457,28 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                 if let Some((id, key)) = wire::cancel_key(&body) {
                     sessions.cancel(id, key);
                 }
-                return Ok(());
+                return Ok(None);
             }
-            None => return Ok(()),
+            None => return Ok(None),
             Some(Startup::Unsupported(_)) => {
-                return fatal(stream, "0A000", "unsupported frontend protocol: rattleDB speaks protocol 3.0");
+                return fatal(stream, "0A000", "unsupported frontend protocol: rattleDB speaks protocol 3.0").map(|_| None);
             }
             Some(Startup::Protocol3) => {
                 let params = match wire::startup_params(&body) {
                     Ok(params) => params,
-                    Err(error) => return fatal(stream, error.code, &error.message),
+                    Err(error) => return fatal(stream, error.code, &error.message).map(|_| None),
                 };
                 let mut user = "";
-                let mut application = "";
                 let mut database = None;
                 let mut replication = "false";
                 for (name, value) in &params {
                     match name.as_str() {
                         "user" => user = value.as_str(),
-                        "application_name" => application = value.as_str(),
                         "replication" => replication = value.as_str(),
                         "database" => database = Some(value.as_str()),
                         "client_encoding" if !session::supports_encoding(value) => {
                             let message = format!("invalid value for parameter \"client_encoding\": \"{}\"", value);
-                            return fatal(stream, "22023", &message);
+                            return fatal(stream, "22023", &message).map(|_| None);
                         }
                         _ => {}
                     }
@@ -419,106 +487,135 @@ fn serve(socket: &mut Arc<TcpStream>, control: std::net::TcpStream, pid: u32, en
                 let replicate = match replication {
                     "true" | "1" | "on" | "database" => true,
                     "false" | "0" | "off" => false,
-                    _ => return fatal(stream, "22023", "invalid value for parameter replication"),
+                    _ => return fatal(stream, "22023", "invalid value for parameter replication").map(|_| None),
                 };
                 let role=match engine.admission(user,database) {
-                    Ok(r)=>r,Err(e)=>return fatal(stream,e.code,&e.message),
+                    Ok(r)=>r,Err(e)=>return fatal(stream,e.code,&e.message).map(|_| None),
                 };
                 if !login::authenticate(stream, &deadline, policy, user, database, replicate,&role)? {
-                    return Ok(());
+                    return Ok(None);
                 }
                 stream.deadline(None)?;
                 deadline.clear(stream)?;
-                let admin=role.admin;
-                let legacy=role.external && engine.replication_user.as_deref()==Some(user);
-                if replicate && !admin && !role.replication && !legacy {
-                    return fatal(stream,"42501","must be superuser or replication role to start walsender");
-                }
-                if role.oid==0 {
-                    return fatal(stream,"28000",&format!("role \"{}\" does not exist",user));
-                }
-                if !role.login && !(role.external && (policy.file_user(user) || legacy && replicate)) {
-                    return fatal(stream,"28000",&format!("role \"{}\" is not permitted to log in",user));
-                }
-                // PostgreSQL checks the database after the role: existence,
-                // datallowconn, then CONNECT. A physical walsender has none.
-                let routed = !replicate || replication == "database";
-                let target = match &role.database {
-                    Some(t) => Some(t),
-                    None if routed => return fatal(stream,"3D000",&format!("database \"{}\" does not exist",database)),
-                    None => None,
-                };
-                let (datid, database_limit) = match target.filter(|_| routed) {
-                    Some(t) => {
-                        if !t.allow {
-                            return fatal(stream,"55000",&format!("database \"{}\" is not currently accepting connections",database));
-                        }
-                        if !role.connect {
-                            return fatal_detail(stream,"42501",&format!("permission denied for database \"{}\"",database),
-                                "User does not have CONNECT privilege.");
-                        }
-                        (t.oid, t.limit)
-                    }
-                    None => (0, -1),
-                };
-                let space = if replicate { None } else {
-                    match engine.space(datid) {
-                        Some(space) => Some(space),
-                        None => return fatal(stream,"3D000",&format!("database \"{}\" does not exist",database)),
-                    }
-                };
-                let mut bytes = [0u8; 4];
-                std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-                let secret = u32::from_be_bytes(bytes);
-                let flag = Arc::new(AtomicBool::new(false));
-                let mut settings=engine::Settings::new(application);
-                let peer = stream.peer_addr()?;
-                settings.connection(identity.is_some(),&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
-                    peer.ip().to_string(),peer.port());
-                for (name, value) in server { settings.describe_server(name,value); }
-                if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
-                if let Err((code, message)) = session::startup_settings(&mut settings, &params) {
-                    return fatal(stream,code,&message);
-                }
-                let application = settings.application_name().to_string();
-                let application = application.as_str();
-                let stopped = Arc::new(AtomicBool::new(false));
-                let row = repl::Activity { pid, datid, database: if routed { database.to_string() } else { String::new() },
-                    application: application.to_string(), addr: peer.ip().to_string(), port: peer.port(),
-                    backend: if replicate { "walsender" } else { "client backend" }.to_string(), ..repl::Activity::default() };
-                match sessions.register(row, &role, database_limit, secret, flag.clone(), stopped.clone(), control) {
-                    Ok(()) => {}
-                    Err("database") => return fatal(stream,"53300",&format!("too many connections for database \"{}\"",database)),
-                    Err(_) => return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user)),
-                }
-                // Asked once: a promotion between the greeting and the session's
-                // start would otherwise never be reported to the client.
-                let standby = engine.node.standby();
-                settings.begin(standby);
-                settings.leave();
-                let result = welcome(stream, pid, secret, user, standby,admin,&settings)
-                    .and_then(|_| {
-                        if replicate {
-                            let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
-                            let db = if replication == "database" { Some(database) } else { None };
-                            if let Err(e) = repl::serve(&engine.node, engine, stream, pid, application, db) {
-                                return fatal(stream, e.code, &e.message);
-                            }
-                            return Ok(());
-                        }
-                        let space = space.ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
-                        protocol::messages(socket, engine, space, flag, admin, settings, database, pid, sessions, stopped.clone())
-                    });
-                sessions.remove(pid);
-                if stopped.load(Ordering::Acquire) {
-                    if let Some(stream) = Arc::get_mut(socket) {
-                        return fatal(stream, "57P01", "terminating connection due to administrator command");
-                    }
-                }
-                return result;
+                return Ok(Some(Login { params, role, tls: identity.is_some() }));
             }
         }
     }
+}
+
+/// A logged-in client's session.
+fn serve(socket: &mut Arc<TcpStream>, login: Login, control: std::net::TcpStream, pid: u32, engine: &Shared, policy: &login::Policy,
+    sessions: &Registry, slots: &Arc<Slots>, security: &Security, server: &[(&str, String)]) -> io::Result<()> {
+    let Login { params, role, tls } = login;
+    let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
+    let (mut user, mut application, mut database, mut replication) = ("", "", None, "false");
+    for (name, value) in &params {
+        match name.as_str() {
+            "user" => user = value.as_str(),
+            "application_name" => application = value.as_str(),
+            "replication" => replication = value.as_str(),
+            "database" => database = Some(value.as_str()),
+            _ => {}
+        }
+    }
+    let database = database.filter(|name| !name.is_empty()).unwrap_or(user);
+    // `greet` refused every other value.
+    let replicate = !matches!(replication, "false" | "0" | "off");
+    let admin=role.admin;
+    let legacy=role.external && engine.replication_user.as_deref()==Some(user);
+    if replicate && !admin && !role.replication && !legacy {
+        return fatal(stream,"42501","must be superuser or replication role to start walsender");
+    }
+    if role.oid==0 {
+        return fatal(stream,"28000",&format!("role \"{}\" does not exist",user));
+    }
+    if !role.login && !(role.external && (policy.file_user(user) || legacy && replicate)) {
+        return fatal(stream,"28000",&format!("role \"{}\" is not permitted to log in",user));
+    }
+    // Walsenders are not among the sessions that max_connections counts.
+    // The guard gives the slot back however this function returns.
+    let _slot = if replicate { None } else {
+        match Slots::take(slots, role.admin) {
+            Ok(slot) => Some(slot),
+            Err(message) => return fatal(stream,"53300",message),
+        }
+    };
+    // PostgreSQL checks the database after the role: existence,
+    // datallowconn, then CONNECT. A physical walsender has none.
+    let routed = !replicate || replication == "database";
+    let target = match &role.database {
+        Some(t) => Some(t),
+        None if routed => return fatal(stream,"3D000",&format!("database \"{}\" does not exist",database)),
+        None => None,
+    };
+    let (datid, database_limit) = match target.filter(|_| routed) {
+        Some(t) => {
+            if !t.allow {
+                return fatal(stream,"55000",&format!("database \"{}\" is not currently accepting connections",database));
+            }
+            if !role.connect {
+                return fatal_detail(stream,"42501",&format!("permission denied for database \"{}\"",database),
+                    "User does not have CONNECT privilege.");
+            }
+            (t.oid, t.limit)
+        }
+        None => (0, -1),
+    };
+    let space = if replicate { None } else {
+        match engine.space(datid) {
+            Some(space) => Some(space),
+            None => return fatal(stream,"3D000",&format!("database \"{}\" does not exist",database)),
+        }
+    };
+    let mut bytes = [0u8; 4];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let secret = u32::from_be_bytes(bytes);
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut settings=engine::Settings::new(application);
+    let peer = stream.peer_addr()?;
+    settings.connection(tls,&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
+        peer.ip().to_string(),peer.port());
+    for (name, value) in server { settings.describe_server(name,value); }
+    if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
+    if let Err((code, message)) = session::startup_settings(&mut settings, &params) {
+        return fatal(stream,code,&message);
+    }
+    let application = settings.application_name().to_string();
+    let application = application.as_str();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let row = repl::Activity { pid, datid, database: if routed { database.to_string() } else { String::new() },
+        application: application.to_string(), addr: peer.ip().to_string(), port: peer.port(),
+        backend: if replicate { "walsender" } else { "client backend" }.to_string(), ..repl::Activity::default() };
+    match sessions.register(row, &role, database_limit, secret, flag.clone(), stopped.clone(), control) {
+        Ok(()) => {}
+        Err("database") => return fatal(stream,"53300",&format!("too many connections for database \"{}\"",database)),
+        Err(_) => return fatal(stream,"53300",&format!("too many connections for role \"{}\"",user)),
+    }
+    // Asked once: a promotion between the greeting and the session's
+    // start would otherwise never be reported to the client.
+    let standby = engine.node.standby();
+    settings.begin(standby);
+    settings.leave();
+    let result = welcome(stream, pid, secret, user, standby,admin,&settings)
+        .and_then(|_| {
+            if replicate {
+                let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
+                let db = if replication == "database" { Some(database) } else { None };
+                if let Err(e) = repl::serve(&engine.node, engine, stream, pid, application, db) {
+                    return fatal(stream, e.code, &e.message);
+                }
+                return Ok(());
+            }
+            let space = space.ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
+            protocol::messages(socket, engine, space, flag, admin, settings, database, pid, sessions, stopped.clone())
+        });
+    sessions.remove(pid);
+    if stopped.load(Ordering::Acquire) {
+        if let Some(stream) = Arc::get_mut(socket) {
+            return fatal(stream, "57P01", "terminating connection due to administrator command");
+        }
+    }
+    result
 }
 
 fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, standby: bool, admin: bool, settings: &engine::Settings) -> io::Result<()> {

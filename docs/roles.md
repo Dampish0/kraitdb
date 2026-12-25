@@ -149,6 +149,13 @@ PostgreSQL may inherit the caller's path. Function settings and identity are sco
 the call. The trigger creator needs TRIGGER and EXECUTE. A trigger fires
 under the invoking identity unless the trigger function is a definer.
 
+`CREATE INDEX`, `REINDEX`, `ANALYZE` (automatic too) and `VACUUM FULL` run the functions in a
+table's index and statistics expressions as the table's owner, with
+`search_path` set to `pg_catalog, pg_temp`, whoever gives the command. So a
+superuser who maintains someone's table never lends them more rights. Such a
+function can't change the role (`42501`). An INSERT or UPDATE runs them as the
+current user, as PostgreSQL does.
+
 ## Row policies
 
 ```sql

@@ -71,8 +71,11 @@ least half of the machine to those. See [MVCC](mvcc.md#budget-and-reclamation).
 
 ## Maintenance
 
-- **ANALYZE** after loading data and when a table has changed a lot. The
-  planner uses its [statistics](statistics.md) to choose join orders and indexes.
+- **ANALYZE** runs by itself about once a minute for
+  [tables that have changed a lot](statistics.md#automatic-analyze); writers
+  don't wait for it. The planner uses its statistics to choose join orders and
+  indexes, so run it by hand after loading data and before relying on them.
+  `--autovacuum off` stops the automatic one.
 - **VACUUM** is needed less than in PostgreSQL, because writers reuse the
   space of deleted rows by themselves. It finds the free room in every page
   after large deletes, and it never makes a file smaller. Writers wait until
@@ -80,11 +83,11 @@ least half of the machine to those. See [MVCC](mvcc.md#budget-and-reclamation).
 - **VACUUM FULL** gives the space back to the operating system. It writes the
   table and its indexes anew, and the database's other transactions wait.
 
-No background process does these yet. From cron, for example:
+There is no automatic VACUUM yet.
 
-```sh
-psql -h 127.0.0.1 -U rattledb -d shop -c 'ANALYZE'
-```
+`--max-connections` (100 by default) limits [sessions](auth.md#connection-limit),
+the last three of them kept for superusers. Each open session costs memory, so
+put a connection pool in front of an application that needs hundreds.
 
 Set `statement_timeout` and `idle_in_transaction_session_timeout` for
 application roles, so that a forgotten transaction doesn't hold locks:
@@ -99,7 +102,7 @@ ALTER ROLE shop_app SET idle_in_transaction_session_timeout = '1min';
 |---|---|
 | Who is doing what, and who waits for a lock? | `SELECT pid, usename, state, wait_event_type, query FROM pg_stat_activity` |
 | Which statements cost the most? | `CREATE EXTENSION pg_stat_statements`, then [its view](statistics.md#pg_stat_statements) |
-| Which tables need ANALYZE? | `SELECT relname, n_mod_since_analyze, last_analyze FROM pg_stat_user_tables` |
+| Which tables need ANALYZE? | `SELECT relname, n_mod_since_analyze, last_analyze, last_autoanalyze FROM pg_stat_user_tables` |
 | Does archiving work? | `SELECT * FROM pg_stat_archiver` |
 | Are the standbys connected and current? | `SELECT * FROM pg_stat_replication` |
 | How large is a database? | `SELECT pg_size_pretty(pg_database_size('shop'))` |

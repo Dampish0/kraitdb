@@ -34,6 +34,17 @@ An unknown name gives `42704`, and a value of the wrong type or outside its
 range gives `22023`, both with PostgreSQL's message and hint.
 `synchronous_commit = remote_apply` gives `0A000`.
 
+## Server settings
+
+| Setting | Value | Set by |
+|---|---|---|
+| `max_connections` | 100 | `--max-connections N` ([limit](auth.md#connection-limit)) |
+| `superuser_reserved_connections` | 3 | Fixed |
+| `autovacuum` | on | `--autovacuum on\|off` ([automatic ANALYZE](statistics.md#automatic-analyze)) |
+| `autovacuum_naptime` | 1min | Fixed |
+| `autovacuum_analyze_threshold` | 50 | Fixed; a table's storage parameter comes first |
+| `autovacuum_analyze_scale_factor` | 0.1 | Fixed; a table's storage parameter comes first |
+
 ## Output styles
 
 `DateStyle` (ISO, SQL, Postgres and German, with DMY, MDY or YMD),

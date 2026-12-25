@@ -105,6 +105,7 @@ pub struct Shared {
     pub(super) spaces: Mutex<BTreeMap<u32, Arc<Space>>>,
     /// Lists every database's lock table in pg_locks.
     pub(super) registry: Arc<crate::activity::Registry>,
+    pub(super) autovacuum: crate::autovacuum::Control,
 }
 
 pub(super) fn advance(n: u64) -> Result<u64, SqlError> {
@@ -130,7 +131,7 @@ impl Shared {
         let root = Space::new(&engine, store.clone(), budget.space(), None, 1, 1, false);
         registry.track_locks(root.oid, &root.locks);
         let shared = Shared { node, replication_user, store, gate: Gate::default(), budget, root: root.clone(),
-            spaces: Mutex::new(BTreeMap::new()), registry };
+            spaces: Mutex::new(BTreeMap::new()), registry, autovacuum: Default::default() };
         engine.end_batch(true)?;
         let list = root.lock().schema.databases();
         // Every database is loaded at start, so a login never waits for
@@ -365,6 +366,7 @@ impl Shared {
     /// client keeps the lease; give up after ten seconds, as before.
     pub fn close(&self) -> Result<(), SqlError> {
         let clock = |_| SqlError::new("58000", "clock unavailable".to_string());
+        self.autovacuum.stop();
         let start = std::time::Instant::try_now().map_err(clock)?;
         let _lease = self.gate.enter(|| {
             let waited = std::time::Instant::try_now().map_err(clock)?.duration_since(start);

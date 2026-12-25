@@ -116,6 +116,7 @@ mod attach;
 mod inherit;
 mod inherit_ddl;
 mod maintain;
+pub use maintain::{Sample as AnalyzeSample, Target as AnalyzeTarget};
 mod merge;
 mod cursors;
 pub use cursors::Cursors;

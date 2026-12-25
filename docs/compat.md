@@ -246,7 +246,9 @@ SCRAM-PLUS and encrypted cancellation. GSS encryption is declined.
 [Statistics](statistics.md): `ANALYZE` and `VACUUM` with PostgreSQL 17 options,
 durable `pg_statistic` and `pg_stats` that match PostgreSQL exactly for tables
 that fit the sample, `pg_stat_user_tables/indexes` counters, and
-`pg_stat_statements` with normalized text. Deviations are listed there.
+`pg_stat_statements` with normalized text. `ANALYZE` reads beside writers, and
+a background worker [analyzes changed tables](statistics.md#automatic-analyze).
+There is no automatic `VACUUM`. Deviations are listed there.
 `pg_stat_ssl` covers the current session. [Operations](backup.md) includes
 live `pg_stat_activity` (with row and table lock waits as `Lock` wait
 events), backend signals, physical sender and receiver
@@ -255,6 +257,15 @@ WAL and data files remain rattleDB-specific. A recovery target before the
 backup end fails with PostgreSQL's message as 55000 (PostgreSQL: FATAL,
 no SQLSTATE); a missing target also fails as 55000.
 No TLS 1.2, RSA certificates, client certificates or session tickets.
+
+## Connections
+
+`--max-connections` (default 100) limits sessions, the last
+`superuser_reserved_connections` (3) of them kept for superusers
+([limit](auth.md#connection-limit)). Differences: replication connections need
+no slot and have no limit of their own (`max_wal_senders`), `reserved_connections`
+is not there, and a socket that has not logged in is turned away when newer
+ones need its place.
 
 ## Migration and tool statements
 

@@ -44,3 +44,6 @@ needs two disposable rattleDB servers on `RATTLEDB_PORT` and
 with prepared transactions enabled, across restarts, SIGKILL, a standby and
 its promotion. It starts its own servers, on two ports from `RATTLEDB_PORT`,
 from `RATTLEDB_BIN` or the tree's build.
+
+`limits.py` (the connection limit) and `autovacuum.py` (ANALYZE beside writers
+and automatic ANALYZE) start their own servers from `RATTLEDB_BIN`.

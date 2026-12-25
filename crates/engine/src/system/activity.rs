@@ -284,8 +284,8 @@ impl Engine {
             ("n_tup_ins",big(c.ins)),("n_tup_upd",big(c.upd)),("n_tup_del",big(c.del)),("n_tup_hot_upd",big(c.hot)),
             ("n_tup_newpage_upd",big(c.newpage)),("n_live_tup",big(c.live)),("n_dead_tup",big(c.dead)),
             ("n_mod_since_analyze",big(c.modified)),("n_ins_since_vacuum",big(c.ins_since_vacuum)),
-            ("last_vacuum",stamp(c.last_vacuum)),("last_autovacuum",N),("last_analyze",stamp(c.last_analyze)),("last_autoanalyze",N),
-            ("vacuum_count",big(c.vacuum_count)),("autovacuum_count",big(0)),("analyze_count",big(c.analyze_count)),("autoanalyze_count",big(0))]);
+            ("last_vacuum",stamp(c.last_vacuum)),("last_autovacuum",N),("last_analyze",stamp(c.last_analyze)),("last_autoanalyze",stamp(c.last_autoanalyze)),
+            ("vacuum_count",big(c.vacuum_count)),("autovacuum_count",big(0)),("analyze_count",big(c.analyze_count)),("autoanalyze_count",big(c.autoanalyze_count))]);
     }
 
     /// One row of `pg_stat_*_indexes` or `pg_statio_*_indexes`.
@@ -328,10 +328,12 @@ impl Engine {
             "pg_stat_get_ins_since_vacuum" => big(t.ins_since_vacuum),
             "pg_stat_get_vacuum_count" => big(t.vacuum_count),
             "pg_stat_get_analyze_count" => big(t.analyze_count),
-            "pg_stat_get_autovacuum_count" | "pg_stat_get_autoanalyze_count" => big(0),
+            "pg_stat_get_autovacuum_count" => big(0),
+            "pg_stat_get_autoanalyze_count" => big(t.autoanalyze_count),
             "pg_stat_get_last_vacuum_time" => stamp(t.last_vacuum),
             "pg_stat_get_last_analyze_time" => stamp(t.last_analyze),
-            "pg_stat_get_last_autovacuum_time" | "pg_stat_get_last_autoanalyze_time" => N,
+            "pg_stat_get_last_autovacuum_time" => N,
+            "pg_stat_get_last_autoanalyze_time" => stamp(t.last_autoanalyze),
             _ => N,
         }
     }
