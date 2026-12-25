@@ -1565,11 +1565,11 @@ fn bind_preserved(engine: &Engine, r: &TableRef, left: &Scope, outer: Option<&Sc
     let mut alone = Scope { plan_depth: left.plan_depth, ctes: left.ctes.clone(), ..Scope::default() };
     alone.enclose(outer,None);
     alone.locks = context.locks.clone();
-    // The names on the left are there, but can't be referred to.
-    for name in left.names.keys() { alone.hidden.insert(name.clone(), (name.clone(), false)); }
     Source::bind(engine,r,&alone).map_err(|e| {
         if e.code != "42P01" || Source::bind(engine,r,context).is_err() { return e; }
-        let mut refused = SqlError { code: codes::INVALID_COLUMN_REFERENCE, ..e };
+        // The table is there, on the left, so it isn't missing.
+        let message = e.message.replace("missing FROM-clause", "invalid reference to FROM-clause");
+        let mut refused = SqlError { code: codes::INVALID_COLUMN_REFERENCE, message, ..e };
         refused.detail = Some("The combining JOIN type must be INNER or LEFT for a LATERAL reference.".to_string());
         refused.hint = None;
         refused
