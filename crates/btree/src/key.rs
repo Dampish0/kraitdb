@@ -66,6 +66,7 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
     for (col, value) in columns.iter().zip(values.iter()) {
         let room = match value {
             Value::Text(s) => s.len().saturating_mul(2).saturating_add(3),
+            Value::Ltree(p) => p.as_str().len().saturating_add(2),
             Value::Hstore(h) => h.size().saturating_mul(2).saturating_add(h.len().saturating_mul(8)).saturating_add(12),
             Value::Bit(b) | Value::Varbit(b) => b.bytes().len().saturating_mul(2).saturating_add(7),
             _ => 52,
@@ -127,6 +128,7 @@ pub fn encode(columns: &[Column], values: &[Value]) -> Result<Vec<u8>, SqlError>
                 out.extend_from_slice(&(b.len() as u32).to_be_bytes());
             }
             (Type::Hstore,Value::Hstore(h)) => out.extend_from_slice(&h.sort_key()),
+            (Type::Ltree,Value::Ltree(p)) => out.extend_from_slice(&p.sort_key()),
             (Type::Tid,Value::Tid(block,line)) => {
                 out.extend_from_slice(&block.to_be_bytes());
                 out.extend_from_slice(&line.to_be_bytes());

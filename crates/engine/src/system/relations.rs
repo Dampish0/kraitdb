@@ -165,7 +165,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
 }
 
 /// Whether an extension adds the type.
-fn added(ty: Type) -> bool { matches!(ty,Type::Citext | Type::Hstore) }
+fn added(ty: Type) -> bool { matches!(ty,Type::Citext | Type::Hstore) || crate::ltree_ext::owns(ty) }
 
 /// The schema and name of the user's type that `information_schema` reports
 /// for a column: an enum's, a composite's or a range's, also under a domain,

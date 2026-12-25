@@ -13,6 +13,7 @@ visible. Any other name gives `0A000 extension "x" is not available`.
 | `citext` | 1.6 | yes |
 | `fuzzystrmatch` | 1.2 | yes |
 | `hstore` | 1.8 | yes |
+| `ltree` | 1.3 | yes |
 | `pg_stat_statements` ([statistics](statistics.md#pg_stat_statements)) | 1.11 | no (superuser) |
 | `pg_trgm` | 1.6 | yes |
 | `pgcrypto` | 1.3 | yes |
@@ -104,6 +105,30 @@ read and assign, `hstore`, `akeys`, `avals`, `skeys`, `svals`, `each`,
 41. `tests/e2e/cases/ext_hstore.sql` records PostgreSQL 17's answers.
 
 A GiST index with `gist_hstore_ops` gives `0A000`.
+
+## ltree
+
+The types `ltree` (OID 16330), `lquery` (16332) and `ltxtquery` (16334) and
+their arrays, in the database only while the extension is installed, with
+text and binary input and output (a version byte, then the text). Labels are
+ASCII letters, digits, `_` and `-`, as in PostgreSQL under the `C` locale.
+
+- `=`, `<>`, `<`, `<=`, `>`, `>=`, `@>`, `<@`, `~`, `?`, `@` and `||`; the
+  `ltree[]` forms `@>`, `<@`, `~`, `?`, `@`, `?@>`, `?<@`, `?~` and `?@`; and
+  the `^` spellings (`^@>`, `^~`, ...).
+- `subltree`, `subpath`, `nlevel`, `index`, `text2ltree`, `ltree2text`,
+  `lca` (of up to 8 paths or of an array), `hash_ltree` and
+  `hash_ltree_extended`.
+- btree and hash indexes over `ltree` and `ltree[]`, and GiST with
+  `gist_ltree_ops` and `gist__ltree_ops`. The GiST classes read the whole
+  column; `siglen` is accepted and has no effect.
+
+Rows store the three types with tags 54 to 56.
+`tests/e2e/cases/ext_ltree.sql` and `ext_ltree_index.sql` record
+PostgreSQL 17's answers.
+
+Where it differs: an `ltxtquery` nested more than 6,000 parentheses deep is
+`54001`, where PostgreSQL's limit is its stack depth.
 
 ## unaccent
 

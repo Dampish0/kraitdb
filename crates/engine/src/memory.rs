@@ -229,6 +229,7 @@ pub(crate) fn value_bytes(value: &Value, depth: usize) -> usize {
         Null | Bool(_) | Int2(_) | Int4(_) | Int8(_) | Float4(_) | Float8(_) | Money(_) | Xid(_) | Tid(..)
         | Temporal(_) | Timetz(..) | Uuid(_) | Inet(_) | Cidr(_) | Macaddr(_) | Macaddr8(_) => 0,
         Text(s) | Bpchar(s) | Citext(s) | Enum(_, _, s) => heap(s.len()),
+        Ltree(p) => heap(p.as_str().len()),
         Bytea(b) => heap(b.len()),
         Bit(b) | Varbit(b) => heap(b.len() / 8 + 1),
         // The shared digits have a header of their own.
@@ -244,6 +245,6 @@ pub(crate) fn value_bytes(value: &Value, depth: usize) -> usize {
         SearchRecord(fields) => fields.iter().fold(64, |n, v| n.saturating_add(std::mem::size_of::<Value>())
             .saturating_add(value_bytes(v, inner))),
         // Boxed structures whose parts aren't counted.
-        TsVector(_) | TsQuery(_) | JsonPath(_) | Geo(_) | Range(..) => 512,
+        TsVector(_) | TsQuery(_) | JsonPath(_) | Geo(_) | Range(..) | Lquery(_) | Ltxtquery(_) => 512,
     }
 }

@@ -12,6 +12,7 @@ pub mod arrays;
 pub use builtins::uuid::Uuid;
 pub use builtins::bits::{Bits, fit as fit_bits, MAX_BITS};
 pub use builtins::hstore::Hstore;
+pub use ltree::{lca as ltree_lca, Lquery, Ltree, Ltxtquery};
 pub use net::{Inet, Kind as NetKind, MacAddr, MacAddr8};
 pub use array::Array;
 mod ops;
@@ -94,6 +95,10 @@ pub enum Type {
     Varbit,
     /// The hstore extension's set of key and value pairs.
     Hstore,
+    /// The ltree extension's label path, its pattern and its label search.
+    Ltree,
+    Lquery,
+    Ltxtquery,
     /// A currency amount in cents.
     Money,
     Point,
@@ -136,6 +141,9 @@ impl Type {
             Type::Text => (25, 1009, -1, "text", "text", "_text", "text[]"),
             Type::Citext => (15500, 15501, -1, "citext", "citext", "_citext", "citext[]"),
             Type::Hstore => (15502, 15503, -1, "hstore", "hstore", "_hstore", "hstore[]"),
+            Type::Ltree => (16330, 16331, -1, "ltree", "ltree", "_ltree", "ltree[]"),
+            Type::Lquery => (16332, 16333, -1, "lquery", "lquery", "_lquery", "lquery[]"),
+            Type::Ltxtquery => (16334, 16335, -1, "ltxtquery", "ltxtquery", "_ltxtquery", "ltxtquery[]"),
             Type::Json => (114, 199, -1, "json", "json", "_json", "json[]"),
             Type::Cidr => (650, 651, -1, "cidr", "cidr", "_cidr", "cidr[]"),
             Type::Float4 => (700, 1021, 4, "float4", "real", "_float4", "real[]"),
@@ -234,6 +242,9 @@ impl Type {
             2950 => Type::Uuid,
             15500 => Type::Citext,
             15502 => Type::Hstore,
+            16330 => Type::Ltree,
+            16332 => Type::Lquery,
+            16334 => Type::Ltxtquery,
             3614 => Type::TsVector,
             3615 => Type::TsQuery,
             3734 => Type::Regconfig,
@@ -369,6 +380,9 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         // The engine hides it until the extension is installed.
         "citext" => Type::Citext,
         "hstore" => Type::Hstore,
+        "ltree" => Type::Ltree,
+        "lquery" => Type::Lquery,
+        "ltxtquery" => Type::Ltxtquery,
         "character" | "char" | "bpchar" => Type::Bpchar,
         "varchar" | "character varying" => Type::Varchar,
         "numeric" | "decimal" => Type::Numeric,
@@ -462,6 +476,9 @@ pub enum Value {
     Bit(Bits),
     Varbit(Bits),
     Hstore(Hstore),
+    Ltree(Ltree),
+    Lquery(Box<Lquery>),
+    Ltxtquery(Box<Ltxtquery>),
     /// Cents.
     Money(i64),
     Geo(Box<builtins::geo::Geo>),

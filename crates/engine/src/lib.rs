@@ -150,6 +150,7 @@ mod ranges_user;
 mod held;
 mod in_list;
 mod hstore_ext;
+mod ltree_ext;
 mod extras;
 mod arrays;
 mod settings;

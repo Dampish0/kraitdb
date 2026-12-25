@@ -185,6 +185,11 @@ pub(crate) fn encode_key_part(value: &Value, out: &mut Vec<u8>) {
             out.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
             out.extend_from_slice(&bytes);
         }
+        Value::Ltree(p) => {
+            out.push(18);
+            out.extend_from_slice(&(p.as_str().len() as u64).to_be_bytes());
+            out.extend_from_slice(p.as_str().as_bytes());
+        }
         Value::Xid(x) => { out.push(14); out.extend_from_slice(&x.to_be_bytes()); }
         Value::Tid(block,line) => { out.push(15); out.extend_from_slice(&block.to_be_bytes()); out.extend_from_slice(&line.to_be_bytes()); }
         Value::Int2(n) => encode_key_part(&Value::Int4(*n as i32),out),

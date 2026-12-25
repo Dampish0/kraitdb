@@ -65,7 +65,7 @@ fn extent(value: &Value) -> (usize, usize, bool) {
         Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) | Value::Enum(_,_,s) => return plain(s),
         Value::Json(j) => return plain(j.as_str()),
         Value::Bytea(b) => return (b.len().saturating_mul(2), 1, true),
-        Value::Jsonb(_) | Value::Hstore(_) | Value::TsVector(_) | Value::TsQuery(_) | Value::JsonPath(_) | Value::Range(..) =>
+        Value::Jsonb(_) | Value::Hstore(_) | Value::Ltree(_) | Value::Lquery(_) | Value::Ltxtquery(_) | Value::TsVector(_) | Value::TsQuery(_) | Value::JsonPath(_) | Value::Range(..) =>
             return format_text(value).map_or((0, 0, false), |s| plain(&s)),
         Value::Temporal(_) | Value::Timetz(..) | Value::Geo(_) | Value::Tid(..) => return (0, 0, true),
         Value::Record(_,fields,_) => { for (_,v) in fields { add(v); } }
@@ -135,6 +135,9 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Macaddr8(v) => Some(v.format()),
         Value::Bit(v) | Value::Varbit(v) => Some(v.format()),
         Value::Hstore(v) => Some(v.format()),
+        Value::Ltree(v) => Some(v.as_str().to_string()),
+        Value::Lquery(v) => Some(v.format()),
+        Value::Ltxtquery(v) => Some(v.format()),
         Value::Money(v) => Some(builtins::money::format(*v)),
         Value::Geo(g) => Some(g.format(zone.style().digits.into())),
         Value::Xid(v) => Some(v.to_string()),
@@ -322,6 +325,9 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
         Type::Bit => crate::Bits::parse(input).map(Value::Bit),
         Type::Varbit => crate::Bits::parse(input).map(Value::Varbit),
         Type::Hstore => crate::Hstore::parse(input).map(Value::Hstore),
+        Type::Ltree => crate::Ltree::parse(input).map(Value::Ltree),
+        Type::Lquery => crate::Lquery::parse(input).map(|q| Value::Lquery(Box::new(q))),
+        Type::Ltxtquery => crate::Ltxtquery::parse(input).map(|q| Value::Ltxtquery(Box::new(q))),
         _ if ty.geo().is_some() => builtins::geo::parse(ty.geo().ok_or_else(|| invalid(ty,input))?,input).map(|g| Value::Geo(Box::new(g))),
         _ if ty.family().is_some() => crate::spans::parse(ty,input,clock),
         Type::Money => builtins::money::parse(input).map(Value::Money),

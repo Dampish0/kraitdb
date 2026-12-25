@@ -124,9 +124,19 @@ const PGP: [&str; 9] = ["armor", "dearmor", "pgp_key_id", "pgp_sym_encrypt", "pg
     "pgp_sym_encrypt_bytea", "pgp_sym_decrypt_bytea", "pgp_pub_encrypt", "pgp_pub_decrypt"];
 
 /// How the binder spells a call of an extension function.
-const PREFIX: &str = "#x:";
+pub(crate) const PREFIX: &str = "#x:";
 
-fn routine(name: &str) -> Option<Routine> { routines().into_iter().find(|f| f.name == name) }
+fn routine(name: &str) -> Option<Routine> { all_routines().find(|f| f.name == name) }
+
+/// The routines of every table here but tablefunc's.
+pub(crate) fn all_routines() -> impl Iterator<Item = Routine> {
+    routines().into_iter().chain(crate::ltree_ext::routines())
+}
+
+/// The same with their OIDs.
+fn numbered() -> impl Iterator<Item = (u32, Routine)> {
+    (FIRST_OID..).zip(routines()).chain((crate::ltree_ext::FIRST_OID..).zip(crate::ltree_ext::routines()))
+}
 
 /// Whether a bound call gives a new answer each time.
 pub(crate) fn volatile(call: &str) -> bool {
@@ -169,7 +179,7 @@ pub(crate) fn call(binder: &mut Binder, name: &str, args: &mut Vec<Bound>, at: u
     let citext = args.first().is_some_and(|a| a.ty == Type::Citext);
     if citext { fold_patterns(name, args); }
     let mut best: Option<(u32, Routine)> = None;
-    for f in routines().into_iter().filter(|f| f.name == name && f.args.len() == args.len()) {
+    for f in all_routines().filter(|f| f.name == name && f.args.len() == args.len()) {
         // Unknown literals alone must keep meaning the built-in functions.
         if !installed(f.ext) || f.ext == CITEXT && !citext { continue; }
         let score = args.iter().zip(f.args).try_fold(0u32, |sum, (a, &t)| accepts(a.ty, t).map(|s| sum.saturating_add(s)));
@@ -353,7 +363,7 @@ pub(crate) fn operator(binder: &mut Binder, symbol: &str, l: &Bound, r: &Bound, 
 /// The operator a bound call's name stands for, if it is one of pg_trgm's.
 pub(crate) fn symbol(call: &str) -> Option<&'static str> {
     let name = call.strip_prefix(PREFIX)?;
-    OPERATORS.into_iter().chain(crate::hstore_ext::OPERATORS).find(|&o| o == name)
+    OPERATORS.into_iter().chain(crate::hstore_ext::OPERATORS).chain(crate::ltree_ext::OPERATORS).find(|&o| o == name)
 }
 
 fn threshold(db: &Engine, name: &str) -> f64 {
@@ -383,6 +393,7 @@ fn trigram_operator(db: &Engine, symbol: &str, a: &str, b: &str) -> Result<Value
 /// Runs a bound extension function. All of them are strict.
 pub(super) fn apply(db: &Engine, name: &str, a: &[Value]) -> Result<Value, SqlError> {
     use Value::{Bytea as B, Int4 as I, Null, Text as T};
+    if let Some(done) = crate::ltree_ext::apply(db, name, a) { return done; }
     if let Some(done) = crate::hstore_ext::apply(db, name, a) { return done; }
     if a.iter().any(Value::is_null) { return Ok(Null); }
     let cancel = || db.check_cancel();
@@ -473,11 +484,14 @@ fn signature(f: &Routine) -> String {
 fn provides(ext: &str, ty: Type) -> bool {
     let oid = ty.element().unwrap_or(ty).oid();
     ext == "citext" && oid == 15500 || ext == HSTORE && oid == 15502
+        || ext == crate::ltree_ext::NAME && crate::ltree_ext::owns(ty)
         || ext == crate::tablefunc::NAME && crate::tablefunc::provides(ty)
 }
 
 /// Whether an object with this OID can be an extension's function.
-pub(crate) fn member(oid: u32) -> bool { OIDS.contains(&oid) || crate::tablefunc::OIDS.contains(&oid) }
+pub(crate) fn member(oid: u32) -> bool {
+    OIDS.contains(&oid) || crate::ltree_ext::OIDS.contains(&oid) || crate::tablefunc::OIDS.contains(&oid)
+}
 
 /// An object that holds back `DROP EXTENSION`.
 pub(super) struct Dependent {
@@ -493,6 +507,16 @@ pub(super) struct Dependent {
     pub(super) rank: u8,
 }
 
+/// The names of the types that `ext` adds.
+fn type_names(ext: &str) -> &'static [&'static str] {
+    match ext {
+        "citext" => &["citext"],
+        "hstore" => &["hstore"],
+        "ltree" => &crate::ltree_ext::TYPE_NAMES,
+        _ => &[],
+    }
+}
+
 /// The first thing from `ext` that a stored expression uses.
 fn used(ext: &str, e: &sql::Expr) -> Option<String> {
     let mut e = e.clone();
@@ -502,12 +526,12 @@ fn used(ext: &str, e: &sql::Expr) -> Option<String> {
             ExprKind::Function { name, args, .. } => {
                 let name = crate::extension_schemas::split(name).1;
                 // The names of citext's functions are also those of built-in ones.
-                let found = routines().into_iter().filter(|f| f.ext == ext && ext != CITEXT && f.name == name)
+                let found = all_routines().filter(|f| f.ext == ext && ext != CITEXT && f.name == name)
                     .max_by_key(|f| f.args.len() == args.len());
                 if let Some(f) = found { return Some(signature(&f)); }
             }
-            ExprKind::Cast { type_name, .. } if (ext == "citext" || ext == HSTORE) && type_name.name.trim_end_matches("[]").rsplit('.').next() == Some(ext) =>
-                return Some(format!("type {}", ext)),
+            ExprKind::Cast { type_name, .. } if type_name.name.trim_end_matches("[]").rsplit('.').next()
+                .is_some_and(|w| type_names(ext).contains(&w)) => return Some(format!("type {}", ext)),
             ExprKind::Binary { op, left, right } if ext == TRGM => {
                 // `%` is also modulo: only beside a string literal is it surely ours.
                 let literal = matches!(left.kind, ExprKind::String(_)) || matches!(right.kind, ExprKind::String(_));
@@ -537,7 +561,7 @@ fn mentioned(ext: &str, text: &str) -> Option<String> {
         }
         match &t.kind {
             TokenKind::Word { text: w, .. } => {
-                if (ext == "citext" || ext == HSTORE) && w == ext { return Some(format!("type {}", ext)); }
+                if type_names(ext).contains(&w.as_str()) { return Some(format!("type {}", w)); }
                 previous = Some(w);
             }
             TokenKind::LParen if ext == crate::tablefunc::NAME => {
@@ -548,7 +572,7 @@ fn mentioned(ext: &str, text: &str) -> Option<String> {
                 previous = None;
             }
             TokenKind::LParen => {
-                if let Some(f) = previous.and_then(|w| routines().into_iter().find(|f| f.ext == ext && ext != CITEXT && f.name == w)) {
+                if let Some(f) = previous.and_then(|w| all_routines().find(|f| f.ext == ext && ext != CITEXT && f.name == w)) {
                     return Some(signature(&f));
                 }
                 previous = None;
@@ -736,7 +760,7 @@ impl Engine {
     /// pg_proc rows of installed extensions' functions, all in `public`.
     pub(super) fn extension_routine_rows(&self, rows: &mut system::Rows) -> Result<(), SqlError> {
         self.tablefunc_routine_rows(rows);
-        for (oid, f) in (FIRST_OID..).zip(routines()) {
+        for (oid, f) in numbered() {
             if !self.extension_installed(f.ext) { continue; }
             let text = |s: &str| Value::Text(s.to_string());
             let id = |n: u32| Value::Int8(i64::from(n));
@@ -756,8 +780,7 @@ impl Engine {
     /// `pg_get_function_result` and `..._arguments` of an extension function.
     pub(super) fn extension_definition(&self, oid: u32, kind: &str) -> Option<String> {
         if crate::tablefunc::OIDS.contains(&oid) { return self.tablefunc_definition(oid, kind); }
-        let at = usize::try_from(oid.checked_sub(FIRST_OID)?).ok()?;
-        let f = routines().into_iter().nth(at)?;
+        let (_, f) = numbered().find(|f| f.0 == oid)?;
         if !self.extension_installed(f.ext) { return None; }
         // uuid-ossp's two-argument functions declare their names.
         let args = if f.ext == UUID && f.args.len() == 2 { "namespace uuid, name text".to_string() }
@@ -775,18 +798,21 @@ impl Engine {
     /// pg_type rows of installed extensions' types, which live in `public`.
     pub(super) fn extension_type_rows(&self, rows: &mut system::Rows) {
         use Value::{Bool as B, Null as N};
-        for (ext, base) in [("citext", Type::Citext), (HSTORE, Type::Hstore)] {
+        const LTREE: &str = crate::ltree_ext::NAME;
+        for (ext, base, type_name, input, output, category, collation) in [
+            (CITEXT, Type::Citext, "citext", "citextin", "citextout", "S", 100),
+            (HSTORE, Type::Hstore, "hstore", "hstore_in", "hstore_out", "U", 0),
+            (LTREE, Type::Ltree, "ltree", "ltree_in", "ltree_out", "U", 0),
+            (LTREE, Type::Lquery, "lquery", "lquery_in", "lquery_out", "U", 0),
+            (LTREE, Type::Ltxtquery, "ltxtquery", "ltxtq_in", "ltxtq_out", "U", 0)] {
         if !self.extension_installed(ext) { continue; }
         let (ty, array) = (base.oid(), base.array().oid());
-        let name = |suffix: &str| format!("{}{}", ext, suffix);
-        let (input, output, plural, category, collation) = if base == Type::Citext {
-            (name("in"), name("out"), "_citext", "S", 100)
-        } else { (name("_in"), name("_out"), "_hstore", "U", 0) };
+        let plural = format!("_{}", type_name);
         let text = |s: &str| Value::Text(s.to_string());
         let id = |n: u32| Value::Int8(i64::from(n));
         for (oid, name, category, element, array, len, input, output) in [
-            (ty, ext, category, 0, array, -1, input.as_str(), output.as_str()),
-            (array, plural, "A", ty, 0, -1, "array_in", "array_out")] {
+            (ty, type_name, category, 0, array, -1, input, output),
+            (array, plural.as_str(), "A", ty, 0, -1, "array_in", "array_out")] {
             rows.push(&[("oid", id(oid)), ("typname", text(name)), ("typnamespace", id(self.extension_schema(ext))), ("typowner", id(10)),
                 ("typlen", Value::Int4(len)), ("typbyval", B(false)), ("typtype", text("b")),
                 ("typcategory", text(category)), ("typisdefined", B(true)), ("typdelim", text(",")),
@@ -807,7 +833,7 @@ impl crate::Engine {
         if let Some(f) = at(crate::tablefunc::FIRST_OID).and_then(|n| crate::tablefunc::routines().into_iter().nth(n)) {
             return self.extension_installed(crate::tablefunc::NAME).then(|| (crate::tablefunc::NAME, f.name, oids(f.args)));
         }
-        let f = at(FIRST_OID).and_then(|n| routines().into_iter().nth(n))?;
+        let (_, f) = numbered().find(|f| f.0 == oid)?;
         self.extension_installed(f.ext).then(|| (f.ext, f.name, oids(f.args)))
     }
 
@@ -815,9 +841,8 @@ impl crate::Engine {
     pub(crate) fn extension_procedure(&self, space: Option<&str>, name: &str, wanted: &[u32]) -> Option<u32> {
         let count = |n: usize| u32::try_from(n).ok();
         let table = count(crate::tablefunc::routines().len())?;
-        let others = count(routines().len())?;
         (crate::tablefunc::FIRST_OID..).take(usize::try_from(table).ok()?)
-            .chain((FIRST_OID..).take(usize::try_from(others).ok()?))
+            .chain(numbered().map(|f| f.0))
             .find(|&oid| self.extension_routine(oid).is_some_and(|(ext, own, args)|
                 own == name && args == wanted && self.extension_reached(ext, space)))
     }
@@ -829,7 +854,7 @@ impl crate::Engine {
             crate::tablefunc::Gives::Numbers => Type::Float8.oid(),
             _ => 2249,
         }));
-        let others = routines().into_iter().map(|f| (f.ext, f.name, f.args, f.ret.oid()));
+        let others = all_routines().map(|f| (f.ext, f.name, f.args, f.ret.oid()));
         table.chain(others)
             .filter(|f| f.1 == name && f.2.len() == given.len() && self.extension_installed(f.0))
             .map(|f| {

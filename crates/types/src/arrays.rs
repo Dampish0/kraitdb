@@ -21,6 +21,8 @@ impl array::Element for Value {
             Value::Bytea(b) => b.len(),
             Value::Bit(b) | Value::Varbit(b) => b.bytes().len(),
             Value::Hstore(h) => h.size(),
+            Value::Ltree(p) => p.as_str().len(),
+            Value::Lquery(_) | Value::Ltxtquery(_) => self.output().len(),
             Value::Geo(g) => g.size(),
             Value::Number(_) | Value::Json(_) | Value::Jsonb(_) | Value::JsonPath(_) | Value::Range(..) =>
                 self.output().len(),

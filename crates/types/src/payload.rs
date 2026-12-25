@@ -52,6 +52,9 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
         Value::Macaddr8(v) => v.send(),
         Value::Bit(v) | Value::Varbit(v) => v.send(),
         Value::Hstore(v) => v.send(),
+        Value::Ltree(v) => v.send(),
+        Value::Lquery(v) => v.send(),
+        Value::Ltxtquery(v) => v.send(),
         Value::Money(v) => v.to_be_bytes().to_vec(),
         Value::Geo(g) => g.send(),
         Value::Xid(v) => v.to_be_bytes().to_vec(),
@@ -110,6 +113,9 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::Bit => crate::Bits::recv(bytes).map(Value::Bit),
         Type::Varbit => crate::Bits::recv(bytes).map(Value::Varbit),
         Type::Hstore => crate::Hstore::recv(bytes).map(Value::Hstore),
+        Type::Ltree => crate::Ltree::recv(bytes).map(Value::Ltree),
+        Type::Lquery => crate::Lquery::recv(bytes).map(|q| Value::Lquery(Box::new(q))),
+        Type::Ltxtquery => crate::Ltxtquery::recv(bytes).map(|q| Value::Ltxtquery(Box::new(q))),
         Type::Array(oid) => {
             let t = Type::scalar(oid).ok_or_else(invalid)?;
             let a = Array::recv_with(bytes,oid,|b| receive(t,b))?;
