@@ -895,7 +895,7 @@ impl<'a> Binder<'a> {
                 }
                 let (ty,max_length,domain) = match self.engine {
                     Some(db) => db.cast_type(type_name)?,
-                    None => { let (ty,m) = resolve_type(type_name)?; (ty,m,0) }
+                    None => crate::named::stored_type(type_name)?,
                 };
                 if domain != 0 {
                     let b = self.bind(operand)?;

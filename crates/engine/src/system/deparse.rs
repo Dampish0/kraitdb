@@ -238,7 +238,12 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
         Binary {op,left,right} => format!("({} {} {})",expression(db,left)?,written(op.symbol()),expression(db,right)?),
         Cast {operand,type_name} => {
             // Without a length, only the quoted name means any number of bits.
-            let name = if type_name.name == "bit" && type_name.modifiers.is_empty() { "\"bit\"" } else { &type_name.name };
+            let pinned = crate::stored_types::pin_of(&type_name.name).map(|p| {
+                let suffix = if type_name.name.ends_with("[]") { "[]" } else { "" };
+                format!("{}{}",db.reg_name(2206,p.oid),suffix)
+            });
+            let name = if type_name.name == "bit" && type_name.modifiers.is_empty() { "\"bit\"" }
+                else { pinned.as_deref().unwrap_or(&type_name.name) };
             // A bit literal keeps its prefix until here; PostgreSQL prints its bits.
             let text = match &operand.kind {
                 String(raw) if name == "\"bit\"" => format!("'{}'",types::Bits::parse(raw).ok()?.format()),
@@ -314,6 +319,7 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
                         }
                         db.reg_name(24,p.oid)
                     }
+                    None if name == "row" => "ROW".to_string(),
                     None => name.split('\0').map(|n|if name.contains('\0') { quote(n) } else { n.to_string() }).collect::<Vec<_>>().join("."),
                 };
                 format!("{}({})",name,args.join(", "))

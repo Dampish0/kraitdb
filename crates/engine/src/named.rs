@@ -253,7 +253,7 @@ impl Named {
         match &self.kind {
             Data::Enum(labels) => {
                 let i = labels.iter().position(|v| v == text).ok_or_else(||
-                    SqlError::new("22P02",format!("invalid input value for enum {}: \"{}\"",self.name,text)))?;
+                    SqlError::new("22P02",format!("invalid input value for enum {}: \"{}\"",system::quote(&self.name),text)))?;
                 Ok(Value::Enum(oid,u32::try_from(i).map_err(|_| invalid())?,text.to_string()))
             }
             _ => Err(invalid()),
@@ -379,13 +379,15 @@ impl Engine {
 
     /// A built-in type by name. An extension's type is one only while the
     /// extension is installed, so that until then the name is free.
-    fn plain_type(&self,t:&sql::TypeName) -> Option<(Type,Option<usize>)> {
+    pub(super) fn plain_type(&self,t:&sql::TypeName) -> Option<(Type,Option<usize>)> {
         let (ty,m) = resolve_type(t).ok()?;
         let hidden = self.hidden(ty);
         (!hidden).then_some((ty,m))
     }
 
     pub(super) fn expression_type(&self,t:&sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
+        // A stored expression's pin. No binding is recorded for it.
+        if stored_types::pin_of(&t.name).is_some() { return stored_type(t); }
         if let Some((ty,m))=self.plain_type(t) { return Ok((ty,m,0)); }
         if builtin_domains::lookup(&t.name).is_some() { return self.resolve_column(t); }
         if self.named(&t.name).is_none() {

@@ -599,6 +599,15 @@ impl Engine {
             format!("column \"{}\" cannot be cast automatically to type {}",id.name,target.name())))?;
         *t.columns.get_mut(i).ok_or_else(no_transaction)? = c;
         t.rebind()?;
+        // An index over the column may now read a user type as text.
+        for x in &t.indexes {
+            for (clause,(_,b)) in x.extra.expressions.values().map(|e| ("index expression",e))
+                .chain(x.extra.predicate.iter().map(|e| ("index predicate",e))) {
+                if constraints::references(b).contains(&i) && stored_types::text_conversion(b) {
+                    return Err(stored::volatility_error(clause));
+                }
+            }
+        }
         let mut again: Vec<_> = t.rules.iter().filter(|r| rules.contains(&r.name)).collect();
         again.sort_by_key(|r| r.oid);
         for r in again {

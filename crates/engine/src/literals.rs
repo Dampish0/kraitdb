@@ -221,6 +221,8 @@ impl Engine {
 
     /// The name of the function that a stored call names, without its schema.
     pub(super) fn called_name(&self,name:&str) -> String {
+        // A column named after the type that a literal is cast to.
+        if let Some(t)=stored_types::pin_of(name).and_then(|p|self.objects.types.get(&p.oid)) { return t.name.clone(); }
         match Pin::read(name).and_then(|p|self.objects.functions.get(&p.oid)) {
             Some(f) => f.name.clone(),
             None => name.rsplit('\0').next().unwrap_or(name).to_string(),
@@ -276,7 +278,7 @@ impl Engine {
     /// a user function: the caller wouldn't find that.
     pub(super) fn settle_expr(&self,e:&mut sql::Expr,bind:impl Fn(&sql::Expr,Session) -> Result<Bound,SqlError>)
         -> Result<BTreeMap<usize,String>,SqlError> {
-        let mut edits=BTreeMap::new();
+        let mut edits=self.pin_casts(e);
         if self.calls_user(e)? {
             let outer=self.defining_view.replace(true);
             let bound=self.noting(true,||bind(e,Some(self)));
@@ -334,7 +336,15 @@ impl Engine {
     pub(super) fn settled(&self,t:&Table,e:&sql::Expr,clause:&'static str) -> Result<(sql::Expr,Bound),SqlError> {
         let mut e=e.clone();
         self.settle_expr(&mut e,|e,db|t.stored(e,clause,None,db))?;
-        let bound=t.stored(&e,clause,None,None)?;
+        // Without the database a user type is named `record` in an error.
+        let bound=t.stored(&e,clause,None,None).or_else(|error| match t.stored(&e,clause,None,Some(self)) {
+            Err(named) => Err(named),
+            Ok(_) => Err(error),
+        })?;
+        // Not in `stored`, which also reads definitions that older versions
+        // accepted.
+        if matches!(clause,"index expression"|"index predicate"|"partition key expression")
+            && stored_types::text_conversion(&bound) { return Err(stored::volatility_error(clause)); }
         Ok((e,bound))
     }
 

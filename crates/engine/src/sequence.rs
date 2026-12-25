@@ -484,7 +484,8 @@ impl Engine {
                 if kind == "regclass" && raw.parse::<u32>().ok().map_or(false,wanted) { hit = true; }
                 Ok(())
             })?;
-            Ok(hit || literals::uses(e).into_iter().any(|(f,op)| wanted(if op == 0 { f } else { op })))
+            Ok(hit || literals::uses(e).into_iter().any(|(f,op)| wanted(if op == 0 { f } else { op }))
+                || stored_types::cast_types(e).into_iter().any(wanted))
         };
         let operators = self.operators_wanted(wanted);
         let typed = |ty: &Type| matches!(ty.element().unwrap_or(*ty),Type::Named(id) if wanted(id));
@@ -497,6 +498,9 @@ impl Engine {
         for t in self.tables.values() {
             if gone.objects.contains(&t.oid) { continue; }
             let table = self.reg_name(2205,t.oid);
+            let mut keyed = false;
+            for (e,_) in t.part.key.iter().flat_map(|k| &k.parts).filter_map(|p| p.expr.as_ref()) { keyed |= names(e)?; }
+            if keyed { add(t.oid,Dependent::Partitioned { table: t.oid },format!("table {}",table),on); }
             let mut reads = false;
             for c in &t.columns {
                 if gone.column.as_ref().map_or(false,|(oid,name)| *oid == t.oid && *name == c.name) { continue; }
@@ -551,6 +555,16 @@ impl Engine {
                     add(t.oid,Dependent::View { oid },label,&parent);
                 }
                 for (id,label,parent) in self.policy_dependents(&relations) { add(t.oid,Dependent::Policy { id },label,&parent); }
+            }
+        }
+        for (key,s) in &self.objects.extended {
+            if gone.objects.contains(&s.table) { continue; }
+            let mut hit = false;
+            for source in s.expressions() { hit |= names(&policies::stored_expression(source)?)?; }
+            if hit {
+                let shown = self.path_ids(true).contains(&s.schema);
+                let name = if shown { system::quote(&s.name) } else { self.statistics_label(s) };
+                add(s.oid,Dependent::Statistics { key: key.clone() },format!("statistics object {}",name),on);
             }
         }
         for (&id,p) in &self.sec().policies {
@@ -776,6 +790,12 @@ impl Engine {
                 Dependent::Trigger { table,name } => self.remove_triggers(table,Some(&name))?,
                 Dependent::Operator { id } => operators.push(id),
                 Dependent::Rule { id } => self.remove_rule(id)?,
+                Dependent::Statistics { key } => self.delete_statistics(&key)?,
+                Dependent::Partitioned { table } => {
+                    let Some(t) = self.tables.of(table) else { continue; };
+                    let name = QualifiedName { name: t.name.clone(),schema: Some(self.space_name(t.schema).to_string()),position: 0 };
+                    self.drop_table(&sql::DropTable { names: vec![name],if_exists: false,cascade: true })?;
+                }
                 Dependent::Cast { id } => self.delete_cast(id)?,
                 Dependent::EventTrigger { name } => self.delete_event_trigger(&name)?,
             }
@@ -887,6 +907,8 @@ impl Engine {
             if let Some(text)=edits.remove(&token.start) {
                 out.push_str(src.get(at..token.start).ok_or_else(invalid)?);
                 match token.kind {
+                    // The pin of a type takes the place of its whole name.
+                    _ if text.starts_with("\"#type:") => { out.push_str(&text); at=plpgsql::type_end(src,token.start)?; }
                     sql::lexer::TokenKind::String(_) => { out.push_str(&format!("'{}'",text)); at=token.end; }
                     // The pin of a function takes the place of its whole name.
                     sql::lexer::TokenKind::Word { .. } => { out.push_str(&format!("\"{}\"",text)); at=token.end; name=true; }
@@ -1039,6 +1061,10 @@ pub(super) enum Dependent {
     Cast { id: u32 },
     EventTrigger { name: String },
     Rule { id: u32 },
+    /// Extended statistics, by their key.
+    Statistics { key: String },
+    /// A partitioned table whose key uses a type.
+    Partitioned { table: u32 },
 }
 
 /// One dependent, with the two halves of its detail line.
