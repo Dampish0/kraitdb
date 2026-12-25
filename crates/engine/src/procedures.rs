@@ -118,7 +118,7 @@ impl<'a> Session<'a> {
             Some(t) if self.guard.subtransactions == 0 => Some(&mut **t),
             _ => None,
         };
-        match sql::parse(text)?.pop() {
+        match sql::parse_in(text, Some(&self.db.settings.database))?.pop() {
             Some(Statement::Call(e)) => {
                 self.db.settings.note_query();
                 self.db.call_out(&e, turn, self.guard)
