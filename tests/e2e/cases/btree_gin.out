@@ -3,7 +3,7 @@
 
 === #1 (line 3)
 -- setup
-DROP TABLE IF EXISTS bg_bit, bg_bool, bg_bpchar, bg_bytea, bg_cidr, bg_date, bg_enum, bg_float4, bg_float8, bg_inet, bg_int2, bg_int4, bg_int8, bg_interval, bg_macaddr, bg_macaddr8, bg_money, bg_numeric, bg_text, bg_time, bg_timestamp, bg_timestamptz, bg_timetz, bg_uuid, bg_varbit, bg_varchar, bg_m, bg_c;
+DROP TABLE IF EXISTS bg_o, bg_bit, bg_bool, bg_bpchar, bg_bytea, bg_cidr, bg_date, bg_enum, bg_float4, bg_float8, bg_inet, bg_int2, bg_int4, bg_int8, bg_interval, bg_macaddr, bg_macaddr8, bg_money, bg_numeric, bg_text, bg_time, bg_timestamp, bg_timestamptz, bg_timetz, bg_uuid, bg_varbit, bg_varchar, bg_m, bg_c;
 --
 (setup: output not checked)
 
@@ -6061,43 +6061,220 @@ row: 0,3,100
 tag: SELECT 1
 
 === #906 (line 940)
+SELECT c.opcname, f.opfname, c.opcintype, c.opcdefault, c.opckeytype FROM pg_opclass c JOIN pg_opfamily f ON f.oid = c.opcfamily WHERE c.opcmethod = 2742 AND c.opcname IN ('name_ops','oid_ops','char_ops') ORDER BY 1;
+--
+columns: opcname (name 19) | opfname (name 19) | opcintype (oid 26) | opcdefault (bool 16) | opckeytype (oid 26)
+row: char_ops | char_ops | 18 | t | 0
+row: name_ops | name_ops | 19 | t | 0
+row: oid_ops | oid_ops | 26 | t | 0
+tag: SELECT 3
+
+=== #907 (line 941)
+SELECT c.opcname, a.amopstrategy, a.amopopr, a.amoplefttype, a.amoprighttype FROM pg_opclass c JOIN pg_amop a ON a.amopfamily = c.opcfamily WHERE c.opcmethod = 2742 AND c.opcname IN ('name_ops','oid_ops','char_ops') ORDER BY 1, 2;
+--
+columns: opcname (name 19) | amopstrategy (int2 21) | amopopr (oid 26) | amoplefttype (oid 26) | amoprighttype (oid 26)
+row: char_ops | 1 | 631 | 18 | 18
+row: char_ops | 2 | 632 | 18 | 18
+row: char_ops | 3 | 92 | 18 | 18
+row: char_ops | 4 | 634 | 18 | 18
+row: char_ops | 5 | 633 | 18 | 18
+row: name_ops | 1 | 660 | 19 | 19
+row: name_ops | 2 | 661 | 19 | 19
+row: name_ops | 3 | 93 | 19 | 19
+row: name_ops | 4 | 663 | 19 | 19
+row: name_ops | 5 | 662 | 19 | 19
+row: oid_ops | 1 | 609 | 26 | 26
+row: oid_ops | 2 | 611 | 26 | 26
+row: oid_ops | 3 | 607 | 26 | 26
+row: oid_ops | 4 | 612 | 26 | 26
+row: oid_ops | 5 | 610 | 26 | 26
+tag: SELECT 15
+
+=== #908 (line 942)
+CREATE TABLE bg_o (id int, o oid, n name, r regclass, t text, i int8);
+--
+tag: CREATE TABLE
+
+=== #909 (line 943)
+INSERT INTO bg_o VALUES (1,1,'a','pg_class','a',1), (2,2,'b','pg_type','b',2), (3,4294967295,'c',NULL,'c',3), (4,NULL,NULL,NULL,NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #910 (line 944)
+CREATE INDEX bg_o_o ON bg_o USING gin (o);
+--
+tag: CREATE INDEX
+
+=== #911 (line 945)
+CREATE INDEX bg_o_n ON bg_o USING gin (n);
+--
+tag: CREATE INDEX
+
+=== #912 (line 946)
+CREATE INDEX bg_o_r ON bg_o USING gin (r);
+--
+tag: CREATE INDEX
+
+=== #913 (line 947)
+CREATE INDEX bg_o_both ON bg_o USING gin (o oid_ops, n name_ops);
+--
+tag: CREATE INDEX
+
+=== #914 (line 948)
+SELECT pg_get_indexdef('bg_o_o'::regclass), pg_get_indexdef('bg_o_n'::regclass), pg_get_indexdef('bg_o_r'::regclass), pg_get_indexdef('bg_o_both'::regclass);
+--
+columns: pg_get_indexdef (text 25) | pg_get_indexdef (text 25) | pg_get_indexdef (text 25) | pg_get_indexdef (text 25)
+row: CREATE INDEX bg_o_o ON public.bg_o USING gin (o) | CREATE INDEX bg_o_n ON public.bg_o USING gin (n) | CREATE INDEX bg_o_r ON public.bg_o USING gin (r) | CREATE INDEX bg_o_both ON public.bg_o USING gin (o, n)
+tag: SELECT 1
+
+=== #915 (line 949)
+SELECT id FROM bg_o WHERE o = 2;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #916 (line 950)
+SELECT id FROM bg_o WHERE o > 1 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #917 (line 951)
+SELECT id FROM bg_o WHERE n = 'b';
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #918 (line 952)
+SELECT id FROM bg_o WHERE n <= 'b' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #919 (line 953)
+SELECT id FROM bg_o WHERE r = 'pg_type'::regclass;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #920 (line 954)
+SELECT id FROM bg_o WHERE o = 4294967295 AND n = 'c';
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #921 (line 955)
+CREATE INDEX ON bg_o USING gin (t name_ops);
+--
+ERROR 42804 operator class "name_ops" does not accept data type text
+
+=== #922 (line 956)
+CREATE INDEX ON bg_o USING gin (n text_ops);
+--
+ERROR 42804 operator class "text_ops" does not accept data type name
+
+=== #923 (line 957)
+CREATE INDEX ON bg_o USING gin (i oid_ops);
+--
+ERROR 42804 operator class "oid_ops" does not accept data type bigint
+
+=== #924 (line 958)
+CREATE INDEX ON bg_o USING gin (o int8_ops);
+--
+ERROR 42804 operator class "int8_ops" does not accept data type oid
+
+=== #925 (line 959)
+CREATE INDEX ON bg_o USING gin (t char_ops);
+--
+ERROR 42804 operator class "char_ops" does not accept data type text
+
+=== #926 (line 960)
+ALTER TABLE bg_o ADD COLUMN extra int;
+--
+tag: ALTER TABLE
+
+=== #927 (line 961)
+ALTER TABLE bg_o ALTER COLUMN t TYPE varchar(10);
+--
+tag: ALTER TABLE
+
+=== #928 (line 962)
+SELECT pg_get_indexdef('bg_o_both'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_o_both ON public.bg_o USING gin (o, n)
+tag: SELECT 1
+
+=== #929 (line 963)
+ALTER TABLE bg_o ALTER COLUMN o TYPE bigint;
+--
+tag: ALTER TABLE
+
+=== #930 (line 964)
+SELECT pg_get_indexdef('bg_o_o'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bg_o_o ON public.bg_o USING gin (o)
+tag: SELECT 1
+
+=== #931 (line 965)
+SELECT id FROM bg_o WHERE o = 2;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #932 (line 966)
+DROP TABLE bg_o;
+--
+tag: DROP TABLE
+
+=== #933 (line 968)
 DROP EXTENSION btree_gin;
 --
 ERROR 2BP01 cannot drop extension btree_gin because other objects depend on it
 
-=== #907 (line 941)
+=== #934 (line 969)
 DROP TABLE bg_bit, bg_bool, bg_bpchar, bg_bytea, bg_cidr, bg_date, bg_enum, bg_float4, bg_float8, bg_inet, bg_int2, bg_int4, bg_int8, bg_interval, bg_macaddr, bg_macaddr8, bg_money, bg_numeric, bg_text, bg_time, bg_timestamp, bg_timestamptz, bg_timetz, bg_uuid, bg_varbit, bg_varchar;
 --
 tag: DROP TABLE
 
-=== #908 (line 942)
+=== #935 (line 970)
 DROP EXTENSION btree_gin;
 --
 ERROR 2BP01 cannot drop extension btree_gin because other objects depend on it
 
-=== #909 (line 943)
+=== #936 (line 971)
 DROP TABLE bg_m, bg_c;
 --
 tag: DROP TABLE
 
-=== #910 (line 944)
+=== #937 (line 972)
 DROP TYPE bg_mood, bg_pair;
 --
 tag: DROP TYPE
 
-=== #911 (line 945)
+=== #938 (line 973)
 DROP EXTENSION btree_gin;
 --
 tag: DROP EXTENSION
 
-=== #912 (line 946)
+=== #939 (line 974)
 SELECT count(*) FROM pg_opclass WHERE opcname IN ('int4_ops','text_ops') AND opcmethod = 2742;
 --
 columns: count (int8 20)
 row: 0
 tag: SELECT 1
 
-=== #913 (line 947)
+=== #940 (line 975)
 SELECT count(*) FROM pg_opfamily WHERE opfname IN ('int4_ops','text_ops') AND opfmethod = 2742;
 --
 columns: count (int8 20)

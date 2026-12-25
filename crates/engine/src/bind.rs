@@ -907,11 +907,12 @@ impl<'a> Binder<'a> {
                     results.push(self.bind(e)?);
                 }
                 self.check_srf(old,"CASE")?;
-                let ty = if else_result.is_some() {
-                    let mut ordered = results.clone();
-                    if let Some(last) = ordered.pop() { ordered.insert(0,last); }
-                    common_type(&ordered,"CASE")?
-                } else { common_type(&results,"CASE")? };
+                // PostgreSQL looks at ELSE first.
+                let mut order: Vec<usize> = (0..results.len()).collect();
+                if else_result.is_some() { if let Some(last) = order.pop() { order.insert(0,last); } }
+                self.common_domain(&mut results,&order,"CASE")?;
+                let ordered: Vec<Bound> = order.iter().filter_map(|&i| results.get(i).cloned()).collect();
+                let ty = common_type(&ordered,"CASE")?;
                 let mut coerced = Vec::new();
                 for r in results {
                     coerced.push(self.coerce_implicit(r, ty)?);
@@ -1618,6 +1619,10 @@ impl<'a> Binder<'a> {
             values.push(self.bind(arg)?);
         }
         let nested = values.iter().any(|b| b.ty.element().is_some());
+        if target.is_none() {
+            let order: Vec<usize> = (0..values.len()).collect();
+            self.common_domain(&mut values,&order,"ARRAY")?;
+        }
         let ty = match target {
             None => common_type(&values,"ARRAY")?,
             Some(t) if nested => t.array(),
@@ -1815,8 +1820,11 @@ impl<'a> Binder<'a> {
             if bound.first().map_or(false, |b| b.ty == Type::Jsonb) { return self.json_subscript(name, bound, at); }
         }
         if let Some(found) = crate::geometry::subscript(name,&bound,at) { return found; }
+        if bound.first().is_some_and(|b| b.ty.geo().is_some()) {
+            if let Some(found) = self.geo_assign(name,bound.clone(),at) { return found; }
+        }
         if let Some(found) = crate::hstore_ext::subscript(self,name,&bound,at)? { return Ok(found); }
-        let fixed = name.starts_with("#get") && bound.first().map_or(false,|b| b.ty != Type::Unknown && b.ty.element().is_none());
+        let fixed = (name.starts_with("#get") || name.starts_with("#set")) && bound.first().map_or(false,|b| b.ty != Type::Unknown && b.ty.element().is_none());
         // The name type exposes zero-based byte subscripts (pg_dump).
         if name=="#geti" && bound.len()==2 {
             if let Some(i) = bound.first().and_then(|b| b.kind.column_slot()) {
@@ -2134,6 +2142,8 @@ impl<'a> Binder<'a> {
                     "greatest" => "GREATEST",
                     _ => "LEAST",
                 };
+                let order: Vec<usize> = (0..bound.len()).collect();
+                self.common_domain(&mut bound,&order,context)?;
                 let ty = common_type(&bound, context)?;
                 let mut coerced = Vec::new();
                 for b in bound {
@@ -2153,6 +2163,7 @@ impl<'a> Binder<'a> {
                     (Some(l), Some(r)) => (l, r),
                     _ => return Err(not_exist_function(name, &[], at)),
                 };
+                let l = self.nullif_left(l,&r)?;
                 let (l, r) = self.comparison_operands(l, r, "=", at)?;
                 let ty = l.ty;
                 let test = Bound::new(Kind::Cmp(CmpOp::Eq, Box::new(l.clone()), Box::new(r)), Type::Bool, pos);

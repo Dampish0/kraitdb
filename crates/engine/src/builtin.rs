@@ -11,29 +11,16 @@ pub(super) fn cast_alias(name: &str) -> Option<(Type,u32)> {
     Some((builtin_domains::base(id,array),builtin_domains::wire_oid(id,array)))
 }
 
-/// The type of a `CASE`, `COALESCE`, `GREATEST` or `LEAST` whose branches are all one of the
-/// built-in domains. NULL says nothing, a number beside an `oid` is one and
-/// a string beside a `name` is one.
+/// The type of an expression whose branches are all of one built-in domain.
+/// The binder has converted them to it, so only NULL says nothing.
 fn agreed<'a>(branches: impl Iterator<Item = &'a Bound>) -> Option<(u32,i16)> {
     let mut found = None;
-    let (mut number,mut string) = (false,false);
     for b in branches {
         if matches!(b.kind,Kind::Const(N)) { continue; }
-        let oid = b.wire().or_else(|| wire(b).map(|w| w.0)).filter(|&o| builtin_domains::is_wire(o));
-        match oid {
-            Some(oid) if found.map_or(true,|f| f == oid) => found = Some(oid),
-            // A literal, which the common type may have widened.
-            None => match unwidened(b) {
-                Kind::Const(I(_) | L(_)) => number = true,
-                Kind::Const(S(_)) => string = true,
-                _ => return None,
-            },
-            _ => return None,
-        }
+        let oid = b.wire().or_else(|| wire(b).map(|w| w.0)).filter(|&o| builtin_domains::is_wire(o))?;
+        if found.replace(oid).is_some_and(|f| f != oid) { return None; }
     }
-    // A number can't be a `name`, and only a `name` takes a string.
-    found.filter(|&oid| if builtin_domains::of_wire(oid) == Some((19,false)) { !number } else { !string })
-        .map(|oid| (oid,builtin_domains::size(oid)))
+    found.map(|oid| (oid,builtin_domains::size(oid)))
 }
 
 fn unwidened(b: &Bound) -> &Kind {
@@ -51,6 +38,12 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
     match &b.kind {
         Kind::Case { whens,else_result } => return agreed(whens.iter().map(|w| &w.1).chain(else_result.as_deref())),
         Kind::Coalesce(args) | Kind::Extreme { args,.. } => return agreed(args.iter()),
+        Kind::NullIf { value,.. } => return agreed(std::iter::once(&**value)),
+        Kind::Call(name,items) if name == "array" || name == "#matrix" => {
+            let (id,_) = builtin_domains::of_wire(agreed(items.iter())?.0)?;
+            let oid = builtin_domains::wire_oid(id,true);
+            return Some((oid,builtin_domains::size(oid)));
+        }
         _ => {}
     }
     let name = match &b.kind { Kind::Call(name,_) => name.as_str(), _ => return None };
@@ -82,7 +75,7 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_get_constraintdef",1|2) | ("pg_get_expr",2|3) | ("pg_get_userbyid"|"pg_size_pretty"|"pg_encoding_to_char"|"pg_tablespace_location",1) |
         ("pg_get_partkeydef"|"pg_get_partition_constraintdef",1) |
         ("obj_description",1|2) | ("col_description"|"shobj_description",2) => Text,
-        ("to_regrole"|"to_regclass"|"to_regtype"|"to_regproc"|"to_regnamespace"|"pg_partition_root",1) |
+        ("to_regrole"|"to_regclass"|"to_regtype"|"to_regproc"|"to_regnamespace"|"to_regcollation"|"pg_partition_root",1) |
         ("pg_relation_size",1|2) | ("pg_indexes_size"|"pg_table_size"|"pg_total_relation_size"|"pg_database_size",1) => Int8,
         ("pg_stat_get_numscans"|"pg_stat_get_tuples_returned"|"pg_stat_get_tuples_fetched"|"pg_stat_get_tuples_inserted"|"pg_stat_get_tuples_updated"|
          "pg_stat_get_tuples_deleted"|"pg_stat_get_tuples_hot_updated"|"pg_stat_get_tuples_newpage_updated"|"pg_stat_get_live_tuples"|
@@ -138,7 +131,7 @@ fn oid_arg(v: &Value) -> Result<Option<u32>, SqlError> {
     }
 }
 
-pub(super) fn object(s: &str) -> Option<QualifiedName> {
+pub(crate) fn object(s: &str) -> Option<QualifiedName> {
     use sql::lexer::TokenKind::*;
     let tokens = sql::lexer::tokenize(s).ok()?;
     let kinds: Vec<_> = tokens.into_iter().map(|t| t.kind).collect();
@@ -249,6 +242,12 @@ impl Engine {
 
     pub(super) fn reg_oid(&self,kind: &str,s: &str) -> Option<u32> {
         if let Ok(n) = s.parse::<u32>() { return Some(n); }
+        if kind == "regcollation" {
+            if s == "-" { return Some(0); }
+            let n = object(s)?;
+            let name = match n.schema { Some(schema) => format!("{}\0{}",schema,n.name), None => n.name };
+            return self.collation_oid(&name).ok();
+        }
         if kind == "regtype" && self.extension_installed("hstore") {
             let lower = s.trim().to_ascii_lowercase();
             match lower.strip_prefix("public.").unwrap_or(&lower) {
@@ -359,6 +358,7 @@ impl Engine {
                 .then(|| self.operator_label(oid).replacen("operator ","",1)),
             4096 => self.sec().roles.get(&oid).map(|r|quote(&r.name)),
             4089 => self.spaces.get(&oid).map(|s| quote(&s.name)),
+            4191 => Some(self.collation_label(oid)).filter(|s| !s.is_empty()),
             24 => system::proc_line(oid).and_then(|l| l.split('|').nth(1)).or_else(|| methods::handler_name(oid)).or_else(|| crate::search_triggers::name(oid))
                 .or_else(|| system::text_search_function(oid)).map(quote)
                 .or_else(|| self.objects.functions.get(&oid).map(|f|

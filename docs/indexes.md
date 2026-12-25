@@ -126,8 +126,9 @@ query compares are intersected. `length` (1-4096) and `col1`..`col32`
 `bit`, `bool`, `bpchar`, `bytea`, `cidr`, `date`, `enum`, `float4`,
 `float8`, `inet`, `int2`, `int4`, `int8`, `interval`, `macaddr`,
 `macaddr8`, `money`, `numeric`, `text`, `time`, `timestamp`,
-`timestamptz`, `timetz`, `uuid`, `varbit` and `varchar`. PostgreSQL's
-`name_ops`, `oid_ops` and `char_ops` are missing.
+`timestamptz`, `timetz`, `uuid`, `varbit` and `varchar`, and `name_ops`,
+`oid_ops` and `char_ops`. `oid_ops` also takes the `reg*` types. rattleDB
+has no `"char"` columns, so `char_ops` is only listed.
 
 - `=` `<` `<=` `>` `>=`, `BETWEEN` and `IN (...)` use the index. `IS NULL`
   and `<>` don't. NULLs have no entry; the other columns of the row do.

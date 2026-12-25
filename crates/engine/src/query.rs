@@ -1349,7 +1349,7 @@ impl Engine {
             for ((col,v),formatted) in columns.iter().zip(r).zip(&mut out) {
                 if matches!(col.type_oid,22|30) { *formatted = system::vector_text(v); }
                 if let Value::Int8(n) = v {
-                    if matches!(col.type_oid,24|2202|2204|2205|2206|4089|4096) {
+                    if matches!(col.type_oid,24|2202|2204|2205|2206|4089|4096|4191) {
                         *formatted = Some(self.reg_name(col.type_oid,*n as u32));
                     }
                 }
@@ -1413,8 +1413,8 @@ impl Engine {
             let mut column: Vec<&mut Target> = [&mut left, &mut right].into_iter().chain(&mut rows)
                 .filter_map(|arm| arm.targets.get_mut(i)).collect();
             let bounds: Vec<Bound> = column.iter().map(|t| t.bound.clone()).collect();
+            let wire = arms_wire(&column,name)?;
             let ty = bind::common_type(&bounds, name)?;
-            let wire = arms_wire(&column);
             let (mut typmod, mut pos, mut called) = (-1, 0, String::new());
             for (n,t) in column.iter_mut().enumerate() {
                 if n == 0 {
@@ -1716,21 +1716,16 @@ impl Engine {
     }
 }
 
-/// The wire type of a column of a set operation, if its arms agree. A literal
-/// takes the type of the others; an integer beside an `oid` becomes one, as
-/// does a string after a `name`.
-fn arms_wire(arms: &[&mut Target]) -> Option<(u32,i16)> {
-    let wire = arms.iter().find_map(|t| t.wire)?;
-    let domain = builtin_domains::of_wire(wire.0);
-    let number = domain.map_or(false,|(id,array)| !array && builtin_domains::base(id,array) == Type::Int8);
-    let string = domain == Some((19,false))
-        && arms.iter().find(|t| t.bound.ty != Type::Unknown).map_or(false,|t| t.wire == Some(wire));
-    arms.iter().all(|t| t.wire == Some(wire) || t.wire.is_none() && match t.bound.ty {
-        Type::Unknown => domain.is_some(),
-        Type::Int2 | Type::Int4 | Type::Int8 => number,
-        Type::Text | Type::Varchar | Type::Bpchar => string,
-        _ => false,
-    }).then_some(wire)
+/// The wire type of a column of a set operation: the one that all its arms
+/// have, or the `oid`, `name` or like type that they share.
+fn arms_wire(arms: &[&mut Target],context: &str) -> Result<Option<(u32,i16)>,SqlError> {
+    let Some(wire) = arms.iter().find_map(|t| t.wire) else { return Ok(None); };
+    if arms.iter().all(|t| t.wire == Some(wire)) { return Ok(Some(wire)); }
+    let members: Vec<_> = arms.iter().map(|t| (builtin_domains::member(t.wire.map(|w| w.0),t.bound.ty),t.bound.pos)).collect();
+    Ok(builtin_domains::select(&members,context)?.map(|(id,array)| {
+        let oid = builtin_domains::wire_oid(id,array);
+        (oid,builtin_domains::size(oid))
+    }))
 }
 
 /// The wire type of a column that is an `oid`, `name` or the like, which the

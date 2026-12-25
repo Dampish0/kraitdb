@@ -36,5 +36,6 @@ the binary wire form. Older servers cannot read such rows.
   equality over these types are not refused as PostgreSQL refuses them.
 - A NaN coordinate compares as PostgreSQL's tolerance rules say for points
   and lines. Other shapes with NaN or infinite coordinates are not verified.
-- Writing one coordinate or corner (`UPDATE ... SET p[0] = 9`) is 0A000. Reading
-  it works.
+- `UPDATE ... SET p[0] = 9` writes one coordinate, end or corner. A box whose
+  corners are then out of order is stored with the upper right one first;
+  PostgreSQL keeps them as assigned.
