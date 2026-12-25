@@ -12,8 +12,8 @@ pub(crate) const FIRST_OID: u32 = 16340;
 pub(crate) const OIDS: std::ops::Range<u32> = 16330..16384;
 
 /// The operators that are bound as calls; the comparisons are the built-in ones.
-pub(crate) const OPERATORS: [&str; 14] = ["@>", "<@", "~", "?", "@", "||", "?@>", "?<@", "?~", "?@", "^@>", "^<@",
-    "^~", "^?"];
+pub(crate) const OPERATORS: [&str; 15] = ["@>", "<@", "~", "?", "@", "||", "?@>", "?<@", "?~", "?@", "^@>", "^<@",
+    "^~", "^?", "^@"];
 
 type Res<T> = Result<T, SqlError>;
 
