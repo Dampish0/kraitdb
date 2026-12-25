@@ -4,14 +4,15 @@
 //!
 //! PostgreSQL assigns the OIDs when the extension is created; rattleDB has
 //! fixed ones, a block of seven per class from 15600: the family, the class
-//! and the pg_amop rows of `<`, `<=`, `=`, `>=` and `>`. Append only.
+//! and the pg_amop rows of `<`, `<=`, `=`, `>=` and `>`. `name`, `oid` and
+//! `"char"` came later, in blocks of six from 16200 (the last pg_amop OID of
+//! one is the next one's family, in another catalog). Append only.
 use crate::methods::Class;
 
 const FIRST: u32 = 15600;
 const BLOCK: u32 = 7;
 
-/// Input type, class name and the operators by strategy. `name`, `oid` and
-/// `"char"` are missing.
+/// Input type, class name and the operators by strategy.
 const CLASSES: &str = "\
 1560|bit_ops|1786|1788|1784|1789|1787
 16|bool_ops|58|1694|91|1695|59
@@ -40,15 +41,24 @@ const CLASSES: &str = "\
 1562|varbit_ops|1806|1808|1804|1809|1807
 1043|varchar_ops|664|665|98|667|666";
 
+/// The later classes, as [`CLASSES`]. rattleDB has no `"char"` columns, so
+/// `char_ops` is only listed.
+const LATER: &str = "\
+19|name_ops|660|661|93|663|662
+26|oid_ops|609|611|607|612|610
+18|char_ops|631|632|92|634|633";
+
 /// (block, input type, name, operators) of each class.
 fn rows() -> impl Iterator<Item = (u32, u32, &'static str, [u32; 5])> {
-    CLASSES.lines().zip(0u32..).filter_map(|(line, n)| {
+    let first = CLASSES.lines().zip(0u32..).map(|(line, n)| (line, FIRST.saturating_add(n.saturating_mul(BLOCK))));
+    let later = LATER.lines().zip(0u32..).map(|(line, n)| (line, 16200u32.saturating_add(n.saturating_mul(6))));
+    first.chain(later).filter_map(|(line, family)| {
         let mut fields = line.split('|');
         let intype = fields.next()?.parse().ok()?;
         let name = fields.next()?;
         let mut operators = [0; 5];
         for o in &mut operators { *o = fields.next()?.parse().ok()?; }
-        Some((FIRST.saturating_add(n.saturating_mul(BLOCK)), intype, name, operators))
+        Some((family, intype, name, operators))
     })
 }
 
@@ -75,8 +85,8 @@ mod tests {
 
     #[test]
     fn oids() {
-        assert!(classes().count() == 26);
+        assert!(classes().count() == 29);
         assert!(classes().map(|c| c.oid).next() == Some(15601));
-        assert!(operators().map(|o| o.0).max() == Some(15781));
+        assert!(operators().map(|o| o.0).max() == Some(16218));
     }
 }

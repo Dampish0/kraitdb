@@ -517,7 +517,10 @@ impl<'a> Batch<'a> {
             | Statement::DropView(..) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateTable(_) | Statement::DropTable(_) | Statement::Alter(..)
             | Statement::CreateIndex(_) | Statement::DropIndex(..) | Statement::Reindex(_) | Statement::Cluster(_) | Statement::CreateSchema(..) | Statement::Extension { .. }
             | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_))
-            || matches!(stmt, Statement::Discard(sql::Discard::All | sql::Discard::Temp)) && self.has_temporary();
+            || matches!(stmt, Statement::Discard(sql::Discard::All | sql::Discard::Temp)) && self.has_temporary()
+            // It moves the rows that others have read.
+            || matches!(stmt, Statement::Maintenance { vacuum: true, spec, .. }
+                if spec.full || spec.options.iter().any(|o| o.name.eq_ignore_ascii_case("full")));
         let define = self.begin(stream,stmt,text,mode,ddl)?;
         self.ddl |= ddl;
         // COPY holds the stream during transfer and runs serialized.

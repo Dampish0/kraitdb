@@ -18,7 +18,7 @@ pub use options::{Options, Config, Setting};
 pub use objects::{ObjectCommand, Target};
 pub use operators::{OperatorChange, OperatorDef, OperatorRef};
 pub use aggregates::{AggregateDef, AggregateRef, SUPPORT};
-pub use ddl::{Alteration, polymorphic_name, parse_utility, Utility, Routine, Argument, Declared, TypePin, TYPE_PIN, type_end, Trigger};
+pub use ddl::{Alteration, polymorphic_name, parse_utility, Utility, Routine, Argument, Declared, TypePin, TYPE_PIN, type_end, Trigger, Expected};
 pub use parser::{Cursor, parse, Program};
 pub use run::execute;
 

@@ -584,6 +584,9 @@ pub struct Insert {
 pub struct TableRef {
     pub lateral: bool,
     pub rows_from: Vec<Expr>,
+    /// The column definition list of each function inside `ROWS FROM(...)`,
+    /// in order. Empty when no function has one.
+    pub item_columns: Vec<Vec<(Ident, TypeName)>>,
     pub function: Option<(Expr, bool)>,
     pub derived: Option<Box<Select>>,
     pub name: QualifiedName,

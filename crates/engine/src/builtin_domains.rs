@@ -11,9 +11,10 @@ use super::*;
 use bind::Binder;
 
 /// (name, OID, array OID). `regoperator` is a cast only.
-const TYPES: [(&str,u32,u32);8] = [
+const TYPES: [(&str,u32,u32);9] = [
     ("oid",26,1028), ("name",19,1003), ("regproc",24,1008), ("regprocedure",2202,2207),
     ("regclass",2205,2210), ("regtype",2206,2211), ("regrole",4096,4097), ("regnamespace",4089,4090),
+    ("regcollation",4191,4192),
 ];
 
 /// The longest a `name` is, in bytes.
@@ -83,6 +84,96 @@ pub(crate) fn full_label(id: u32,array: bool) -> Option<String> {
     label(id).map(|n| if array { format!("{}[]",n) } else { n.to_string() })
 }
 
+/// A branch of `CASE` or the like as PostgreSQL's `select_common_type` sees
+/// it: one of these types, or any other.
+#[derive(Clone,Copy,PartialEq)]
+pub(crate) enum Member { Domain(u32,bool), Plain(Type) }
+
+/// The member for a branch of the type `ty` that clients see as `wire`; a
+/// literal of unknown type says nothing.
+pub(crate) fn member(wire: Option<u32>,ty: Type) -> Option<Member> {
+    match wire.and_then(of_wire) {
+        Some((id,array)) => Some(Member::Domain(id,array)),
+        None => (ty != Type::Unknown).then_some(Member::Plain(ty)),
+    }
+}
+
+pub(crate) fn bound_member(b: &Bound) -> Option<Member> {
+    member(b.wire().or_else(|| crate::builtin::wire(b).map(|w| w.0)),b.ty)
+}
+
+impl Member {
+    /// The element type, as one of these types' OID or else itself, and
+    /// whether this is an array.
+    fn shape(self) -> (Result<u32,Type>,bool) {
+        match self {
+            Member::Domain(id,array) => (Ok(id),array),
+            Member::Plain(t) => match t.element() { Some(e) => (Err(e),true), None => (Err(t),false) },
+        }
+    }
+
+    /// PostgreSQL's type category, as far as it tells these apart.
+    fn category(self) -> u8 {
+        match self.shape() {
+            (_,true) => b'A',
+            (Ok(19),_) => b'S',
+            (Ok(_),_) => b'N',
+            (Err(t),_) if t.is_numeric() || matches!(t,Type::Money | Type::Regconfig | Type::Regdictionary) => b'N',
+            (Err(t),_) if t.is_text() => b'S',
+            _ => b'X',
+        }
+    }
+
+    fn preferred(self) -> bool { matches!(self.shape(),(Ok(26) | Err(Type::Float8 | Type::Text),false)) }
+
+    /// Whether PostgreSQL converts this to `to` without being asked.
+    fn implicit(self,to: Member) -> bool {
+        let ((from,a),(to,b)) = (self.shape(),to.shape());
+        if a != b { return false; }
+        let number = |t: Type| matches!(t,Type::Int2 | Type::Int4 | Type::Int8);
+        let search = |t: Type| matches!(t,Type::Regconfig | Type::Regdictionary);
+        match (from,to) {
+            (Ok(f),Ok(t)) => f == t || f != 19 && t != 19 && (f == 26 || t == 26 || matches!((f,t),(24,2202) | (2202,24))),
+            (Ok(19),Err(t)) => t == Type::Text,
+            (Err(f),Ok(19)) => f.is_text(),
+            (Err(f),Ok(t)) => number(f) || search(f) && t == 26,
+            (Ok(f),Err(t)) => f == 26 && search(t),
+            (Err(f),Err(t)) => f == t || bind::unify(f,t) == Some(t),
+        }
+    }
+
+    fn name(self) -> String {
+        match self {
+            Member::Domain(id,array) => format!("{}{}",TYPES.iter().find(|t| t.1 == id).map_or("oid",|t| t.0),if array { "[]" } else { "" }),
+            Member::Plain(t) => t.name().to_string(),
+        }
+    }
+}
+
+/// The type that branches share when one of them is of these types: the first
+/// one's, replaced by a later one that it converts to but not from, unless it
+/// is the preferred type of its category. `None` if none of them is, or if the
+/// shared type is another. Each member comes with its place.
+pub(crate) fn select(members: &[(Option<Member>,usize)],context: &str) -> Result<Option<(u32,bool)>,SqlError> {
+    if !members.iter().any(|m| matches!(m.0,Some(Member::Domain(..)))) { return Ok(None); }
+    let mut known = members.iter().filter_map(|&(m,pos)| m.map(|m| (m,pos)));
+    let Some((mut chosen,_)) = known.next() else { return Ok(None); };
+    for (m,pos) in known {
+        if m == chosen { continue; }
+        if m.category() != chosen.category() {
+            return Err(SqlError::at(codes::DATATYPE_MISMATCH,format!("{} types {} and {} cannot be matched",context,chosen.name(),m.name()),pos));
+        }
+        if !chosen.preferred() && chosen.implicit(m) && !m.implicit(chosen) { chosen = m; }
+    }
+    for &(m,pos) in members {
+        let Some(m) = m else { continue; };
+        if !m.implicit(chosen) {
+            return Err(SqlError::at("42846",format!("{} could not convert type {} to {}",context,m.name(),chosen.name()),pos));
+        }
+    }
+    Ok(match chosen { Member::Domain(id,array) => Some((id,array)), Member::Plain(_) => None })
+}
+
 /// The function of the call that converts to the type, which also gives an
 /// expression its wire type.
 fn call(id: u32,array: bool) -> Option<String> { full_label(id,array).map(|n| format!("cast_{}",n)) }
@@ -107,7 +198,19 @@ fn oid_input(s: &str) -> Option<Result<u32,SqlError>> {
         .ok_or_else(range))
 }
 
+/// The input type of the GIN classes for a column declared with `domain`, and
+/// the name of its type. An array of one is indexed by its elements.
+pub(crate) fn gin_input(domain: u32,ty: Type) -> Option<(u32,&'static str)> {
+    let name = label(domain).filter(|_| ty.element().is_none())?;
+    Some((if domain == 19 { 19 } else { 26 },name))
+}
+
 fn missing(id: u32,s: &str) -> SqlError {
+    if id == 4191 {
+        let Some(n) = crate::builtin::object(s) else { return SqlError::new("42602","invalid name syntax".to_string()); };
+        let name = match n.schema { Some(schema) => format!("{}.{}",schema,n.name), None => n.name };
+        return SqlError::new("42704",format!("collation \"{}\" for encoding \"UTF8\" does not exist",name));
+    }
     let (code,what) = match id {
         4096 => ("42704","role"), 2205 => ("42P01","relation"), 2206 => ("42704","type"),
         4089 => ("3F000","schema"), 24 | 2202 => ("42883","function"),
@@ -239,6 +342,37 @@ impl Binder<'_> {
         Ok(self.builtin_coerce(b,26,false,true)?.unwrap_or(same))
     }
 
+    /// Converts the branches of `CASE`, `COALESCE` and the like to the one of
+    /// these types that they share, if they do. `order` is the order in which
+    /// PostgreSQL looks at them.
+    pub(crate) fn common_domain(&mut self,branches: &mut [Bound],order: &[usize],context: &str) -> Result<(),SqlError> {
+        let members: Vec<(Option<Member>,usize)> = order.iter().filter_map(|&i| branches.get(i)).map(|b| (bound_member(b),b.pos)).collect();
+        let Some((id,array)) = select(&members,context)? else { return Ok(()); };
+        for b in branches {
+            if bound_member(b) == Some(Member::Domain(id,array)) { continue; }
+            if let Some(converted) = self.builtin_coerce(b.clone(),id,array,false)? { *b = converted; }
+        }
+        Ok(())
+    }
+
+    /// PostgreSQL has no `=` for the `reg*` types, so `NULLIF` compares them,
+    /// and an integer beside one or an `oid`, as `oid`. Its result has the
+    /// left operand's type, which a literal takes from the right one.
+    pub(crate) fn nullif_left(&mut self,l: Bound,r: &Bound) -> Result<Bound,SqlError> {
+        let (left,right) = (bound_member(&l),bound_member(r));
+        let number = |m: Option<Member>| matches!(m,Some(Member::Plain(Type::Int2 | Type::Int4 | Type::Int8)));
+        let object = |m: Option<Member>| matches!(m,Some(Member::Domain(id,false)) if id != 19);
+        let id = match (left,right) {
+            (None,Some(Member::Domain(19,false))) => 19,
+            (None,_) if object(right) => 26,
+            _ if object(left) && (right.is_none() || number(right) || object(right)) => 26,
+            _ if object(right) && number(left) => 26,
+            _ => return Ok(l),
+        };
+        if left == Some(Member::Domain(id,false)) { return Ok(l); }
+        Ok(self.builtin_coerce(l.clone(),id,false,false)?.unwrap_or(l))
+    }
+
     /// `b` as a value of the built-in type `id`; `None` if there is no such
     /// cast. A literal is converted now, so that its error has its place, and
     /// a parameter of unknown type takes this one.
@@ -246,6 +380,8 @@ impl Binder<'_> {
         let Some(name) = call(id,array) else { return Ok(Some(b)); };
         if b.wire() == Some(wire_oid(id,array)) { return Ok(Some(b)); }
         if id == 19 { b = bind::named(b); }
+        // A `char(n)` loses its padding on the way to a `name`.
+        if id == 19 && b.ty == Type::Bpchar { b = self.coerce_implicit(b,Type::Text)?; }
         if !castable(b.ty,id,explicit) || b.ty != Type::Unknown && b.ty.element().is_some() != array {
             return Ok(None);
         }

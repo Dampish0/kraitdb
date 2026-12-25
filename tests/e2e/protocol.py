@@ -395,6 +395,11 @@ def cursors():
         bind([b'5', b'6', b'7']), portal, execute(), sync
     yield 'advisory unlock', parse('select pg_advisory_unlock($1), pg_advisory_unlock($2)'), \
         bind([b'5', b'5'], results=[1]), execute(), sync
+    yield 'record function', simple("create function proto_rec(int) returns setof record language sql "
+                                    "as 'select $1, ''x''::text'")
+    yield 'record call columns', parse('select * from proto_rec($1) as t(a int, b text)', 'rec'), (b'D', b'Srec\0'), \
+        bind([b'5'], 'rec'), portal, execute(), sync
+    yield 'record function cleanup', simple('drop function proto_rec(int)')
     yield 'unlisten', simple('unlisten *; select pg_advisory_unlock_all()')
 
 

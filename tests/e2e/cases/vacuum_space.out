@@ -1,0 +1,286 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create table vs(id int primary key, k int, v text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+create index vs_k on vs(k);
+--
+tag: CREATE INDEX
+
+=== #3 (line 4)
+create index vs_low on vs(lower(left(v, 70)));
+--
+tag: CREATE INDEX
+
+=== #4 (line 5)
+create index vs_part on vs(k) where k < 5;
+--
+tag: CREATE INDEX
+
+=== #5 (line 6)
+create index vs_hash on vs using hash (k);
+--
+tag: CREATE INDEX
+
+=== #6 (line 7)
+insert into vs select g, g % 100, repeat('x', 60) from generate_series(1, 5000) g;
+--
+tag: INSERT 0 5000
+
+=== #7 (line 8)
+insert into vs values (100001, 7, repeat('long', 8000)), (100002, null, null);
+--
+tag: INSERT 0 2
+
+=== #8 (line 9)
+create table vs_size as select 'full' as at, pg_relation_size('vs') as heap, pg_relation_size('vs_pkey') as pkey,
+  pg_relation_size('vs_k') as k;
+--
+tag: SELECT 1
+
+=== #9 (line 11)
+delete from vs where id % 10 <> 0 and id <= 5000;
+--
+tag: DELETE 4500
+
+=== #10 (line 12)
+vacuum vs;
+--
+tag: VACUUM
+
+=== #11 (line 13)
+insert into vs select g, g % 100, repeat('y', 60) from generate_series(5001, 9500) g;
+--
+tag: INSERT 0 4500
+
+=== #12 (line 14)
+select count(*), sum(id), sum(length(v)) from vs;
+--
+columns: count (int8 20) | sum (int8 20) | sum (int8 20)
+row: 5002 | 34079753 | 332000
+tag: SELECT 1
+
+=== #13 (line 16)
+select pg_relation_size('vs') < heap * 3 / 2 from vs_size;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #14 (line 17)
+delete from vs where id % 10 <> 0 and id <= 9500;
+--
+tag: DELETE 4050
+
+=== #15 (line 18)
+create table vs_rows as select id, xmin::text as made, md5(v) as sum from vs;
+--
+tag: SELECT 952
+
+=== #16 (line 19)
+vacuum full vs;
+--
+tag: VACUUM
+
+=== #17 (line 20)
+select pg_relation_size('vs') < heap / 2, pg_relation_size('vs_pkey') < pkey / 2,
+  pg_relation_size('vs_k') < k / 2 from vs_size;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t
+tag: SELECT 1
+
+=== #18 (line 23)
+select count(*) from vs;
+--
+columns: count (int8 20)
+row: 952
+tag: SELECT 1
+
+=== #19 (line 24)
+select count(*) from vs join vs_rows r on r.id = vs.id and r.made = vs.xmin::text and r.sum is not distinct from md5(vs.v);
+--
+columns: count (int8 20)
+row: 952
+tag: SELECT 1
+
+=== #20 (line 25)
+set enable_seqscan = off;
+--
+tag: SET
+
+=== #21 (line 26)
+select count(*) from vs where id = 9500;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #22 (line 27)
+select count(*) from vs where k = 7;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #23 (line 28)
+select id from vs where k = 0 and id < 200 order by id;
+--
+columns: id (int4 23)
+row: 100
+tag: SELECT 1
+
+=== #24 (line 29)
+select count(*) from vs where lower(left(v, 70)) = repeat('y', 60);
+--
+columns: count (int8 20)
+row: 450
+tag: SELECT 1
+
+=== #25 (line 30)
+select count(*) from vs where k < 5;
+--
+columns: count (int8 20)
+row: 95
+tag: SELECT 1
+
+=== #26 (line 31)
+select length(v) from vs where id = 100001;
+--
+columns: length (int4 23)
+row: 32000
+tag: SELECT 1
+
+=== #27 (line 32)
+select id from vs where k is null;
+--
+columns: id (int4 23)
+row: 100002
+tag: SELECT 1
+
+=== #28 (line 33)
+reset enable_seqscan;
+--
+tag: RESET
+
+=== #29 (line 35)
+-- expect: ERROR 23505
+insert into vs values (100002, 1, 'again');
+--
+ERROR 23505 (M1 deviation: only the SQLSTATE is checked)
+
+=== #30 (line 36)
+update vs set k = k + 1;
+--
+tag: UPDATE 952
+
+=== #31 (line 37)
+select count(*), sum(k) from vs;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 952 | 43708
+tag: SELECT 1
+
+=== #32 (line 38)
+vacuum (full, analyze) vs;
+--
+tag: VACUUM
+
+=== #33 (line 39)
+vacuum (full) vs, vs_rows;
+--
+tag: VACUUM
+
+=== #34 (line 40)
+select count(*), sum(k) from vs;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 952 | 43708
+tag: SELECT 1
+
+=== #35 (line 41)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #36 (line 43)
+-- expect: ERROR 25001
+vacuum full vs;
+--
+ERROR 25001 (M1 deviation: only the SQLSTATE is checked)
+
+=== #37 (line 44)
+rollback;
+--
+tag: ROLLBACK
+
+=== #38 (line 46)
+-- multi
+select 1; vacuum full vs;
+-- end
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+ERROR 25001 VACUUM cannot run inside a transaction block
+
+=== #39 (line 48)
+delete from vs;
+--
+tag: DELETE 952
+
+=== #40 (line 49)
+vacuum full vs;
+--
+tag: VACUUM
+
+=== #41 (line 50)
+select count(*), pg_relation_size('vs') from vs;
+--
+columns: count (int8 20) | pg_relation_size (int8 20)
+row: 0 | 0
+tag: SELECT 1
+
+=== #42 (line 51)
+insert into vs values (1, 1, 'one');
+--
+tag: INSERT 0 1
+
+=== #43 (line 52)
+select * from vs;
+--
+columns: id (int4 23) | k (int4 23) | v (text 25)
+row: 1 | 1 | one
+tag: SELECT 1
+
+=== #44 (line 53)
+create materialized view vs_view as select * from vs;
+--
+tag: SELECT 1
+
+=== #45 (line 54)
+vacuum full vs_view;
+--
+tag: VACUUM
+
+=== #46 (line 55)
+select * from vs_view;
+--
+columns: id (int4 23) | k (int4 23) | v (text 25)
+row: 1 | 1 | one
+tag: SELECT 1
+
+=== #47 (line 56)
+drop materialized view vs_view;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #48 (line 57)
+drop table vs, vs_rows, vs_size;
+--
+tag: DROP TABLE

@@ -171,7 +171,7 @@ impl Engine {
         let mut child = self.callee(stack);
         *child.batch.get_mut() = self.batch.get_mut().take();
         let mut frame = Frame { parent: self, turn };
-        let result = child.invoke_inner(id, values, types, Vec::new(), Some(&mut frame), guard);
+        let result = child.invoke_inner(id, values, types, Vec::new(), Some(&mut frame), guard, Vec::new());
         if result.is_ok() { self.take_frame(&mut child); } else { *self.batch.get_mut() = child.batch.get_mut().take(); }
         result
     }

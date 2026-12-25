@@ -47,6 +47,8 @@ pub(super) fn row_kind(parts: &[(Function,usize)]) -> join::RowKind {
 /// `definitions` are the names and types of the FROM item's column definition list.
 pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, definitions: &[(sql::Ident,sql::TypeName)])
     -> Result<(Function,Vec<join::Slot>),SqlError> {
+    let rewritten = crate::builtin_names::rewritten(Some(db),expr)?;
+    let expr = rewritten.as_ref().unwrap_or(expr);
     let system;
     let (name,args) = match &expr.kind {
         ExprKind::Function { name,args,star:false,distinct:false,builtin } => { system = *builtin; (name,args) }
@@ -65,7 +67,8 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, de
         }
         return record_function(db,&mut b,name,values,definitions,alias,expr.position);
     }
-    if let Some((first,_)) = definitions.first() {
+    let user = db.user_call(name,&values,system)?;
+    if let Some((first,_)) = definitions.first().filter(|_| !user) {
         let message = if matches!(name.as_str(),"json_each" | "jsonb_each" | "json_each_text" | "jsonb_each_text") {
             "a column definition list is redundant for a function with OUT parameters"
         } else { "a column definition list is only allowed for functions returning \"record\"" };
@@ -75,11 +78,9 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, de
         | "jsonb_populate_recordset") && matches!(values.len(),2 | 3) {
         return record_function(db,&mut b,name,values,definitions,alias,expr.position);
     }
-    if db.user_call(name,&values,system)? {
+    if user {
         let call = db.bind_user(&mut b,name,args,values,expr.position,false)?;
-        let columns = db.function_columns(&call,alias)?;
-        let record = db.function_record(&call);
-        return Ok((Function { record,..Function::user(call,expr.position) },columns));
+        return db.user_item(call,definitions,alias,expr.position);
     }
     if args.iter().any(|a| crate::call_names::label(a).is_some()) {
         let types: Vec<String> = values.iter().map(|b| b.ty.name().to_string()).collect();
@@ -108,10 +109,7 @@ fn record_function(db: &Engine,b: &mut Binder,name: &str,values: Vec<Bound>,defi
         db.row_columns(base.oid()).filter(|_| matches!(base,Type::Named(_))).ok_or_else(||
             SqlError::new("42804",format!("first argument of {} must be a row type",name)))?
     } else {
-        definitions.iter().map(|(id,ty)| {
-            let (ty,modifier,domain) = db.expression_type(ty)?;
-            Ok(rows::Field { name: id.name.clone(),ty,modifier,domain })
-        }).collect::<Result<Vec<_>,SqlError>>()?
+        db.definition_fields(definitions)?
     };
     let json = if name.starts_with("jsonb") { Type::Jsonb } else { Type::Json };
     let mut args = Vec::new();
@@ -122,9 +120,7 @@ fn record_function(db: &Engine,b: &mut Binder,name: &str,values: Vec<Bound>,defi
             _ => b.coerce_implicit(a,json)?,
         });
     }
-    let columns = record.iter().map(|f| join::Slot { wire: crate::builtin_domains::column_wire(f.domain,f.ty), name: f.name.clone(), table: alias.to_string(), ty: f.ty,
-        typmod: f.modifier.and_then(|n| i32::try_from(n).ok()).and_then(|n| n.checked_add(4)).unwrap_or(-1), origin: None,
-    }).collect();
+    let columns = crate::record_call::slots(&record,alias);
     Ok((Function { pos,name: name.to_string(),args,user:None,record,table:None },columns))
 }
 
@@ -243,12 +239,21 @@ impl Function {
 
     pub fn rows(&self, engine: &Execution, outer: &[Value], finished: &[Value]) -> Result<Vec<Row>,SqlError> {
         if let Some(call) = &self.user {
-            let rows = engine.engine.function_rows(engine,call,outer,finished)?;
+            let db = engine.engine;
+            let expected = db.expected_columns(call,&self.record);
+            let mut rows = db.function_rows_of(engine,call,outer,finished,expected)?;
             if self.record.is_empty() { return Ok(rows); }
+            // A function that gives one row gives a NULL one for no result.
+            if rows.is_empty() && !db.returns_set(call) { rows.push(Vec::new()); }
             // A composite result becomes a column for each field.
-            return Ok(rows.into_iter().map(|row| match row.into_iter().next() {
-                Some(Value::Record(_,parts,_)) => parts.into_iter().map(|p| p.1).collect(),
-                _ => vec![Value::Null;self.record.len()],
+            let width = self.record.len();
+            return Ok(rows.into_iter().map(|row| {
+                let mut row: Row = match row.into_iter().next() {
+                    Some(Value::Record(_,parts,_)) => parts.into_iter().map(|p| p.1).collect(),
+                    _ => Vec::new(),
+                };
+                row.resize(width,Value::Null);
+                row
             }).collect());
         }
         if let Some(table) = &self.table {

@@ -1,7 +1,8 @@
 //! `VACUUM` and `ANALYZE`: option rules, target expansion, permission
 //! warnings, sampling and the durable statistics records (see statistics.rs).
-//! There is no physical reclaim to do, so VACUUM only keeps the bookkeeping
-//! PostgreSQL exposes (`last_vacuum`, `vacuum_count`, `reltuples`, ...).
+//! VACUUM learns the free space of a table's pages and keeps the bookkeeping
+//! PostgreSQL exposes (`last_vacuum`, `vacuum_count`, `reltuples`, ...);
+//! VACUUM FULL has the store write the table and its indexes again.
 use super::*;
 use statistics::analyze::{self, Params};
 use statistics::{ColumnStat, RelationStat, Slot};
@@ -205,7 +206,7 @@ impl Engine {
     pub(super) fn maintenance(&mut self, vacuum: bool, spec: &Maintain) -> Result<QueryResult, SqlError> {
         let p = plan(vacuum, spec)?;
         let what = if vacuum { "VACUUM" } else { "ANALYZE" };
-        if vacuum && self.explicit {
+        if vacuum && (self.explicit || self.implicit_block) {
             return Err(SqlError::new("25001", "VACUUM cannot run inside a transaction block".to_string()));
         }
         if vacuum && !spec.targets.is_empty() && !p.analyze && spec.targets.iter().any(|t| !t.1.is_empty()) {
@@ -276,6 +277,7 @@ impl Engine {
             if p.analyze { notices.push(Notice { severity: "INFO", error: SqlError::new("00000", format!("analyzing \"{}\"", display)) }); }
             if p.vacuum { notices.push(Notice { severity: "INFO", error: SqlError::new("00000", format!("vacuuming \"{}.{}\"", self.settings.database, display)) }); }
         }
+        if p.vacuum { self.reclaim(p.full, &target.key)?; }
         // One pass: count every row and keep a reservoir of the picked columns.
         let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ u64::from(relid));
         let mut total = 0usize;
@@ -359,6 +361,27 @@ impl Engine {
         Arc::make_mut(&mut self.stats_mut(relid).relations).insert(relid, Arc::new(rel));
         if p.analyze { self.analyze_extended(relid)?; }
         Ok(notices)
+    }
+
+    /// The physical part of VACUUM; see docs/store.md "VACUUM".
+    fn reclaim(&mut self, full: bool, key: &str) -> Result<(), SqlError> {
+        let Some(table) = self.tables.get(key) else { return Ok(()) };
+        let relid = table.oid;
+        let indexes: Vec<(u32, btree::Spec)> = table.indexes.iter().map(|x| (x.oid, x.spec.clone())).collect();
+        // Rows move. Publishing this as a definition change makes a
+        // transaction that keeps an older snapshot fail rather than write
+        // at an old address.
+        self.changed_catalog |= full;
+        // Field by field, so the check can run while the transaction writes.
+        let (settings, cancel) = (&self.settings, &self.cancel);
+        let check = || {
+            if settings.expired()? {
+                return Err(SqlError::new("57014", "canceling statement due to statement timeout".to_string()));
+            }
+            params::check_cancel(cancel.as_deref())
+        };
+        let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
+        if full { tx.rewrite_relation(relid, &indexes, check) } else { tx.survey_relation(relid, check) }
     }
 
     pub(super) fn tx_mut(&mut self) -> Result<&mut Txn, SqlError> {

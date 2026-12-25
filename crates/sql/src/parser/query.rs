@@ -64,6 +64,7 @@ impl<'a> Parser<'a> {
         let lateral = !dml && self.eat_kw("lateral");
         let rows = !dml && self.is_kw("rows") && self.is_kw_n(1,"from");
         let mut rows_from = Vec::new();
+        let mut item_columns = Vec::new();
         if rows { self.bump(); self.bump(); self.expect(&TokenKind::LParen)?; }
         let position = self.start();
         let derived = if !dml && self.eat(&TokenKind::LParen) { Some(self.subquery()?) } else { None };
@@ -97,12 +98,14 @@ impl<'a> Parser<'a> {
             }, position)?;
             if name.schema.as_deref() == Some("pg_catalog") { super::expr::written_builtin(&mut call); }
             if rows {
+                item_columns.push(self.item_definitions()?);
                 while self.eat(&TokenKind::Comma) {
                     let f = self.qualified_name()?;
                     rows_from.push(self.function_call(match &f.schema {
                         Some(s) if s != "pg_catalog" => format!("{}\0{}",s,f.name),
                         _ => f.name,
                     },f.position)?);
+                    item_columns.push(self.item_definitions()?);
                 }
                 self.expect(&TokenKind::RParen)?;
             }
@@ -110,9 +113,14 @@ impl<'a> Parser<'a> {
             if ord { self.expect_kw("ordinality")?; }
             Some((call, ord))
         } else { None };
-        let alias = self.table_alias(dml)?;
+        // `f() AS (a int)` names no alias.
+        let unnamed = function.is_some() && self.is_kw("as") && self.peek_n(1).kind == TokenKind::LParen;
+        if unnamed { self.bump(); }
+        let alias = if unnamed { None } else { self.table_alias(dml)? };
         let mut column_types = Vec::new();
-        let columns = if !dml && alias.is_some() && self.is(&TokenKind::LParen) {
+        let columns = if unnamed {
+            self.column_definitions(&mut column_types)?
+        } else if !dml && alias.is_some() && self.is(&TokenKind::LParen) {
             if function.is_some() && self.typed_columns() {
                 self.column_definitions(&mut column_types)?
             } else {
@@ -125,7 +133,8 @@ impl<'a> Parser<'a> {
         let sample = if !dml && derived.is_none() && function.is_none() && self.eat_kw("tablesample") {
             Some(Box::new(self.sample()?))
         } else { None };
-        Ok(TableRef { sample, lateral, rows_from, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new(), only, nested: None })
+        if item_columns.iter().all(Vec::is_empty) { item_columns.clear(); }
+        Ok(TableRef { sample, lateral, rows_from, item_columns, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new(), only, nested: None })
     }
 
     /// What follows `TABLESAMPLE`.
@@ -158,6 +167,14 @@ impl<'a> Parser<'a> {
             }
             _ => None,
         })
+    }
+
+    /// The `AS (a int, ...)` of one function inside `ROWS FROM(...)`.
+    fn item_definitions(&mut self) -> Result<Vec<(Ident, TypeName)>, SqlError> {
+        if !self.eat_kw("as") { return Ok(Vec::new()); }
+        let mut types = Vec::new();
+        let names = self.column_definitions(&mut types)?;
+        Ok(names.into_iter().zip(types).collect())
     }
 
     /// Whether the list at `(` gives types: `(a int, ...)` rather than `(a, ...)`.
@@ -238,7 +255,7 @@ impl<'a> Parser<'a> {
 
     fn unnamed(position: usize) -> TableRef {
         TableRef { sample: None, lateral: false, rows_from: Vec::new(), function: None, derived: None, name: QualifiedName { schema: None, name: String::new(), position },
-            alias: None, columns: Vec::new(), column_types: Vec::new(), system_columns: 0, known: Vec::new(), only: false, nested: None }
+            alias: None, columns: Vec::new(), column_types: Vec::new(), item_columns: Vec::new(), system_columns: 0, known: Vec::new(), only: false, nested: None }
     }
 
     fn joins(&mut self, item: &mut FromItem) -> Result<(), SqlError> {
@@ -387,7 +404,7 @@ impl<'a> Parser<'a> {
             return Ok(Select {
                 items: vec![SelectItem::Wildcard { position }],
                 from: vec![FromItem {
-                    first: TableRef { sample: None, column_types:Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None,
+                    first: TableRef { sample: None, column_types:Vec::new(), item_columns: Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None,
                         columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only, nested: None },
                     joins: Vec::new(),
                 }],

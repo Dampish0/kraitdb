@@ -100,6 +100,27 @@ PostgreSQL inlines simple SQL functions before it checks that; here the
 declared volatility decides. Exclusion constraints can't call user functions
 (0A000).
 
+## Functions that return record
+
+A function declared `RETURNS [SETOF] record` without OUT parameters is called
+in `FROM` with a column definition list, `f() AS t(a int, b text)`, or with one
+list for each function inside `ROWS FROM(...)`. In an expression its value is
+an anonymous record.
+
+* A SQL function's separate result columns convert to the listed types as in an
+  assignment (42P13 if they can't). A single composite value is the row and must
+  have exactly the listed types (42804).
+* PL/pgSQL converts nothing: `RETURN`, `RETURN NEXT` and `RETURN QUERY` must give
+  exactly the listed count and types (42804 with PostgreSQL's DETAIL). A value
+  that a listed type modifier or domain would change or refuse counts as a
+  mismatch; PostgreSQL compares the declared modifiers and domains themselves.
+
+## Attribute and function notation
+
+`t.f` and `(row).f` call `f(row)` when the row has no column `f`, and `f(t)`
+reads the column `f` when no function `f` takes the row. A column wins over a
+function in the first form and a function over a column in the second.
+
 ## Procedural language
 
 * DECLARE with defaults, CONSTANT, NOT NULL, table.column%TYPE,
@@ -303,13 +324,11 @@ serialized path (0A000).
 
 * LEAKPROOF, PARALLEL, COST and ROWS are recorded and have no effect on
   plans. STRICT skips execution on null inputs.
-* Not supported: `RETURNS SETOF record` called with a column definition list,
-  named notation for built-in functions, and the field
-  names of a multi-OUT row that has passed through a subquery (42809).
+* Not supported: the field names of a multi-OUT row or of a `record` result
+  that has passed through a subquery (42809).
 * No `login` event triggers.
 * A record variable's pg_typeof is `record`. `VALUES (NEW.*)` expands, with
-  the fields' names where PostgreSQL has `column1`, and `t.f` doesn't call
-  `f(t)`. No lateral table functions or full
+  the fields' names where PostgreSQL has `column1`. No lateral table functions or full
   set-returning target-list expansion.
   A single scalar SETOF target expands its rows. Use FROM for tables.
 * Validation of embedded SQL can be deferred until execution. Error

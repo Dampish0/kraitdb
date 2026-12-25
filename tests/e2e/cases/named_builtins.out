@@ -1,0 +1,339 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop schema if exists named_builtins cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+create schema named_builtins;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+set search_path to named_builtins;
+--
+tag: SET
+
+=== #4 (line 6)
+set timezone to 'UTC';
+--
+tag: SET
+
+=== #5 (line 7)
+select make_interval(days => 1);
+--
+columns: make_interval (? 1186)
+row: 1 day
+tag: SELECT 1
+
+=== #6 (line 8)
+select make_interval(secs => 1.5, years => 2);
+--
+columns: make_interval (? 1186)
+row: 2 years 00:00:01.5
+tag: SELECT 1
+
+=== #7 (line 9)
+select make_interval(1, days => 3);
+--
+columns: make_interval (? 1186)
+row: 1 year 3 days
+tag: SELECT 1
+
+=== #8 (line 10)
+select make_interval(years => 1, months => 2, weeks => 3, days => 4, hours => 5, mins => 6, secs => 7);
+--
+columns: make_interval (? 1186)
+row: 1 year 2 mons 25 days 05:06:07
+tag: SELECT 1
+
+=== #9 (line 11)
+select make_interval(mins := 5);
+--
+columns: make_interval (? 1186)
+row: 00:05:00
+tag: SELECT 1
+
+=== #10 (line 12)
+select make_interval(day => 1);
+--
+ERROR 42883 function make_interval(day => integer) does not exist [position 8]
+
+=== #11 (line 13)
+select make_interval(days => 'x'::text);
+--
+ERROR 42883 function make_interval(days => text) does not exist [position 8]
+
+=== #12 (line 14)
+select make_interval(days => 1, days => 2);
+--
+ERROR 42601 argument name "days" used more than once [position 33]
+
+=== #13 (line 15)
+select make_interval(days => 1, 2);
+--
+ERROR 42601 positional argument cannot follow named argument [position 33]
+
+=== #14 (line 16)
+select make_interval(1, years => 2);
+--
+ERROR 42883 function make_interval(integer, years => integer) does not exist [position 8]
+
+=== #15 (line 17)
+select make_date(day => 3, year => 2024, month => 2);
+--
+columns: make_date (date 1082)
+row: 2024-02-03
+tag: SELECT 1
+
+=== #16 (line 18)
+select make_date(year => 2024, month => 2);
+--
+ERROR 42883 function make_date(year => integer, month => integer) does not exist [position 8]
+
+=== #17 (line 19)
+select make_time(min => 2, hour => 1, sec => 3.5);
+--
+columns: make_time (time 1083)
+row: 01:02:03.5
+tag: SELECT 1
+
+=== #18 (line 20)
+select make_timestamp(year => 2024, month => 1, mday => 2, hour => 3, min => 4, sec => 5);
+--
+columns: make_timestamp (timestamp 1114)
+row: 2024-01-02 03:04:05
+tag: SELECT 1
+
+=== #19 (line 21)
+select make_timestamptz(2024, 1, 2, 3, 4, 5, timezone => '+02');
+--
+columns: make_timestamptz (timestamptz 1184)
+row: 2024-01-02 01:04:05+00
+tag: SELECT 1
+
+=== #20 (line 22)
+select make_timestamptz(year => 2024, month => 1, mday => 2, hour => 3, min => 4, sec => 5);
+--
+columns: make_timestamptz (timestamptz 1184)
+row: 2024-01-02 03:04:05+00
+tag: SELECT 1
+
+=== #21 (line 23)
+select jsonb_set('{"a":1}', path => '{b}', replacement => '2');
+--
+columns: jsonb_set (? 3802)
+row: "{\"a\": 1, \"b\": 2}"
+tag: SELECT 1
+
+=== #22 (line 24)
+select jsonb_set(jsonb_in => '{"a":1}', path => '{b}', replacement => '2', create_if_missing => false);
+--
+columns: jsonb_set (? 3802)
+row: "{\"a\": 1}"
+tag: SELECT 1
+
+=== #23 (line 25)
+select jsonb_insert('[1,2]', '{0}', insert_after => true, replacement => '9');
+--
+columns: jsonb_insert (? 3802)
+row: [1, 9, 2]
+tag: SELECT 1
+
+=== #24 (line 26)
+select jsonb_set_lax('{"a":1}', '{a}', replacement => null, null_value_treatment => 'delete_key');
+--
+columns: jsonb_set_lax (? 3802)
+row: {}
+tag: SELECT 1
+
+=== #25 (line 27)
+select jsonb_set_lax('{"a":1}', '{a}', null, create_if_missing => true);
+--
+columns: jsonb_set_lax (? 3802)
+row: "{\"a\": null}"
+tag: SELECT 1
+
+=== #26 (line 28)
+select jsonb_path_query('{"a":[1,2,3]}', path => '$.a[*] ? (@ > $m)', vars => '{"m":1}');
+--
+columns: jsonb_path_query (? 3802)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #27 (line 29)
+select jsonb_path_exists('{"a":1}', '$.a', silent => true);
+--
+columns: jsonb_path_exists (bool 16)
+row: t
+tag: SELECT 1
+
+=== #28 (line 30)
+select jsonb_path_query_first(target => '{"a":1}', path => '$.a');
+--
+columns: jsonb_path_query_first (? 3802)
+row: 1
+tag: SELECT 1
+
+=== #29 (line 31)
+select jsonb_path_query_array('[1,2]', '$[*]', silent => false);
+--
+columns: jsonb_path_query_array (? 3802)
+row: [1, 2]
+tag: SELECT 1
+
+=== #30 (line 32)
+select * from jsonb_array_elements(from_json => '[1,2]');
+--
+columns: value (? 3802)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #31 (line 33)
+select * from jsonb_each(from_json => '{"a":1}');
+--
+columns: key (text 25) | value (? 3802)
+row: a | 1
+tag: SELECT 1
+
+=== #32 (line 34)
+select parse_ident('a.b', strict => false);
+--
+columns: parse_ident (? 1009)
+row: {a,b}
+tag: SELECT 1
+
+=== #33 (line 35)
+select parse_ident(str => '"X".y');
+--
+columns: parse_ident (? 1009)
+row: {X,y}
+tag: SELECT 1
+
+=== #34 (line 36)
+select jsonb_set(path => '{a}', '{}', '1');
+--
+ERROR 42601 positional argument cannot follow named argument [position 33]
+
+=== #35 (line 37)
+select jsonb_set('{}', nope => 1);
+--
+ERROR 42883 function jsonb_set(unknown, nope => integer) does not exist [position 8]
+
+=== #36 (line 38)
+select regexp_replace('abc', pattern => 'b', replacement => 'x');
+--
+ERROR 42883 function regexp_replace(unknown, pattern => unknown, replacement => unknown) does not exist [position 8]
+
+=== #37 (line 39)
+select abs(x => 1);
+--
+ERROR 42883 function abs(x => integer) does not exist [position 8]
+
+=== #38 (line 40)
+create function make_interval(days text) returns text language sql as 'select ''mine '' || days';
+--
+tag: CREATE FUNCTION
+
+=== #39 (line 41)
+select make_interval(days => 'a'::text);
+--
+columns: make_interval (text 25)
+row: mine a
+tag: SELECT 1
+
+=== #40 (line 42)
+select pg_catalog.make_interval(days => 2);
+--
+columns: make_interval (? 1186)
+row: 2 days
+tag: SELECT 1
+
+=== #41 (line 43)
+drop function make_interval(text);
+--
+tag: DROP FUNCTION
+
+=== #42 (line 44)
+create view v as select make_interval(days => 1) as a, jsonb_set('{}'::jsonb, replacement => '1'::jsonb, path => '{a}'::text[]) as b;
+--
+tag: CREATE VIEW
+
+=== #43 (line 45)
+select * from v;
+--
+columns: a (? 1186) | b (? 3802)
+row: 1 day | "{\"a\": 1}"
+tag: SELECT 1
+
+=== #44 (line 46)
+select pg_get_viewdef('v', true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT make_interval(days => 1) AS a,\n    jsonb_set('{}'::jsonb, replacement => '1'::jsonb, path => '{a}'::text[]) AS b;"
+tag: SELECT 1
+
+=== #45 (line 47)
+create table t(d interval default make_interval(days => 2), x int);
+--
+tag: CREATE TABLE
+
+=== #46 (line 48)
+insert into t(x) values (1);
+--
+tag: INSERT 0 1
+
+=== #47 (line 49)
+select * from t;
+--
+columns: d (? 1186) | x (int4 23)
+row: 2 days | 1
+tag: SELECT 1
+
+=== #48 (line 50)
+prepare q(int) as select make_interval(days => $1);
+--
+tag: PREPARE
+
+=== #49 (line 51)
+execute q(3);
+--
+columns: make_interval (? 1186)
+row: 3 days
+tag: SELECT 1
+
+=== #50 (line 52)
+select proname, pronargs, pronargdefaults, proargnames from pg_proc where oid in (1268,3846,3847,3960,3305,5054,3306,3962,1689) order by oid;
+--
+columns: proname (name 19) | pronargs (int2 21) | pronargdefaults (int2 21) | proargnames (? 1009)
+row: parse_ident | 2 | 1 | {str,strict}
+row: aclexplode | 1 | 0 | {acl,grantor,grantee,privilege_type,is_grantable}
+row: jsonb_set | 4 | 1 | {jsonb_in,path,replacement,create_if_missing}
+row: jsonb_pretty | 1 | 0 | NULL
+row: make_date | 3 | 0 | {year,month,day}
+row: make_time | 3 | 0 | {hour,min,sec}
+row: json_populate_record | 3 | 1 | {base,from_json,use_json_as_text}
+row: jsonb_set_lax | 5 | 2 | {jsonb_in,path,replacement,create_if_missing,null_value_treatment}
+tag: SELECT 8
+
+=== #51 (line 53)
+select proname, pronargs, pronargdefaults, proargnames, proargmodes, proallargtypes from pg_proc where proname in ('make_interval','jsonb_path_query','jsonb_array_elements','jsonb_each','aclexplode') order by proname, oid;
+--
+columns: proname (name 19) | pronargs (int2 21) | pronargdefaults (int2 21) | proargnames (? 1009) | proargmodes (? 1002) | proallargtypes (? 1028)
+row: aclexplode | 1 | 0 | {acl,grantor,grantee,privilege_type,is_grantable} | {i,o,o,o,o} | {1034,26,26,25,16}
+row: jsonb_array_elements | 1 | 0 | {from_json,value} | {i,o} | {3802,3802}
+row: jsonb_each | 1 | 0 | {from_json,key,value} | {i,o,o} | {3802,25,3802}
+row: jsonb_path_query | 4 | 2 | {target,path,vars,silent} | NULL | NULL
+row: make_interval | 7 | 7 | {years,months,weeks,days,hours,mins,secs} | NULL | NULL
+tag: SELECT 5
+
+=== #52 (line 55)
+-- setup
+drop schema named_builtins cascade;
+--
+(setup: output not checked)

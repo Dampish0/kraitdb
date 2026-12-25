@@ -1,6 +1,6 @@
 -- btree_gin: GIN over scalar columns. Every class, then columns of other classes beside them.
 -- setup
-DROP TABLE IF EXISTS bg_bit, bg_bool, bg_bpchar, bg_bytea, bg_cidr, bg_date, bg_enum, bg_float4, bg_float8, bg_inet, bg_int2, bg_int4, bg_int8, bg_interval, bg_macaddr, bg_macaddr8, bg_money, bg_numeric, bg_text, bg_time, bg_timestamp, bg_timestamptz, bg_timetz, bg_uuid, bg_varbit, bg_varchar, bg_m, bg_c;
+DROP TABLE IF EXISTS bg_o, bg_bit, bg_bool, bg_bpchar, bg_bytea, bg_cidr, bg_date, bg_enum, bg_float4, bg_float8, bg_inet, bg_int2, bg_int4, bg_int8, bg_interval, bg_macaddr, bg_macaddr8, bg_money, bg_numeric, bg_text, bg_time, bg_timestamp, bg_timestamptz, bg_timetz, bg_uuid, bg_varbit, bg_varchar, bg_m, bg_c;
 -- setup
 DROP EXTENSION IF EXISTS btree_gin;
 -- setup
@@ -936,6 +936,34 @@ SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v < 'ok';
 SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v < 'meh';
 SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v > 'ok';
 SELECT string_agg(id::text, ',' ORDER BY id) FROM bg_enum WHERE v > 'meh';
+-- name, oid and "char"
+SELECT c.opcname, f.opfname, c.opcintype, c.opcdefault, c.opckeytype FROM pg_opclass c JOIN pg_opfamily f ON f.oid = c.opcfamily WHERE c.opcmethod = 2742 AND c.opcname IN ('name_ops','oid_ops','char_ops') ORDER BY 1;
+SELECT c.opcname, a.amopstrategy, a.amopopr, a.amoplefttype, a.amoprighttype FROM pg_opclass c JOIN pg_amop a ON a.amopfamily = c.opcfamily WHERE c.opcmethod = 2742 AND c.opcname IN ('name_ops','oid_ops','char_ops') ORDER BY 1, 2;
+CREATE TABLE bg_o (id int, o oid, n name, r regclass, t text, i int8);
+INSERT INTO bg_o VALUES (1,1,'a','pg_class','a',1), (2,2,'b','pg_type','b',2), (3,4294967295,'c',NULL,'c',3), (4,NULL,NULL,NULL,NULL,NULL);
+CREATE INDEX bg_o_o ON bg_o USING gin (o);
+CREATE INDEX bg_o_n ON bg_o USING gin (n);
+CREATE INDEX bg_o_r ON bg_o USING gin (r);
+CREATE INDEX bg_o_both ON bg_o USING gin (o oid_ops, n name_ops);
+SELECT pg_get_indexdef('bg_o_o'::regclass), pg_get_indexdef('bg_o_n'::regclass), pg_get_indexdef('bg_o_r'::regclass), pg_get_indexdef('bg_o_both'::regclass);
+SELECT id FROM bg_o WHERE o = 2;
+SELECT id FROM bg_o WHERE o > 1 ORDER BY id;
+SELECT id FROM bg_o WHERE n = 'b';
+SELECT id FROM bg_o WHERE n <= 'b' ORDER BY id;
+SELECT id FROM bg_o WHERE r = 'pg_type'::regclass;
+SELECT id FROM bg_o WHERE o = 4294967295 AND n = 'c';
+CREATE INDEX ON bg_o USING gin (t name_ops);
+CREATE INDEX ON bg_o USING gin (n text_ops);
+CREATE INDEX ON bg_o USING gin (i oid_ops);
+CREATE INDEX ON bg_o USING gin (o int8_ops);
+CREATE INDEX ON bg_o USING gin (t char_ops);
+ALTER TABLE bg_o ADD COLUMN extra int;
+ALTER TABLE bg_o ALTER COLUMN t TYPE varchar(10);
+SELECT pg_get_indexdef('bg_o_both'::regclass);
+ALTER TABLE bg_o ALTER COLUMN o TYPE bigint;
+SELECT pg_get_indexdef('bg_o_o'::regclass);
+SELECT id FROM bg_o WHERE o = 2;
+DROP TABLE bg_o;
 -- the extension is in use
 DROP EXTENSION btree_gin;
 DROP TABLE bg_bit, bg_bool, bg_bpchar, bg_bytea, bg_cidr, bg_date, bg_enum, bg_float4, bg_float8, bg_inet, bg_int2, bg_int4, bg_int8, bg_interval, bg_macaddr, bg_macaddr8, bg_money, bg_numeric, bg_text, bg_time, bg_timestamp, bg_timestamptz, bg_timetz, bg_uuid, bg_varbit, bg_varchar;

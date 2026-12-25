@@ -121,7 +121,7 @@ removes them.
 ## Object identifier types
 
 `oid`, `name`, `regclass`, `regtype`, `regproc`, `regprocedure`, `regrole`,
-`regnamespace`, `oid[]` and `name[]` (and the other arrays of these) work as
+`regnamespace`, `regcollation`, `oid[]` and `name[]` (and the other arrays of these) work as
 types of columns, function arguments and results, PL/pgSQL variables and
 casts:
 
@@ -133,6 +133,11 @@ and a `name` as `text`, while the column carries the type's own OID, which the
 wire, the catalogs and `pg_dump` show. Input follows PostgreSQL: `oid` text
 has 32 bits and a negative number wraps (22003 outside), a `name` is cut to
 63 bytes, and a `reg*` value is a name or a number (42P01, 42704, 42883).
+
+`CASE`, `COALESCE`, `GREATEST`, `LEAST`, `NULLIF`, `ARRAY[...]` and set
+operations that mix these with other types find their type as PostgreSQL's
+`select_common_type` does: `coalesce(o, 1)` is `oid`, `array[o, 1]` is
+`oid[]`, and mixed with a number that does not convert it is 42846 or 42804.
 `oid` orders unsigned.
 
 Because the value is a `bigint` or `text`, some things differ from PostgreSQL:

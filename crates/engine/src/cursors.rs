@@ -321,17 +321,21 @@ impl Engine {
         let mut text = self.text_rows(&columns, &values);
         let mut types: Vec<Type> = plan.targets.iter().map(|t| t.bound.ty).collect();
         let backward = s.locks.is_empty() && (is_values(s) || plan.backward());
-        let updatable = extra.map(|(tables, locked)| {
+        let updatable = extra.map(|(tables, locked)| -> Result<_, SqlError> {
             let width = columns.len().saturating_sub(tables.len().saturating_mul(2));
-            let rows = text.iter_mut().map(|r| {
+            let rows: Vec<Vec<(Option<String>, Option<String>)>> = text.iter_mut().map(|r| {
                 let hidden = r.split_off(width.min(r.len()));
                 hidden.chunks(2).map(|p| (p.first().cloned().flatten(), p.get(1).cloned().flatten())).collect()
             }).collect();
             for r in &mut values { r.truncate(width); }
             columns.truncate(width);
             types.truncate(width);
-            Arc::new(current_of::Updatable { tables, locked, rows })
-        });
+            let sources: std::collections::BTreeSet<u32> = rows.iter().flatten()
+                .filter_map(|(oid, _)| oid.as_ref()?.parse().ok()).collect();
+            let db = self.tx()?;
+            let files = sources.into_iter().map(|rel| (rel, db.relation_file(rel))).collect();
+            Ok(Arc::new(current_of::Updatable { tables, locked, rows, files }))
+        }).transpose()?;
         Ok((Answer { columns, types, values, text, updatable }, backward))
     }
 

@@ -43,8 +43,7 @@ Known differences: the physical layouts, hash codes, btree_gist OIDs
 (fixed, and fewer classes than PostgreSQL's 26), the absent GIN pending
 list, [BRIN, SP-GiST](indexes.md#brin) and geometric GiST indexes kept as
 B+trees, and `bloom`'s hashed pairs in place
-of signatures, and [btree_gin](indexes.md#btree_gin)'s missing `name`, `oid`
-and `"char"` classes. `ON
+of signatures. `ON
 CONFLICT DO NOTHING` does not arbitrate hash or GiST exclusion constraints:
 the insert raises `23P01` (`42704` with `ON CONSTRAINT`) where PostgreSQL
 skips the row.
@@ -81,11 +80,10 @@ Known differences, kept out of those files:
 |---|---|---|
 | Whole row of a table in an error message (`upper(t)`, `max(t)`, `t + 1`) | names the row type | says `record` |
 | `pg_typeof` of a `record` variable, or of a domain variable | the row type, the domain | `record`, the base type |
-| `t.f` for `f(t)` | accepted | 42703 |
+| `t.f` for a built-in function `f` other than `count`, `to_json`, `to_jsonb` and `row_to_json` | accepted | 42703 |
 | `ADD` or `DROP ATTRIBUTE` of a composite type that a column holds | changes the type | 0A000 |
 | `RENAME ATTRIBUTE` that a view uses | the view follows | 0A000 |
-| `RETURNS SETOF record` with a column definition list | accepted | refused |
-| Named notation for a built-in function (`make_interval(secs => 5)`) | accepted | 42883 |
+| A SQL function returning `record` whose columns don't match the call | 42P13 or 22001 with a `during startup` context, before its statements run | the same error without the context, after they ran (and are rolled back) |
 | `COMMENT ON` a language | accepted | 0A000 |
 | `lo_import`, `lo_export` of server files ([large objects](large_objects.md)) | accepted for a superuser | 0A000 |
 | Collations that don't compare bytes (`en_US`, ICU, nondeterministic) | accepted | 42704, or 0A000 for `CREATE COLLATION` ([settings](settings.md#collations)) |
@@ -98,7 +96,7 @@ Known differences, kept out of those files:
 | A constructor of a range type made by CREATE TYPE in a generated column, an index expression or predicate, or a domain's default or check | accepted | 42883 |
 | Dropping a `subtype_diff` function that a range type names | refused: 2BP01 | dropped; pg_range keeps no reference |
 | GiST and SP-GiST over the [geometric types](geometry.md) | bounding boxes, KNN ordering | read the whole column; `<->` order is a sort |
-| `UPDATE ... SET p[0] = 9`, one coordinate or corner of a geometric value | changes it | 0A000 |
+| `UPDATE ... SET b[1] = point` that puts a box's corners out of order | keeps them as assigned | stores the upper right one first |
 | `IS DISTINCT FROM`, `GREATEST`, `NULLIF` and array equality over geometric values | 42883 | accepted |
 | Ordered-set and hypothetical-set `CREATE AGGREGATE`, temporary aggregates and operators | accepted | 0A000 |
 | Built-in support function of an aggregate or operator outside the listed ones | accepted | 42883 |
@@ -112,14 +110,15 @@ Known differences, kept out of those files:
 | Columns and result types of a quoted SQL body | checked at CREATE | at the call |
 | `(SELECT ... FROM (SELECT ... WHERE a = outer.b) s)` | correlates | 42P01 |
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
-| `pg_get_viewdef` of a view with SQL/JSON aggregates, `row(t.*)`, a SEARCH or CYCLE clause, a VARIADIC argument or `make_interval(days => 1)` | prints the parsed query | prints the source text |
+| `pg_get_viewdef` of a view with SQL/JSON aggregates, `row(t.*)`, a SEARCH or CYCLE clause or a VARIADIC argument | prints the parsed query | prints the source text |
 | `AT TIME ZONE`, `TRIM` and `SUBSTRING ... FROM` in a stored CHECK, default or index expression, printed back | SQL syntax | the plain function call |
 | `'z'::"char"` | type `"char"` | bpchar |
 | `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
-| `CASE ... THEN NULL ELSE name_col END` | name | text |
+| `CASE ... THEN NULL ELSE name_col END` over a system catalog's column | name | text |
 | pg_attribute system columns (ctid, xmin, ...) | listed | absent (the columns themselves are readable) |
 | LATERAL inside a parenthesized join | sees the tables left of the whole join | sees those inside the parentheses |
 | More than 500 `UNION`s in a chain, 128 queries nested in each other, or nested expressions over 5,000 operators deep in total | accepted while its stack allows | 54001; a VALUES list has no such limit |
+| A select-list sub-query repeated through `GROUP BY`, `ORDER BY` or `WITH RECURSIVE`, nested until its copies hold more than 4,096 queries | accepted | 54001 |
 | `ALTER COLUMN TYPE` of a partitioned table's column that a foreign key references | changes both | 0A000 |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
 | tzdata | as built | host files under `--timezone-dir` |
@@ -143,7 +142,7 @@ Known differences, kept out of those files:
 | `ALTER TABLE ... SET ACCESS METHOD` | rewrites | not supported |
 | `SET c.j['k'] = ...`, a jsonb or hstore subscript inside a path or from `INSERT ... SELECT` | accepted | 0A000 |
 | Column default of an interval type, printed back | `'...'::interval day to second` | the text as written, `::interval` |
-| `oid`, `name` and `reg*` values ([how they are stored](objects.md#object-identifier-types)): arithmetic and `sum` on `oid`; a composite field of these types; a domain over them; `RAISE` of a `reg*` variable; the type of `CASE`, `COALESCE` or `ARRAY[…]` over them and a column of another type | `42883`; own type; own type and input rules; prints the name; mostly `oid` or `name` | accepted; `bigint` or `text`; `bigint` or `text`; prints the number; `bigint` or `text` |
+| `oid`, `name` and `reg*` values ([how they are stored](objects.md#object-identifier-types)): arithmetic and `sum` on `oid`; a composite field of these types; a domain over them; `RAISE` of a `reg*` variable | `42883`; own type; own type and input rules; prints the name | accepted; `bigint` or `text`; `bigint` or `text`; prints the number |
 | Row type of a relation as an array column (`orm_mv[]`) | accepted | 42704; the array type is only listed in `pg_type` |
 | A stored `pg_catalog.f(...)` call when a user function shadows `f` | stays built in | resolved by name again |
 | `char(n) ~ 'x$'` | matches against the padded value | strips the padding first (`LIKE` keeps it) |
@@ -209,8 +208,8 @@ concurrently with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolatio
 raising `40001` on write skew, phantom write skew, read-only anomalies
 and 3-transaction rw-cycles while reporting `SIReadLock` in `pg_locks`.
 
-The [isolation runner](../tests/isolation/run.py) matched all 5,836
-steps in 629 schedules recorded on PostgreSQL 17.11, including
+The [isolation runner](../tests/isolation/run.py) matched all 6,096
+steps in 655 schedules recorded on PostgreSQL 17.11, including
 sequences, MERGE against concurrent writers, upserts in both orders under RC and RR, 13 SERIALIZABLE/SSI
 schedules, transaction IDs and wait events. The admission test also
 drained 1,000 jobs exactly once across eight workers. The
@@ -267,6 +266,12 @@ SELECT INTO, unlogged tables, index maintenance, CLUSTER and the
 - CONCURRENTLY takes the ordinary locks. CLUSTER moves no rows and, with
   VERBOSE, sends no INFO. REINDEX SYSTEM does nothing, and REINDEX DATABASE
   skips tables the role does not own.
+- `VACUUM` finds the free room of a table's pages and shrinks no file: empty
+  pages at the end of a heap stay (PostgreSQL cuts them off), and index pages
+  that became empty are not reused. `VACUUM FULL` rewrites the table and its
+  indexes. Both hold off writers, and `VACUUM FULL` waits for every open
+  transaction of the database, not just those that used the table
+  ([space](statistics.md#analyze-and-vacuum)).
 - A parenthesized `(SELECT ... INTO t) UNION ...` is refused.
 - [EXPLAIN](explain.md) takes every option and format, but has no costs and
   counts rows only for the whole statement.

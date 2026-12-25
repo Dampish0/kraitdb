@@ -336,12 +336,14 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             }
             Ok(best)
         }
-        Kind::NullIf { test, value } => {
-            if as_bool(&eval(engine, test, row, aggregates)?) == Some(true) {
-                Ok(Value::Null)
-            } else {
-                eval(engine, value, row, aggregates)
-            }
+        Kind::Once { values, test } => crate::held::evaluate(engine, values, test, row, aggregates),
+        Kind::Held(i, _) => crate::held::value(engine, *i),
+        Kind::NullIf { value, other } => {
+            // PostgreSQL leaves out the other argument of a constant NULL.
+            if matches!(value.kind, Kind::Const(Value::Null)) { return Ok(Value::Null); }
+            let v = eval(engine, value, row, aggregates)?;
+            let same = compare(&v, &eval(engine, other, row, aggregates)?)?.map_or(false, |o| matches_order(CmpOp::Eq, o));
+            Ok(if same { Value::Null } else { v })
         }
         Kind::Func(func, args) => {
             let mut values = Vec::new();

@@ -1893,8 +1893,14 @@ const PROCS_3: &str = "3510|enum_lt|3500 3500|16|f|i|t|f|enum_lt
 5084|xid8eq|5069 5069|16|f|i|t|f|xid8eq
 5085|xid8ne|5069 5069|16|f|i|t|f|xid8ne";
 
+/// Functions that are listed for their parameter names.
+const NAMED: &str = "1268|parse_ident|25 16|1009|f|i|t|f|parse_ident
+1689|aclexplode|1034|2249|f|s|t|t|aclexplode
+3960|json_populate_record|2283 114 16|2283|f|s|f|f|json_populate_record
+3961|json_populate_recordset|2283 114 16|2283|f|s|f|t|json_populate_recordset";
+
 /// The functions of those casts and operators that `metadata::PROCS` has not, in
 /// its layout; the source, last, may hold `|`.
 pub fn procs() -> impl Iterator<Item = &'static str> {
-    PROCS_1.lines().chain(PROCS_2.lines()).chain(PROCS_3.lines())
+    PROCS_1.lines().chain(PROCS_2.lines()).chain(PROCS_3.lines()).chain(NAMED.lines())
 }

@@ -377,11 +377,13 @@ impl Source {
             let name = r.alias.as_ref().unwrap_or(&r.name.name).clone();
             let mut f = srf::Zip { parts: Vec::new(), ord: *ord };
             let mut columns = Vec::new();
-            for e in std::iter::once(expr).chain(r.rows_from.iter()) {
+            let outer = crate::record_call::outer_definitions(r,*ord)?;
+            for (i,e) in std::iter::once(expr).chain(r.rows_from.iter()).enumerate() {
                 let alias = if r.rows_from.is_empty() { name.clone() } else { column_name(e) };
-                let definitions: Vec<_> = if r.rows_from.is_empty() {
-                    r.columns.iter().cloned().zip(r.column_types.iter().cloned()).collect()
-                } else { Vec::new() };
+                let definitions = match r.item_columns.get(i) {
+                    Some(own) if outer.is_empty() => own.clone(),
+                    _ => outer.clone(),
+                };
                 let (func,mut cols) = srf::bind(engine,hidden,e,&alias,&definitions)?;
                 f.parts.push((func,cols.len()));
                 for c in &mut cols { c.table = name.clone(); }

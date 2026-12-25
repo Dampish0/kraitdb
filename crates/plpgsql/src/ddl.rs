@@ -167,6 +167,20 @@ pub struct Routine {
     /// The bytes of the name, and where the option clauses start.
     pub name_span: (usize, usize),
     pub options_at: usize,
+    /// The column definition list of the call that runs, for a function
+    /// that returns `record`. It is never stored.
+    pub columns: Vec<Expected>,
+}
+
+/// One column that the caller of a `record` function asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expected {
+    pub name: String,
+    pub ty: Type,
+    /// The type as the error that refuses a value writes it.
+    pub shown: String,
+    pub modifier: Option<usize>,
+    pub domain: u32,
 }
 
 impl Routine {
@@ -343,7 +357,13 @@ impl Cursor<'_> {
                 }
             } else if self.eat("trigger") { f.trigger = true; }
             else if self.eat("event_trigger") { f.event = true; }
-            else if !self.eat("void") && !self.eat("record") {
+            else if !procedure && self.eat("record") {
+                // With OUT parameters `record` only repeats what they say.
+                if f.outputs.is_empty() {
+                    f.outputs.push((String::new(), Type::Named(2249)));
+                    f.results.push(Declared::default());
+                }
+            } else if !self.eat("void") {
                 let (t, declared) = self.ty()?;
                 if f.outputs.is_empty() {
                     f.outputs.push((String::new(), t));

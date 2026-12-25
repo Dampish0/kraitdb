@@ -137,11 +137,16 @@ pub(crate) enum Kind {
     Case { whens: Vec<(Bound, Bound)>, else_result: Option<Box<Bound>> },
     Coalesce(Vec<Bound>),
     Extreme { args: Vec<Bound>, greatest: bool },
-    /// `nullif(a, b)`: `test` is the bound `a = b`, and `value` is `a`.
-    NullIf { test: Box<Bound>, value: Box<Bound> },
+    /// `nullif(value, other)`. Each is evaluated once.
+    NullIf { value: Box<Bound>, other: Box<Bound> },
     Func(Func, Vec<Bound>),
     Call(String, Vec<Bound>),
     User(u32, Vec<Bound>),
+    /// `values` evaluated once, then `test`, where `Held(i)` is value `i`. See
+    /// [`crate::held`].
+    Once { values: Vec<Bound>, test: Box<Bound> },
+    /// Its place in `values`, and the type that clients see if it's another.
+    Held(usize, Option<(u32, i16)>),
     /// `left op ANY|ALL (array)` with a user operator: `test` is over a row of
     /// `left` and one element.
     Quantify { left: Box<Bound>, array: Box<Bound>, test: Box<Bound>, all: bool },
@@ -181,6 +186,15 @@ impl Bound {
         }
     }
 
+    /// The sub-query that this node itself runs.
+    pub(crate) fn plan(&self) -> Option<&crate::query::Plan> {
+        match &self.kind {
+            Kind::ArrayQuery(plan) | Kind::Scalar(plan) | Kind::Exists(plan) | Kind::Quantified { plan, .. }
+            | Kind::Rows { plan: Some(plan), .. } => Some(&**plan),
+            _ => None,
+        }
+    }
+
     /// A subplan can call a writer even when the outer expression does not.
     pub fn can_call(&self) -> bool {
         matches!(self.kind, Kind::User(..) | Kind::ArrayQuery(_) | Kind::Scalar(_) | Kind::Exists(_) | Kind::Quantified { .. } | Kind::Rows { plan: Some(_), .. })
@@ -205,6 +219,7 @@ impl Bound {
         match self.kind {
             Kind::TypeOf(_) => Some(2206),
             Kind::WireColumn(_,oid) => Some(oid),
+            Kind::Held(_,Some((2206,_))) => Some(2206),
             _ => None,
         }
     }
@@ -213,13 +228,14 @@ impl Bound {
     pub fn children(&self) -> Vec<&Bound> {
         use Kind::*;
         match &self.kind {
-            Extra(_) | Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | OuterAgg(_) | WireColumn(..) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
+            Extra(_) | Held(..) | Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | OuterAgg(_) | WireColumn(..) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
             Stable(operand,_) | TypeOf(operand) | Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
             | IsNull { operand, .. } | IsBool { operand, .. } => vec![operand],
             Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
-            | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } | Quantify { left: a, array: b, .. } => vec![a, b],
+            | Distinct { left: a, right: b, .. } | NullIf { value: a, other: b } | Quantify { left: a, array: b, .. } => vec![a, b],
             Grouping(args) | Call(_, args) | User(_, args) | Func(_, args) | Coalesce(args) | InList { tests: args, .. }
             | Rows { left: args, .. } | Extreme { args, .. } => args.iter().collect(),
+            Once { values, test } => values.iter().chain(std::iter::once(&**test)).collect(),
             Like { operand, pattern, escape, .. } => {
                 let mut v: Vec<&Bound> = vec![operand, pattern];
                 if let Some(e) = escape { v.push(e); }
@@ -261,7 +277,7 @@ pub(crate) fn implicit_cast(from: Type, to: Type) -> bool {
     )
 }
 
-fn assignment_cast(from: Type, to: Type) -> bool {
+pub(crate) fn assignment_cast(from: Type, to: Type) -> bool {
     use Type::*;
     if from.is_numeric() && to.is_numeric() || from == Inet && to == Cidr { return true; }
     // Any type converts to a string type in an assignment, through its text form.
@@ -525,6 +541,12 @@ pub(crate) struct Binder<'a> {
     pub grouping: Vec<Bound>,
     /// The type of the column that INSERT writes a subscript's element of.
     pub(super) target: Option<Type>,
+    /// The one argument of the last call bound, if it is a row, and where the
+    /// call is: `column(row)` is only tried once no function takes the row.
+    pub(crate) row_argument: Option<(usize, Bound)>,
+    /// Expressions that a call made from bound parts refers to. Binding them
+    /// again would double the work at every level of nesting.
+    pub(crate) ready: Vec<Bound>,
 }
 
 fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) -> SqlError {
@@ -637,6 +659,7 @@ impl<'a> Binder<'a> {
             aggregates: Vec::new(), raised: None,
             named: Vec::new(), windows: Vec::new(), srfs: Vec::new(),
             extra: 0, in_window: false, grouping: Vec::new(), target: None,
+            row_argument: None, ready: Vec::new(),
         }
     }
 
@@ -805,8 +828,14 @@ impl<'a> Binder<'a> {
             }
             ExprKind::Between { operand, low, high, negated, symmetric } => {
                 let a = self.bind(operand)?;
-                let lo = self.bind(low)?;
-                let hi = self.bind(high)?;
+                let mut lo = self.bind(low)?;
+                let mut hi = self.bind(high)?;
+                let mut values = Vec::new();
+                let a = self.hold(a, false, &mut values);
+                if *symmetric {
+                    lo = self.hold(lo, false, &mut values);
+                    hi = self.hold(hi, false, &mut values);
+                }
                 let forward = self.between(a.clone(), lo.clone(), hi.clone(), at, pos)?;
                 let test = if *symmetric {
                     let backward = self.between(a, hi, lo, at, pos)?;
@@ -814,14 +843,15 @@ impl<'a> Binder<'a> {
                 } else {
                     forward
                 };
-                if *negated {
-                    Ok(Bound::new(Kind::Not(Box::new(test)), Type::Bool, pos))
-                } else {
-                    Ok(test)
-                }
+                let test = if *negated { Bound::new(Kind::Not(Box::new(test)), Type::Bool, pos) } else { test };
+                Ok(crate::held::once(values, test))
             }
             ExprKind::InList { operand, list, negated } => {
                 let a = self.bind(operand)?;
+                let mut values = Vec::new();
+                // PostgreSQL makes one test of a list without columns.
+                let single = list.len() > 1 && !list.iter().any(|e| matches!(e.kind, ExprKind::Column { .. }));
+                let a = if list.len() > 1 { self.hold(a, single, &mut values) } else { a };
                 let mut tests = Vec::new();
                 for item in list {
                     let b = self.bind(item)?;
@@ -835,7 +865,7 @@ impl<'a> Binder<'a> {
                         e
                     })?);
                 }
-                Ok(Bound::new(Kind::InList { tests, negated: *negated }, Type::Bool, pos))
+                Ok(crate::held::once(values, Bound::new(Kind::InList { tests, negated: *negated }, Type::Bool, pos)))
             }
             ExprKind::Like { operand, pattern, escape, negated, case_insensitive } => {
                 let a = self.bind(operand)?;
@@ -909,12 +939,23 @@ impl<'a> Binder<'a> {
                 let b = self.function(name, &[], false, false, false, at, pos, &sql::Options::default())?;
                 self.cast(b, ty, Some(n), at, pos)
             }
+            ExprKind::Function { name, .. } if name.starts_with(crate::record_call::READY) => self.ready_part(name),
             ExprKind::Function { name, args, star, distinct, builtin } =>
-                self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()),
+                self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()).or_else(|e| {
+                    match args.as_slice() {
+                        // Not for an error of a call inside the argument.
+                        [arg] if e.code == "42883" && e.position == Some(at) && !*star && !*distinct => self.call_field(name,arg,at,e),
+                        _ => Err(e),
+                    }
+                }),
             ExprKind::Case { operand, whens, else_result } => {
                 let old = self.srfs.len();
+                let mut values = Vec::new();
                 let subject = match operand {
-                    Some(o) => Some(self.bind(o)?),
+                    Some(o) => {
+                        let b = self.bind(o)?;
+                        Some(if whens.len() > 1 { self.hold(b, true, &mut values) } else { b })
+                    }
                     None => None,
                 };
                 let mut conditions = Vec::new();
@@ -932,18 +973,19 @@ impl<'a> Binder<'a> {
                     results.push(self.bind(e)?);
                 }
                 self.check_srf(old,"CASE")?;
-                let ty = if else_result.is_some() {
-                    let mut ordered = results.clone();
-                    if let Some(last) = ordered.pop() { ordered.insert(0,last); }
-                    common_type(&ordered,"CASE")?
-                } else { common_type(&results,"CASE")? };
+                // PostgreSQL looks at ELSE first.
+                let mut order: Vec<usize> = (0..results.len()).collect();
+                if else_result.is_some() { if let Some(last) = order.pop() { order.insert(0,last); } }
+                self.common_domain(&mut results,&order,"CASE")?;
+                let ordered: Vec<Bound> = order.iter().filter_map(|&i| results.get(i).cloned()).collect();
+                let ty = common_type(&ordered,"CASE")?;
                 let mut coerced = Vec::new();
                 for r in results {
                     coerced.push(self.coerce_implicit(r, ty)?);
                 }
                 let else_result = if else_result.is_some() { coerced.pop().map(Box::new) } else { None };
                 let whens: Vec<(Bound, Bound)> = conditions.into_iter().zip(coerced).collect();
-                Ok(Bound::new(Kind::Case { whens, else_result }, ty, pos))
+                Ok(crate::held::once(values, Bound::new(Kind::Case { whens, else_result }, ty, pos)))
             }
         }
     }
@@ -1028,6 +1070,16 @@ impl<'a> Binder<'a> {
                             format!("system column \"{}\" reference in check constraint is invalid", name), at));
                     }
                 }
+                // A column wins over a function of the same name.
+                if let Some(t) = table {
+                    if self.callable_as_field(name) {
+                        let row = sql::Expr { kind: ExprKind::Column { table: Some(t.to_string()),
+                            name: sql::WHOLE_ROW.to_string() },position: at,height: 1 };
+                        if let Ok(row) = self.bind(&row) {
+                            if let Some(b) = self.field_call(row,name,at)? { return Ok(b); }
+                        }
+                    }
+                }
                 // Columns of any level win over relations of any level.
                 if table.is_none() {
                     if let Some(b) = self.whole(None, name, at)? { return Ok(b); }
@@ -1095,6 +1147,9 @@ impl<'a> Binder<'a> {
         match declared.or_else(|| self.engine.and_then(|db| db.row_fields(row.ty.oid()))) {
             Some(fields) => Ok(fields.into_iter().enumerate().map(|(i, (name, ty))|
                 (name, Bound::new(Kind::Call(format!("#attr{}", i), vec![row.clone()]), ty, row.pos))).collect()),
+            // A `record` that a function returns has no fields outside FROM.
+            None if matches!(row.kind,Kind::User(..)) && row.ty.oid() == 2249 =>
+                Err(SqlError::new("42809", "record type has not been registered".to_string())),
             None => Err(SqlError::at("42809", format!("type {} is not composite", row.ty.name()), row.pos)),
         }
     }
@@ -1643,6 +1698,10 @@ impl<'a> Binder<'a> {
             values.push(self.bind(arg)?);
         }
         let nested = values.iter().any(|b| b.ty.element().is_some());
+        if target.is_none() {
+            let order: Vec<usize> = (0..values.len()).collect();
+            self.common_domain(&mut values,&order,"ARRAY")?;
+        }
         let ty = match target {
             None => common_type(&values,"ARRAY")?,
             Some(t) if nested => t.array(),
@@ -1701,6 +1760,17 @@ impl<'a> Binder<'a> {
             let args = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
             return self.pinned_call(&pin,args,at);
         }
+        if args.iter().any(|a| crate::call_names::label(a).is_some()) && !name.contains('\0')
+            && (builtin || !self.engine.map_or(false,|db| db.has_user_function(name))) {
+            if let Some(positional) = crate::builtin_names::positional(name,args,at)? {
+                return self.function(name,&positional,star,distinct,builtin,at,pos,opts).or_else(|e| {
+                    if e.code != "42883" || e.position != Some(at) { return Err(e); }
+                    let mut types = Vec::new();
+                    for a in args { types.push(self.bind(a)?.ty.name().to_string()); }
+                    Err(crate::call_names::no_match(name,args,&types,at))
+                });
+            }
+        }
         if let (Some(place), [Expr { kind: ExprKind::Scalar(q), .. }]) = (name.strip_prefix("#item"), args) {
             return self.assigned_cell(place, q, at);
         }
@@ -1752,7 +1822,11 @@ impl<'a> Binder<'a> {
         if let (Some(field), [arg]) = (name.strip_prefix("#field"), args) {
             let mut row = self.bind(arg)?;
             row.pos = arg.position;
-            return self.field(row, field);
+            let again = if self.callable_as_field(field) { Some(row.clone()) } else { None };
+            return match (self.field(row, field), again) {
+                (Err(missing), Some(row)) => self.field_call(row,field,at)?.ok_or(missing),
+                (found, _) => found,
+            };
         }
         if matches!(name,"enum_first"|"enum_last"|"enum_range") {
             let values = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
@@ -1806,6 +1880,10 @@ impl<'a> Binder<'a> {
                 }
             }
         }
+        self.row_argument = match bound.as_slice() {
+            [b] if self.composite(b.ty) => Some((at,b.clone())),
+            _ => None,
+        };
         let mut order = Vec::new();
         for key in &opts.order {
             let b = self.bind(&key.expr)?;
@@ -1840,8 +1918,11 @@ impl<'a> Binder<'a> {
             if bound.first().map_or(false, |b| b.ty == Type::Jsonb) { return self.json_subscript(name, bound, at); }
         }
         if let Some(found) = crate::geometry::subscript(name,&bound,at) { return found; }
+        if bound.first().is_some_and(|b| b.ty.geo().is_some()) {
+            if let Some(found) = self.geo_assign(name,bound.clone(),at) { return found; }
+        }
         if let Some(found) = crate::hstore_ext::subscript(self,name,&bound,at)? { return Ok(found); }
-        let fixed = name.starts_with("#get") && bound.first().map_or(false,|b| b.ty != Type::Unknown && b.ty.element().is_none());
+        let fixed = (name.starts_with("#get") || name.starts_with("#set")) && bound.first().map_or(false,|b| b.ty != Type::Unknown && b.ty.element().is_none());
         // The name type exposes zero-based byte subscripts (pg_dump).
         if name=="#geti" && bound.len()==2 {
             if let Some(i) = bound.first().and_then(|b| b.kind.column_slot()) {
@@ -1901,7 +1982,11 @@ impl<'a> Binder<'a> {
         }
         // Only user functions have parameter names.
         if args.iter().any(|a| crate::call_names::label(a).is_some()) {
-            return Err(crate::call_names::no_match(name, args, &bound.iter().map(|b| b.ty.name().to_string()).collect::<Vec<_>>(), at));
+            let types: Vec<String> = bound.iter().map(|b| match (b.ty,self.engine) {
+                (Type::Named(_),Some(db)) => db.type_name(b.ty),
+                _ => b.ty.name().to_string(),
+            }).collect();
+            return Err(crate::call_names::no_match(name, args, &types, at));
         }
         if !star && !aggregate && !over {
             if let Some(call) = crate::extensions::call(self,name,&mut bound,at)? { return Ok(call); }
@@ -2162,6 +2247,8 @@ impl<'a> Binder<'a> {
                     "greatest" => "GREATEST",
                     _ => "LEAST",
                 };
+                let order: Vec<usize> = (0..bound.len()).collect();
+                self.common_domain(&mut bound,&order,context)?;
                 let ty = common_type(&bound, context)?;
                 let mut coerced = Vec::new();
                 for b in bound {
@@ -2181,10 +2268,10 @@ impl<'a> Binder<'a> {
                     (Some(l), Some(r)) => (l, r),
                     _ => return Err(not_exist_function(name, &[], at)),
                 };
+                let l = self.nullif_left(l,&r)?;
                 let (l, r) = self.comparison_operands(l, r, "=", at)?;
                 let ty = l.ty;
-                let test = Bound::new(Kind::Cmp(CmpOp::Eq, Box::new(l.clone()), Box::new(r)), Type::Bool, pos);
-                Ok(Bound::new(Kind::NullIf { test: Box::new(test), value: Box::new(l) }, ty, pos))
+                Ok(Bound::new(Kind::NullIf { value: Box::new(l), other: Box::new(r) }, ty, pos))
             }
             _ => crate::functions::bind(self, name, bound, at),
         }
