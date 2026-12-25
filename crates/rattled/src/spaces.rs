@@ -123,7 +123,8 @@ pub(super) fn image_or_none(built: Result<Option<SnapshotGuard>,SqlError>) -> Op
 impl Shared {
     pub fn new(mut engine: Engine, node: Arc<repl::Node>, replication_user: Option<String>,
         registry: Arc<crate::activity::Registry>) -> Result<Shared,SqlError> {
-        let limit = std::env::var("RATTLEDB_SNAPSHOT_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(256 * 1024 * 1024);
+        let limit = std::env::var("RATTLEDB_SNAPSHOT_BYTES").ok().and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| store::machine::image_budget(store::machine::memory()));
         let budget = Budget::new(limit);
         let store = engine.store()?.clone();
         let root = Space::new(&engine, store.clone(), budget.space(), None, 1, 1, false);

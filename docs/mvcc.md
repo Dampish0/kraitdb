@@ -26,7 +26,7 @@ changes to indexes and definitions.
   concurrently, and dangerous rw-antidependency structures raise `40001`
   ("could not serialize access due to read/write dependencies among
   transactions"). When snapshots are disabled or a statement falls back to
-  the serialized path (DDL, COPY, effectful routines), the
+  the serialized path (most DDL, effectful routines), the
   transaction takes the installer lease and still checks concurrent
   SERIALIZABLE readers at commit.
 * In an explicit transaction, a portal materializes once and retains a guard
@@ -125,7 +125,7 @@ holds their row locks. The records are read and their locks taken before
 the server accepts connections, and again when a standby is promoted.
 
 A transaction on the private path keeps its log as it is. One that went
-to the serialized path (`COPY FROM`, `MERGE`, `TRUNCATE`) has its
+to the serialized path (`TRUNCATE`, `DO`, a very large write) has its
 physical changes undone at PREPARE and keeps the same logical log, built
 from its command journal. It holds exclusive writer admission until it
 is finished, so every other writer of the database waits. It also gets a
@@ -237,8 +237,11 @@ bootstraps a new primary image. No old reader crosses replay or promotion.
 
 ## Budget and reclamation
 
-`RATTLEDB_SNAPSHOT_BYTES` defaults to 268435456. Zero selects serialized
-operation. The cap charges encoded payloads, per-entry estimates and the
+`RATTLEDB_SNAPSHOT_BYTES` defaults to an eighth of the machine's memory,
+or of the container's limit if that is lower, and to 256 MB at least. Zero
+selects serialized operation. A database that fits reads from memory; one
+that does not reads through the buffer pool (`--buffers`, in pages of 8 kB,
+128 MB by default) and its readers wait for writers. The cap charges encoded payloads, per-entry estimates and the
 installation journal. Private SQL values, replay logs and lock tables
 are outside this estimate. Private write sets have their own pool and
 per-transaction allowance (see [locking](locks.md#what-runs-privately));

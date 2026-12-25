@@ -197,7 +197,8 @@ fn main() {
     }
     if slot.is_some() && standby.is_none() { usage(); }
     let mut options = store::Options::default();
-    if let Some(n) = frames { options.frames = n; }
+    // 128 MB, like PostgreSQL and as SHOW shared_buffers says.
+    options.frames = frames.unwrap_or(16384);
     let listen = listen.unwrap_or_else(|| String::from(DEFAULT_LISTEN));
     let policy = match login::Policy::load(hba, users, timeout.unwrap_or(60)) {
         Ok(policy) => Arc::new(policy),

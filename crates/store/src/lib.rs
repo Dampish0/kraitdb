@@ -9,6 +9,7 @@ mod spaces;
 mod spill;
 mod entries;
 pub mod locks;
+pub mod machine;
 pub mod ssi;
 mod private;
 mod prepared;

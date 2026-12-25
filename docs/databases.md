@@ -206,7 +206,7 @@ on CREATE DATABASE, under the installer lease; DROP marks a space dropped
 so its remaining sessions get `3D000` at their next statement. The
 installer lease and the WAL are shared. Each space's image draws from its
 own meter, whose parent is the cluster meter. The cluster meter caps the
-total at `RATTLEDB_SNAPSHOT_BYTES` and refuses any charge beyond it. Before
+total at `RATTLEDB_SNAPSHOT_BYTES` ([default](mvcc.md#budget-and-reclamation)) and refuses any charge beyond it. Before
 each build, under the lease, the image is capped at what the other
 databases' images leave. If that is less than an equal share
 (`RATTLEDB_SNAPSHOT_BYTES / (1 + other databases holding an image)`), the
