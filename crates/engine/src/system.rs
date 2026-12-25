@@ -30,6 +30,7 @@ use activity::*;
 pub(super) use resolve::oid as type_oid;
 pub(super) use query_text::Printer;
 pub(super) use query_tree::Reader;
+pub(crate) use query_tree::label as type_label;
 pub(super) use query_tree::{Body, Form, Node};
 use Value::{Int4 as I, Bool as B, Null as N};
 
@@ -160,14 +161,27 @@ pub(super) fn proc_line(oid: u32) -> Option<&'static str> {
     proc_lines().find(|line| line.split('|').next() == Some(key.as_str()))
 }
 
+fn list(values: impl Iterator<Item = Value>) -> Value {
+    types::arrays::vector(Type::Text,values.collect()).unwrap_or(Value::Null)
+}
+
 fn procs(rows: &mut Rows) {
     for line in proc_lines() {
         let f: Vec<_> = line.splitn(9, '|').collect();
         if let [oid,name,args,ret,kind,vol,strict,set,src] = f.as_slice() {
-            rows.push(&[("oid",id(int(oid))),("proname",text(name)),("pronamespace",id(11)),("proowner",id(10)),
+            let (mut names,mut modes,mut all,mut count) = (Value::Null,Value::Null,Value::Null,0);
+            if let Some((n,m,defaults,types)) = crate::builtin_names::listed(oid) {
+                count = defaults;
+                if !n.is_empty() { names = list(n.split(',').map(|n| text(n))); }
+                if !m.is_empty() {
+                    modes = list(m.chars().map(|c| text(&c.to_string())));
+                    all = types::arrays::vector(Type::Int8,types.split_whitespace().map(|t| id(int(t))).collect()).unwrap_or(Value::Null);
+                }
+            }
+            rows.push(&[("proargnames",names),("proargmodes",modes),("proallargtypes",all),("oid",id(int(oid))),("proname",text(name)),("pronamespace",id(11)),("proowner",id(10)),
                 ("proargtypes",vector(Type::Int8,args)),("pronargs",num(args.split_whitespace().count())),("prorettype",id(int(ret))),
                 ("prokind",text(kind)),("provolatile",text(vol)),("proisstrict",B(*strict=="t")),("proretset",B(*set=="t")),
-                ("prosrc",text(src)),("prolang",id(if src.starts_with("select ") { 14 } else { 12 })),("provariadic",id(0)),("pronargdefaults",I(0))]);
+                ("prosrc",text(src)),("prolang",id(if src.starts_with("select ") { 14 } else { 12 })),("provariadic",id(0)),("pronargdefaults",num(count))]);
         }
     }
 }

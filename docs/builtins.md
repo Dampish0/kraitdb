@@ -4,6 +4,17 @@
 
 The engine binds int2, float4, bytea and uuid with their native widths and OIDs. It uses this crate for arithmetic, integer bitwise operations, text, bytea, UUID and math functions. Bytea output uses hex. Bit strings (bit and varbit) have no standalone value implementation.
 
+## Named notation
+
+Built-in functions take `name => value` and `name := value` for the parameters
+that PostgreSQL 17 names in `pg_proc` (`make_interval`, `make_date`,
+`jsonb_set`, `jsonb_path_query`, `parse_ident`, ...). The names, default counts
+and modes are `syscat/src/argnames.rs`, which also fills `pg_proc.proargnames`,
+`proargmodes`, `proallargtypes` and `pronargdefaults`. A named call binds as
+the positional call with the left-out defaults written in. As in PostgreSQL 17,
+`regexp_replace` and the other regular expression functions have no parameter
+names (42883). Variadic functions take no names here.
+
 ## Library boundary
 
 Only `sqlbase::SqlError` crosses the crate boundary. No SQL parser, Value, catalog or session state is involved.

@@ -453,23 +453,6 @@ impl<'a> Parser<'a> {
 
     pub(super) fn function_call(&mut self, name: String, position: usize) -> Result<Expr, SqlError> {
         self.expect(&TokenKind::LParen)?;
-        if name == "make_interval" && matches!(self.peek_n(1).kind,TokenKind::Op(ref s) if s == "=>") {
-            let mut args = vec![self.node(ExprKind::Number("0".to_string()), position)?; 7];
-            let mut seen = Vec::new();
-            loop {
-                let key = self.label()?;
-                let fields = ["years","months","weeks","days","hours","mins","secs"];
-                let i = fields.iter().position(|v| *v == key).ok_or_else(|| self.unexpected())?;
-                if seen.contains(&i) || !self.is_op("=>") { return Err(self.unexpected()); }
-                seen.push(i);
-                self.bump();
-                let arg = self.expr()?;
-                *args.get_mut(i).ok_or_else(|| self.unexpected())? = arg;
-                if !self.eat(&TokenKind::Comma) { break; }
-            }
-            self.expect(&TokenKind::RParen)?;
-            return self.node(ExprKind::Function { name, args, star: false, distinct: false,builtin:false },position);
-        }
         if matches!(name.as_str(), "extract" | "substring" | "trim" | "position" | "overlay") {
             return self.special_call(&name, position);
         }

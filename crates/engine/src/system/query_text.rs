@@ -370,7 +370,7 @@ impl<'a> Printer<'a> {
                         self.query(t,None,true)?;
                         self.put(")");
                     }
-                    Source::Calls { calls,together,ordinality } => {
+                    Source::Calls { calls,lists,together,ordinality } => {
                         if *together { self.put("ROWS FROM("); }
                         for (n,c) in calls.iter().enumerate() {
                             if n > 0 { self.put(", "); }
@@ -381,6 +381,7 @@ impl<'a> Printer<'a> {
                                 let ty = self.label(c.ty,c.typmod)?;
                                 self.put(&format!(" AS {})",ty));
                             }
+                            if let Some(list) = lists.get(n).filter(|l| !l.is_empty()) { self.put(" AS "); self.put(list); }
                         }
                         if *together { self.put(")"); }
                         if *ordinality { self.put(" WITH ORDINALITY"); }

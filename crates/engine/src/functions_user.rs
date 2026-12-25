@@ -297,6 +297,10 @@ impl Engine {
         Ok(user)
     }
 
+    pub(super) fn has_user_function(&self,name:&str) -> bool {
+        self.objects.functions.values().any(|f| f.name==name)
+    }
+
     fn resolve_call(&self, name:&str, args:&[Bound]) -> bool {
         if name.contains('\0') { return true; }
         if !self.objects.functions.values().any(|f| f.name==name) { return false; }
@@ -1060,8 +1064,15 @@ impl Engine {
     }
 
     pub(super) fn function_rows(&self, exec: &Execution, b: &Bound, row: &[Value], aggs: &[Value]) -> Result<Vec<Row>, SqlError> {
+        self.function_rows_of(exec,b,row,aggs,Vec::new())
+    }
+
+    /// `function_rows`, with the columns that the caller of a `record`
+    /// function asks for.
+    pub(super) fn function_rows_of(&self, exec: &Execution, b: &Bound, row: &[Value], aggs: &[Value],
+        columns: Vec<plpgsql::Expected>) -> Result<Vec<Row>, SqlError> {
         let (id, vals, types) = self.call_arguments(exec,b,row,aggs)?;
-        self.enter_routine(id, vals, types, Vec::new(), Default::default(), !self.reading.alone.get())
+        self.enter_routine(id, vals, types, Vec::new(), Default::default(), !self.reading.alone.get(), columns)
     }
 
     /// The routine that `b` calls, once its use is allowed, and the values
@@ -1080,14 +1091,14 @@ impl Engine {
     /// which may have transition tables, or a procedure.
     pub(super) fn invoke_with(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>,
         transitions: transition::Relations) -> Result<Vec<Row>, SqlError> {
-        self.enter_routine(id,values,types,extra,transitions,false)
+        self.enter_routine(id,values,types,extra,transitions,false,Vec::new())
     }
 
     /// Relinquish the writer during the call, including on errors. The frame
     /// gets an independent parameter vector and shares the same undo chain.
     /// `within` is set for a call in the middle of a query.
     fn enter_routine(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>,
-        transitions: transition::Relations, within: bool) -> Result<Vec<Row>, SqlError> {
+        transitions: transition::Relations, within: bool, columns: Vec<plpgsql::Expected>) -> Result<Vec<Row>, SqlError> {
         if matches!(id, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN) {
             return crate::search_triggers::run(self, id, &extra);
         }
@@ -1099,7 +1110,7 @@ impl Engine {
         child.reading.nested |= within;
         let mut slot = self.batch.try_borrow_mut().map_err(|_| no_transaction())?;
         *child.batch.get_mut() = slot.take();
-        let result = child.refresh().and_then(|_| child.invoke_inner(id,values,types,extra,None,Default::default()));
+        let result = child.refresh().and_then(|_| child.invoke_inner(id,values,types,extra,None,Default::default(),columns));
         *slot = child.batch.get_mut().take();
         if result.is_ok() {
             child.settings.settle();
@@ -1258,6 +1269,7 @@ impl Engine {
         }
         if f.outputs.is_empty() { return Ok(Vec::new()); }
         if !f.set { last.rows.truncate(1); }
+        if matches!(f.outputs.as_slice(), [(_,ty)] if ty.oid() == 2249) { return self.record_results(f,last); }
         let composite = match f.outputs.as_slice() { [(_,ty)] => self.has_fields(*ty), _ => false };
         for row in &mut last.rows {
             if let ([(_,to)],true) = (f.outputs.as_slice(),composite) {
@@ -1291,9 +1303,11 @@ impl Engine {
     }
 
     pub(super) fn invoke_inner(&mut self, id: u32, values: Row, types: Vec<Type>, mut extra: Vec<Var>,
-        turn: Option<&mut dyn procedures::Turn>, guard: procedures::Guard) -> Result<Vec<Row>, SqlError> {
+        turn: Option<&mut dyn procedures::Turn>, guard: procedures::Guard, columns: Vec<plpgsql::Expected>)
+        -> Result<Vec<Row>, SqlError> {
         let mut f = self.objects.functions.get(&id).cloned().ok_or_else(invalid)?;
         if polymorphic::is(&f) { f = Arc::new(self.instance(&f,&types)?); }
+        if !columns.is_empty() { Arc::make_mut(&mut f).columns = columns; }
         self.reading.steady = f.volatility != "volatile";
         let mut args = Vec::new();
         let mut vals = values.into_iter();
