@@ -335,7 +335,8 @@ The newest ones are 42 (`money`, [builtins](builtins.md#money)), 43 to 49
 (the [geometric types](geometry.md)) and 50 and 51, a value of a
 [range or multirange made by CREATE TYPE](range.md#range-types-made-by-create-type):
 the OIDs of range, multirange and subtype, then each range's flags and its two
-bounds as a row.
+bounds as a row. 53 is [`xml`](xml.md): its length
+and text. A server from before a tag refuses a row that holds it.
 
 ## Query execution
 

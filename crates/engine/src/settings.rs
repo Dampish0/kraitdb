@@ -56,6 +56,8 @@ impl Saved {
                 "IntervalStyle" => { style.intervals = old.intervals; self.zone = self.zone.styled(style); }
                 "bytea_output" => { style.escape = old.escape; self.zone = self.zone.styled(style); }
                 "extra_float_digits" => { style.digits = old.digits; self.zone = self.zone.styled(style); }
+                "xmloption" => { style.xml_document = old.xml_document; self.zone = self.zone.styled(style); }
+                "xmlbinary" => { style.xml_hex = old.xml_hex; self.zone = self.zone.styled(style); }
                 "statement_timeout" => self.timeout = mine.timeout,
                 "lock_timeout" => self.lock_timeout = mine.lock_timeout,
                 "deadlock_timeout" => self.deadlock_timeout = mine.deadlock_timeout,
@@ -562,7 +564,7 @@ impl Settings {
                 self.zone = self.zone.styled(types::Style { dates, order, ..self.zone.style() });
                 value = value::date_style_name(dates,order);
             }
-            "IntervalStyle" | "bytea_output" | "extra_float_digits" => {
+            "IntervalStyle" | "bytea_output" | "extra_float_digits" | "xmloption" | "xmlbinary" => {
                 let mut style = self.zone.style();
                 match (key,value.as_str()) {
                     ("IntervalStyle",v) => style.intervals = match v {
@@ -572,6 +574,8 @@ impl Settings {
                         _ => types::Intervals::Postgres,
                     },
                     ("bytea_output",v) => style.escape = v == "escape",
+                    ("xmloption",v) => style.xml_document = v == "document",
+                    ("xmlbinary",v) => style.xml_hex = v == "hex",
                     (_,v) => style.digits = v.parse().unwrap_or(1),
                 }
                 self.zone = self.zone.styled(style);

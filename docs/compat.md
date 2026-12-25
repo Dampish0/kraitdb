@@ -71,7 +71,8 @@ tests; Django ran everything; Prisma ran its PostgreSQL tests.
 | Django 6.1.4 | 14,293 | 14,280 |
 | Prisma 7.10.1 | 1,338 | 1,237 |
 
-Three quarters of the gaps in Prisma come from the missing `xml` type.
+Three quarters of the gaps in Prisma came from the missing `xml` type, which
+was added after this run ([XML](xml.md)).
 
 Most of the gaps in the other two need collations rattleDB doesn't have: `en_US` and the ICU
 ones (2 in SQLAlchemy, 7 in Django). The others are a type lookup on a
@@ -136,6 +137,7 @@ Known differences, kept out of those files:
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
 | `pg_get_viewdef` of a view with SQL/JSON aggregates, `row(t.*)`, a SEARCH or CYCLE clause or a VARIADIC argument | prints the parsed query | prints the source text |
 | `AT TIME ZONE`, `TRIM` and `SUBSTRING ... FROM` in a stored CHECK, default or index expression, printed back | SQL syntax | the plain function call |
+| `XMLTABLE`, `XMLSERIALIZE ... INDENT`, the `table_to_xml` family, XPath beyond the [subset](xml.md#xpath) | supported | 0A000, or 42883 for the family |
 | `'z'::"char"` | type `"char"` | bpchar |
 | `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
 | `CASE ... THEN NULL ELSE name_col END` over a system catalog's column | name | text |

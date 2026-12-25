@@ -34,6 +34,7 @@ pub fn sized(value: Value) -> Result<Value, SqlError> {
         Value::Text(s) => within(s.len())?,
         Value::Json(j) => within(j.as_str().len())?,
         Value::Bytea(b) => within(b.len())?,
+        Value::Xml(s) => within(s.len())?,
         _ => {}
     }
     Ok(value)
@@ -65,7 +66,8 @@ fn extent(value: &Value) -> (usize, usize, bool) {
         Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) | Value::Enum(_,_,s) => return plain(s),
         Value::Json(j) => return plain(j.as_str()),
         Value::Bytea(b) => return (b.len().saturating_mul(2), 1, true),
-        Value::Jsonb(_) | Value::Hstore(_) | Value::TsVector(_) | Value::TsQuery(_) | Value::JsonPath(_) | Value::Range(..) =>
+        Value::Jsonb(_) | Value::Hstore(_) | Value::TsVector(_) | Value::TsQuery(_) | Value::JsonPath(_) | Value::Range(..)
+            | Value::Xml(_) =>
             return format_text(value).map_or((0, 0, false), |s| plain(&s)),
         Value::Temporal(_) | Value::Timetz(..) | Value::Geo(_) | Value::Tid(..) => return (0, 0, true),
         Value::Record(_,fields,_) => { for (_,v) in fields { add(v); } }
@@ -82,6 +84,7 @@ pub fn format_in(value: &Value, zone: Zone) -> Option<String> {
         Value::Timetz(t,z) => Some(format!("{}{}",t.format(*z),z.text())),
         Value::Temporal(t) => Some(t.format(zone)),
         Value::Json(j) => Some(j.as_str().to_string()),
+        Value::Xml(s) => Some(xml::output(s)),
         Value::Jsonb(j) => Some(j.to_string()),
         Value::TsVector(v) => Some(v.format()),
         Value::TsQuery(v) => Some(v.format()),
@@ -253,7 +256,8 @@ pub fn settled(ty: Type, input: &str) -> Result<Option<Value>, SqlError> {
     let mut valid = same;
     for (order,intervals,offset,now) in [(Order::Dmy,Intervals::Standard,3600,100_000_000_000_000),
                                          (Order::Ymd,Intervals::Postgres,-7200,300_000_000_000_000)] {
-        let zone = Zone::east(offset)?.styled(Style { order,intervals,..base });
+        // One of them reads xml as a document.
+        let zone = Zone::east(offset)?.styled(Style { order,intervals,xml_document: offset < 0,..base });
         let other = parse_in(ty, input, Clock::new(zone, now)?);
         valid |= other.is_ok();
         same &= matches!((&first,&other),(Ok(a),Ok(b)) if a == b);
@@ -287,6 +291,18 @@ fn parse_tid(input: &str) -> Option<Value> {
 pub fn parse_interval_of(input: &str, typmod: i32) -> Result<Value, SqlError> {
     let value = datetime::parse_interval(input, &datetime::interval_fields(typmod))?;
     datetime::temporal_modify(&value, typmod).map(Value::Temporal)
+}
+
+pub fn xml_value(input: &str, document: bool) -> Result<String, SqlError> {
+    let mode = if document { xml::Mode::Document } else { xml::Mode::Content };
+    match xml::parse(input, mode) {
+        Ok(_) => Ok(input.to_string()),
+        Err(e) => {
+            let (code, what) = if document { ("2200M", "invalid XML document") } else { ("2200N", "invalid XML content") };
+            let header = if e.reason.starts_with("malformed declaration") { ": invalid XML declaration" } else { "" };
+            Err(SqlError::new(code, format!("{}{}", what, header)).with_detail(format!("line {}: {}", e.line, e.reason)))
+        }
+    }
 }
 
 pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> {
@@ -325,6 +341,7 @@ pub fn parse_in(ty: Type, input: &str, clock: Clock) -> Result<Value, SqlError> 
         _ if ty.geo().is_some() => builtins::geo::parse(ty.geo().ok_or_else(|| invalid(ty,input))?,input).map(|g| Value::Geo(Box::new(g))),
         _ if ty.family().is_some() => crate::spans::parse(ty,input,clock),
         Type::Money => builtins::money::parse(input).map(Value::Money),
+        Type::Xml => xml_value(input, clock.zone.style().xml_document).map(Value::Xml),
         Type::Numeric => Numeric::parse(input).map(Value::Number),
         Type::Date | Type::Time | Type::Timestamp | Type::Timestamptz | Type::Interval =>
             clock.parse(ty.temporal().ok_or_else(|| invalid(ty,input))?,input).map(Value::Temporal),

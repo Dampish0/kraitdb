@@ -5,6 +5,7 @@
 mod payload;
 pub mod search;
 pub use fts;
+pub use xml;
 pub mod spans;
 pub mod money;
 pub mod geometry;
@@ -26,7 +27,7 @@ pub use payload::{receive, send, record};
 pub use arrays::hstore_from_array;
 
 pub use ops::{timetz_key, round_half_even, arithmetic, cast, cast_in, type_of, compare, negate, ArithmeticOp};
-pub use text::{MAX_TEXT, printable, sized, within, format_in, format_json, format_text, parse_in, parse_text, settled};
+pub use text::{MAX_TEXT, printable, sized, within, format_in, format_json, format_text, parse_in, parse_text, settled, xml_value};
 pub use text::parse_interval_of;
 
 /// A SQL type that a value or an expression can have.
@@ -107,6 +108,8 @@ pub enum Type {
     /// An infinite line.
     Line,
     Circle,
+    /// XML text, checked for being well formed.
+    Xml,
 }
 
 // Scalar and array metadata from pg_type. Keep the two OIDs together so
@@ -130,6 +133,7 @@ impl Type {
             Type::Line => (628, 629, 24, "line", "line", "_line", "line[]"),
             Type::Circle => (718, 719, 24, "circle", "circle", "_circle", "circle[]"),
             Type::Money => (790, 791, 8, "money", "money", "_money", "money[]"),
+            Type::Xml => (142, 143, -1, "xml", "xml", "_xml", "xml[]"),
             Type::Int8 => (20, 1016, 8, "int8", "bigint", "_int8", "bigint[]"),
             Type::Int2 => (21, 1005, 2, "int2", "smallint", "_int2", "smallint[]"),
             Type::Int4 => (23, 1007, 4, "int4", "integer", "_int4", "integer[]"),
@@ -204,6 +208,7 @@ impl Type {
             27 => Type::Tid,
             28 => Type::Xid,
             114 => Type::Json,
+            142 => Type::Xml,
             650 => Type::Cidr,
             // Anonymous rows, so that `record[]` has an element type.
             2249 => Type::Named(2249),
@@ -379,6 +384,7 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "timestamptz" | "timestamp with time zone" => Type::Timestamptz,
         "interval" => Type::Interval,
         "json" => Type::Json,
+        "xml" => Type::Xml,
         "jsonb" => Type::Jsonb,
         "jsonpath" => Type::JsonPath,
         "tsvector" => Type::TsVector,
@@ -418,7 +424,7 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "datemultirange" => Type::DateMulti,
         "int8multirange" => Type::Int8Multi,
         "serial" | "bigserial" | "smallserial"
-        | "xml" | "oid" | "name" => {
+        | "oid" | "name" => {
             return Err(SqlError::new(codes::FEATURE_NOT_SUPPORTED, format!("type {} is not supported yet", name)));
         }
         _ => return Ok(None),
@@ -464,6 +470,8 @@ pub enum Value {
     Hstore(Hstore),
     /// Cents.
     Money(i64),
+    /// The text as written; see the `xml` crate.
+    Xml(String),
     Geo(Box<builtins::geo::Geo>),
     Xid(u32),
     /// Block and 1-based line pointer.

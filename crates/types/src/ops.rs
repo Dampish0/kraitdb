@@ -78,6 +78,7 @@ pub fn type_of(value: &Value) -> Type {
         Value::Varbit(_) => Type::Varbit,
         Value::Hstore(_) => Type::Hstore,
         Value::Money(_) => Type::Money,
+        Value::Xml(_) => Type::Xml,
         Value::Geo(g) => Type::of_geo(g.kind()),
         Value::Xid(_) => Type::Xid,
         Value::Tid(..) => Type::Tid,
@@ -288,6 +289,8 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Hstore(x),Value::Hstore(y)) => if x == y { Ordering::Equal } else { x.sort_key().cmp(&y.sort_key()) },
         (Value::Bit(x) | Value::Varbit(x),Value::Bit(y) | Value::Varbit(y)) => x.compare(y),
         (Value::Money(x),Value::Money(y)) => x.cmp(y),
+        // SQL has no comparison of xml values; this only keeps sorting total.
+        (Value::Xml(x),Value::Xml(y)) => x.cmp(y),
         (Value::Xid(x),Value::Xid(y)) => x.cmp(y),
         // `xid = integer` compares the integer's 32 bits, as PostgreSQL does.
         (Value::Xid(x),Value::Int4(y)) => x.cmp(&(*y as u32)),
@@ -337,6 +340,15 @@ pub fn cast(value: &Value, from: Type, to: Type) -> Result<Value, SqlError> {
 pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Result<Value, SqlError> {
     if value.is_null() {
         return Ok(Value::Null);
+    }
+    // xml to a string type gives the text as stored, not as xml_out writes it.
+    if let Value::Xml(s) = value {
+        match to {
+            Type::Text | Type::Varchar => return Ok(Value::Text(s.clone())),
+            Type::Bpchar => return Ok(Value::Bpchar(s.clone())),
+            Type::Citext => return Ok(Value::Citext(s.clone())),
+            _ => {}
+        }
     }
     if from != to {
         if let Value::Bpchar(s) = value {

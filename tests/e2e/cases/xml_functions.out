@@ -1,0 +1,382 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop schema if exists xml_functions cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+create schema xml_functions;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+set search_path to xml_functions, public;
+--
+tag: SET
+
+=== #4 (line 6)
+create table t(id int primary key, name text, doc xml, at timestamp, b bytea);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+insert into t values (1, 'a<b&"c"', '<a/>', '2024-03-05 06:07:08.5', '\x0102ff'), (2, null, null, null, null);
+--
+tag: INSERT 0 2
+
+=== #6 (line 8)
+select xmlelement(name e);
+--
+columns: xmlelement (? 142)
+row: <e/>
+tag: SELECT 1
+
+=== #7 (line 9)
+select xmlelement(name "a b", 'x<y');
+--
+columns: xmlelement (? 142)
+row: <a_x0020_b>x&lt;y</a_x0020_b>
+tag: SELECT 1
+
+=== #8 (line 10)
+select xmlelement(name e, xmlattributes(id, name, 'v' as "k"), name, doc) from t order by id;
+--
+columns: xmlelement (? 142)
+row: "<e id=\"1\" name=\"a&lt;b&amp;&quot;c&quot;\" k=\"v\">a&lt;b&amp;\"c\"<a/></e>"
+row: "<e id=\"2\" k=\"v\"/>"
+tag: SELECT 2
+
+=== #9 (line 11)
+select xmlelement(name e, id, true, at, b, array[1,2]) from t order by id;
+--
+columns: xmlelement (? 142)
+row: <e>1true2024-03-05T06:07:08.5AQL/<element>1</element><element>2</element></e>
+row: <e>2true<element>1</element><element>2</element></e>
+tag: SELECT 2
+
+=== #10 (line 12)
+set xmlbinary = hex;
+--
+tag: SET
+
+=== #11 (line 13)
+select xmlelement(name e, b) from t where id = 1;
+--
+columns: xmlelement (? 142)
+row: <e>0102FF</e>
+tag: SELECT 1
+
+=== #12 (line 14)
+reset xmlbinary;
+--
+tag: RESET
+
+=== #13 (line 15)
+select xmlelement(name e, xmlattributes('<&>"' || chr(10) || chr(9) as a), '>' || chr(13));
+--
+columns: xmlelement (? 142)
+row: "<e a=\"&lt;&amp;&gt;&quot;&#10;&#9;\">&gt;&#x0d;</e>"
+tag: SELECT 1
+
+=== #14 (line 16)
+select xmlelement(name e, xmlattributes(1 + 1));
+--
+ERROR 42601 unnamed XML attribute value must be a column reference [position 41]
+
+=== #15 (line 17)
+select xmlelement(name e, xmlattributes(1 as a, 2 as a));
+--
+ERROR 42601 XML attribute name "a" appears more than once [position 49]
+
+=== #16 (line 18)
+select xmlelement(name e, date '2024-01-02', timestamptz '2024-01-02 03:04:05+02', interval '1 day');
+--
+columns: xmlelement (? 142)
+row: <e>2024-01-022024-01-02T01:04:05+00:001 day</e>
+tag: SELECT 1
+
+=== #17 (line 19)
+select xmlelement(name e, timestamp 'infinity');
+--
+ERROR 22008 timestamp out of range
+
+=== #18 (line 20)
+select xmlforest(id, name, doc as d) from t order by id;
+--
+columns: xmlforest (? 142)
+row: "<id>1</id><name>a&lt;b&amp;\"c\"</name><d><a/></d>"
+row: <id>2</id>
+tag: SELECT 2
+
+=== #19 (line 21)
+select xmlforest(null as a, null::int as b);
+--
+columns: xmlforest (? 142)
+row: NULL
+tag: SELECT 1
+
+=== #20 (line 22)
+select xmlforest(1 + 1);
+--
+ERROR 42601 unnamed XML element value must be a column reference [position 18]
+
+=== #21 (line 23)
+select xmlconcat(doc, '<b/>', null) from t order by id;
+--
+columns: xmlconcat (? 142)
+row: <a/><b/>
+row: <b/>
+tag: SELECT 2
+
+=== #22 (line 24)
+select xmlconcat(null, null);
+--
+columns: xmlconcat (? 142)
+row: NULL
+tag: SELECT 1
+
+=== #23 (line 25)
+select xmlconcat('<?xml version="1.1"?><a/>'::xml, '<?xml version="1.1"?><b/>'::xml);
+--
+columns: xmlconcat (? 142)
+row: "<?xml version=\"1.1\"?><a/><b/>"
+tag: SELECT 1
+
+=== #24 (line 26)
+select xmlconcat(1);
+--
+ERROR 42804 argument of XMLCONCAT must be type xml, not type integer [position 18]
+
+=== #25 (line 27)
+select xmlcomment('hi'), xmlcomment(null);
+--
+columns: xmlcomment (? 142) | xmlcomment (? 142)
+row: <!--hi--> | NULL
+tag: SELECT 1
+
+=== #26 (line 28)
+select xmlcomment('a--b');
+--
+ERROR 2200S invalid XML comment
+
+=== #27 (line 29)
+select xmltext('a<b>&"''' || chr(13));
+--
+columns: xmltext (? 142)
+row: a&lt;b&gt;&amp;&quot;'&#13;
+tag: SELECT 1
+
+=== #28 (line 30)
+select xml('<q/>'), xml('plain');
+--
+columns: xml (? 142) | xml (? 142)
+row: <q/> | plain
+tag: SELECT 1
+
+=== #29 (line 31)
+select xmlpi(name php, 'echo "x";'), xmlpi(name p), xmlpi(name p, '  lead'), xmlpi(name p, null);
+--
+columns: xmlpi (? 142) | xmlpi (? 142) | xmlpi (? 142) | xmlpi (? 142)
+row: "<?php echo \"x\";?>" | <?p?> | <?p lead?> | NULL
+tag: SELECT 1
+
+=== #30 (line 32)
+select xmlpi(name xml, 'x');
+--
+ERROR 42601 invalid XML processing instruction
+
+=== #31 (line 33)
+select xmlpi(name p, 'a?>b');
+--
+ERROR 2200T invalid XML processing instruction
+
+=== #32 (line 34)
+select xmlroot('<a/>'::xml, version '1.1', standalone yes);
+--
+columns: xmlroot (? 142)
+row: "<?xml version=\"1.1\" standalone=\"yes\"?><a/>"
+tag: SELECT 1
+
+=== #33 (line 35)
+select xmlroot('<?xml version="1.1" standalone="yes"?><a/>'::xml, version no value);
+--
+columns: xmlroot (? 142)
+row: "<?xml version=\"1.0\" standalone=\"yes\"?><a/>"
+tag: SELECT 1
+
+=== #34 (line 36)
+select xmlroot('<?xml version="1.1" standalone="yes"?><a/>'::xml, version '1.0', standalone no value);
+--
+columns: xmlroot (? 142)
+row: <a/>
+tag: SELECT 1
+
+=== #35 (line 37)
+select xmlroot('<a/>'::xml, version no value, standalone no);
+--
+columns: xmlroot (? 142)
+row: "<?xml version=\"1.0\" standalone=\"no\"?><a/>"
+tag: SELECT 1
+
+=== #36 (line 38)
+select xmlparse(document '<a/>'), xmlparse(content 'x<a/>'), xmlparse(document '<a> </a>' preserve whitespace);
+--
+columns: xmlparse (? 142) | xmlparse (? 142) | xmlparse (? 142)
+row: <a/> | x<a/> | <a> </a>
+tag: SELECT 1
+
+=== #37 (line 39)
+select xmlparse(document 'abc');
+--
+ERROR 2200M invalid XML document
+
+=== #38 (line 40)
+select xmlparse(content '<a');
+--
+ERROR 2200N invalid XML content
+
+=== #39 (line 41)
+select xmlserialize(content doc as text), xmlserialize(document doc as varchar), xmlserialize(content doc as char(8)) from t where id = 1;
+--
+columns: xmlserialize (text 25) | xmlserialize (varchar 1043) | xmlserialize (bpchar 1042)
+row: <a/> | <a/> | "<a/>    "
+tag: SELECT 1
+
+=== #40 (line 42)
+select xmlserialize(document 'abc'::xml as text);
+--
+ERROR 2200L not an XML document
+
+=== #41 (line 43)
+select xmlserialize(content 'abc'::xml as char(2));
+--
+ERROR 22001 value too long for type character(2)
+
+=== #42 (line 44)
+select xmlserialize(content doc as int) from t;
+--
+ERROR 42846 cannot cast XMLSERIALIZE result to integer [position 8]
+
+=== #43 (line 45)
+select '<a/>'::xml is document, 'x<a/>'::xml is not document, null::xml is document;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | NULL
+tag: SELECT 1
+
+=== #44 (line 46)
+select xml_is_well_formed('<a/>'), xml_is_well_formed('<a>'), xml_is_well_formed_document('abc'), xml_is_well_formed_content('abc');
+--
+columns: xml_is_well_formed (bool 16) | xml_is_well_formed (bool 16) | xml_is_well_formed_document (bool 16) | xml_is_well_formed_content (bool 16)
+row: t | f | f | t
+tag: SELECT 1
+
+=== #45 (line 47)
+set xmloption = document;
+--
+tag: SET
+
+=== #46 (line 48)
+select xml_is_well_formed('abc');
+--
+columns: xml_is_well_formed (bool 16)
+row: f
+tag: SELECT 1
+
+=== #47 (line 49)
+reset xmloption;
+--
+tag: RESET
+
+=== #48 (line 50)
+select xmlagg(xmlelement(name i, id) order by id desc) from t;
+--
+columns: xmlagg (? 142)
+row: <i>2</i><i>1</i>
+tag: SELECT 1
+
+=== #49 (line 51)
+select xmlagg(doc) from t;
+--
+columns: xmlagg (? 142)
+row: <a/>
+tag: SELECT 1
+
+=== #50 (line 52)
+select xmlagg(doc) from t where id > 9;
+--
+columns: xmlagg (? 142)
+row: NULL
+tag: SELECT 1
+
+=== #51 (line 53)
+select id, xmlagg(xmlelement(name n, name)) over (order by id) from t order by id;
+--
+columns: id (int4 23) | xmlagg (? 142)
+row: 1 | "<n>a&lt;b&amp;\"c\"</n>"
+row: 2 | "<n>a&lt;b&amp;\"c\"</n><n/>"
+tag: SELECT 2
+
+=== #52 (line 54)
+select xmlelement(name e, id), xmlforest(id), xmlconcat(doc), xmlpi(name p), xmlroot(doc, version '1'), xmlserialize(content doc as text), xmlparse(content 'x'), doc is document, xmlcomment('c') from t where id = 1;
+--
+columns: xmlelement (? 142) | xmlforest (? 142) | xmlconcat (? 142) | xmlpi (? 142) | xmlroot (? 142) | xmlserialize (text 25) | xmlparse (? 142) | ?column? (bool 16) | xmlcomment (? 142)
+row: <e>1</e> | <id>1</id> | <a/> | <?p?> | "<?xml version=\"1\"?><a/>" | <a/> | x | t | <!--c-->
+tag: SELECT 1
+
+=== #53 (line 55)
+create view v as select xmlelement(name "a b", xmlattributes(name, 1 as "x y"), xmlforest(name as n, id), 'c') as e, xmlconcat('<a/>'::xml, '<b/>') as c, xmlpi(name p, 'q') as p, xmlroot('<a/>'::xml, version '1.1', standalone no value) as r, xmlroot('<a/>', version no value) as r2, xmlparse(document '<a/>') as pa, xmlserialize(document '<a/>' as varchar(10)) as s, xmlserialize(content doc as text) as s2, '<a/>'::xml is not document as d, xmlexists('/a' passing by ref doc) as x, xmlcomment('z') as m from t;
+--
+tag: CREATE VIEW
+
+=== #54 (line 56)
+select pg_get_viewdef('v', true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT XMLELEMENT(NAME \"a b\", XMLATTRIBUTES(name AS name, 1 AS \"x y\"), XMLFOREST(name AS n, id AS id), 'c') AS e,\n    XMLCONCAT('<a/>'::xml, '<b/>'::xml) AS c,\n    XMLPI(NAME p, 'q'::text) AS p,\n    XMLROOT('<a/>'::xml, VERSION '1.1'::text, STANDALONE NO VALUE) AS r,\n    XMLROOT('<a/>'::xml, VERSION NO VALUE) AS r2,\n    XMLPARSE(DOCUMENT '<a/>'::text STRIP WHITESPACE) AS pa,\n    XMLSERIALIZE(DOCUMENT '<a/>'::xml AS character varying(10) NO INDENT)::character varying(10) AS s,\n    XMLSERIALIZE(CONTENT doc AS text NO INDENT) AS s2,\n    NOT ('<a/>'::xml) IS DOCUMENT AS d,\n    XMLEXISTS(('/a'::text) PASSING (doc)) AS x,\n    xmlcomment('z'::text) AS m\n   FROM t;"
+tag: SELECT 1
+
+=== #55 (line 57)
+select * from v order by e::text;
+--
+columns: e (? 142) | c (? 142) | p (? 142) | r (? 142) | r2 (? 142) | pa (? 142) | s (varchar 1043) | s2 (text 25) | d (bool 16) | x (bool 16) | m (? 142)
+row: "<a_x0020_b name=\"a&lt;b&amp;&quot;c&quot;\" x_x0020_y=\"1\"><n>a&lt;b&amp;\"c\"</n><id>1</id>c</a_x0020_b>" | <a/><b/> | <?p q?> | "<?xml version=\"1.1\"?><a/>" | <a/> | <a/> | <a/> | <a/> | f | t | <!--z-->
+row: "<a_x0020_b x_x0020_y=\"1\"><id>2</id>c</a_x0020_b>" | <a/><b/> | <?p q?> | "<?xml version=\"1.1\"?><a/>" | <a/> | <a/> | <a/> | NULL | f | NULL | <!--z-->
+tag: SELECT 2
+
+=== #56 (line 58)
+create view w as select xmlelement(name e, xmlattributes(id), id) as e, xmlagg(doc order by id) as g from t group by id;
+--
+tag: CREATE VIEW
+
+=== #57 (line 59)
+select pg_get_viewdef('w', true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT XMLELEMENT(NAME e, XMLATTRIBUTES(id AS id), id) AS e,\n    xmlagg(doc ORDER BY id) AS g\n   FROM t\n  GROUP BY id;"
+tag: SELECT 1
+
+=== #58 (line 60)
+create table d(id int, x xml default xmlelement(name d), check (x is document));
+--
+tag: CREATE TABLE
+
+=== #59 (line 61)
+insert into d(id) values (1);
+--
+tag: INSERT 0 1
+
+=== #60 (line 62)
+insert into d values (2, 'abc');
+--
+ERROR 23514 new row for relation "d" violates check constraint "d_x_check"
+
+=== #61 (line 63)
+select * from d;
+--
+columns: id (int4 23) | x (? 142)
+row: 1 | <d/>
+tag: SELECT 1

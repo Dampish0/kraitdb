@@ -50,6 +50,7 @@ pub(crate) enum AggFunc {
     /// `any_value`: the first value that is not NULL.
     Any,
     StringAgg,
+    XmlAgg,
     CountStar,
     Count,
     Sum,
@@ -488,6 +489,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
         ExprKind::Function { name, args, .. } if name == "#json format" => args.first().map(figure_name).unwrap_or((None,0)),
         ExprKind::Function { name, .. } if name.starts_with("#json") =>
             crate::json_sql::label(name).map_or((None,0), |n| (Some(n.to_string()),2)),
+        ExprKind::Function { name, .. } if name == "#xmlisdocument" => (None,0),
+        ExprKind::Function { name, .. } if name.starts_with("#xml") => (name.strip_prefix('#').map(String::from),2),
         ExprKind::Function { name, .. } => (Some(name.split_once('\0').map_or_else(
             || name.trim_start_matches(sql::WRITTEN), |p| p.1).to_string()), 2),
         // A bit string literal is a cast only inside the server.
@@ -873,6 +876,9 @@ impl<'a> Binder<'a> {
                         return self.cast(value,ty,max_length,at,pos);
                     }
                 }
+                if matches!(&operand.kind, ExprKind::Function { name, .. } if name == "#xmlserialize") {
+                    return self.xml_serialize(operand, ty, max_length, at, pos);
+                }
                 let b = self.bind(operand)?;
                 if ty == Type::Text {
                     if let Some(i) = b.kind.column_slot() {
@@ -890,6 +896,7 @@ impl<'a> Binder<'a> {
                 _ => Err(crate::scalar::bad()),
             },
             ExprKind::Function { name, args, .. } if name.starts_with("#json") => self.sql_json(name, args, at, pos),
+            ExprKind::Function { name, args, .. } if name.starts_with("#xml") => self.sql_xml(name, args, at, pos),
             ExprKind::Function { name, args, builtin: true, .. } if name == "#collate" => self.collate(args, at),
             ExprKind::Function { name, args, .. } if name.starts_with(crate::rules::PATH) => {
                 let (inner, db) = (args.first().ok_or_else(crate::scalar::bad)?, self.engine.ok_or_else(crate::scalar::bad)?);
@@ -1627,8 +1634,11 @@ impl<'a> Binder<'a> {
     /// Resolves the operand types of a comparison, PostgreSQL's way.
     pub(super) fn comparison_operands(&mut self, l: Bound, r: Bound, symbol: &str, at: usize) -> Result<(Bound, Bound), SqlError> {
         use Type::*;
-        if matches!(l.ty, Json | JsonPath) || matches!(r.ty, Json | JsonPath) {
+        if matches!(l.ty, Json | JsonPath | Xml) || matches!(r.ty, Json | JsonPath | Xml) {
             return Err(not_exist_operator(l.ty,symbol,r.ty,at));
+        }
+        if l.ty.element() == Some(Xml) && r.ty.element() == Some(Xml) {
+            return Err(SqlError::new("42883", "could not identify an equality operator for type xml".to_string()));
         }
         // A literal beside an `oid`, `name` or `reg*` value is read as one.
         let (l, r) = if r.ty == Unknown {
@@ -1929,7 +1939,7 @@ impl<'a> Binder<'a> {
         let stats = crate::stats::pair(name);
         let mine = self.engine.map_or(false,|db| db.has_aggregate(name));
         let aggregate = mine || opts.within || stats.is_some() || matches!(name, "every" | "array_agg" | "range_agg" | "range_intersect_agg" |
-            "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and" | "any_value"
+            "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "xmlagg" | "bool_or" | "bool_and" | "any_value"
             | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
             ) || crate::json_sql::aggregate(name).is_some();
         let old = self.srfs.len();
@@ -2135,7 +2145,7 @@ impl<'a> Binder<'a> {
                 (AggFunc::FloatStats(op),Some(self.coerce_implicit(y,Type::Float8)?),
                     if op == "regr_count" { Type::Int8 } else { Type::Float8 })
             } else { self.aggregate_signature(name, star, bound, at)? };
-            if distinct && matches!(func,AggFunc::Any | AggFunc::Collect | AggFunc::StringAgg | AggFunc::JsonArray(..) | AggFunc::JsonObject(..)) {
+            if distinct && matches!(func,AggFunc::Any | AggFunc::Collect | AggFunc::StringAgg | AggFunc::XmlAgg | AggFunc::JsonArray(..) | AggFunc::JsonObject(..)) {
                 for b in arg.iter().chain(separator.iter()) {
                     if !order.iter().any(|k| k.bound == *b) {
                         order.push(crate::SortKey { bound:b.clone(), descending:false, nulls_first:false });
@@ -2431,6 +2441,8 @@ impl<'a> Binder<'a> {
             }
             "string_agg" if arg.ty == Bytea => Ok((AggFunc::StringAgg,Some(arg),Bytea)),
             "string_agg" => Ok((AggFunc::StringAgg, Some(self.coerce_implicit(arg, Text)?), Text)),
+            "xmlagg" if matches!(arg.ty, Type::Xml | Type::Unknown) =>
+                Ok((AggFunc::XmlAgg, Some(self.coerce_implicit(arg, Type::Xml)?), Type::Xml)),
             "every" | "bool_and" | "bool_or" if matches!(arg.ty, Unknown | Bool) => {
                 let func = if name != "bool_or" { AggFunc::BoolAnd } else { AggFunc::BoolOr };
                 Ok((func, Some(self.coerce_implicit(arg, Bool)?), Bool))

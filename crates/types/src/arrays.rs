@@ -17,7 +17,7 @@ impl array::Element for Value {
     }
     fn extra(&self) -> usize {
         match self {
-            Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) => s.len(),
+            Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) | Value::Xml(s) => s.len(),
             Value::Bytea(b) => b.len(),
             Value::Bit(b) | Value::Varbit(b) => b.bytes().len(),
             Value::Hstore(h) => h.size(),

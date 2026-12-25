@@ -166,7 +166,7 @@ pub(super) fn link(objects: &mut functions_user::Catalog) -> Result<(), SqlError
 /// Whether a user aggregate of a built-in aggregate's name may take these
 /// arguments although the built-in one comes first in the search path.
 pub(super) fn builtin_aggregate(name: &str) -> bool {
-    matches!(name, "count" | "sum" | "min" | "max" | "avg" | "array_agg" | "string_agg" | "every" | "bool_and"
+    matches!(name, "count" | "sum" | "min" | "max" | "avg" | "array_agg" | "string_agg" | "xmlagg" | "every" | "bool_and"
         | "bool_or" | "bit_and" | "bit_or" | "bit_xor" | "json_agg" | "jsonb_agg" | "json_object_agg"
         | "jsonb_object_agg" | "range_agg" | "range_intersect_agg" | "stddev" | "stddev_pop" | "stddev_samp"
         | "variance" | "var_pop" | "var_samp" | "any_value") || crate::json_sql::aggregate(name).is_some()
@@ -181,7 +181,7 @@ fn past_builtin(name: &str, args: &[Bound]) -> bool {
         "sum" | "avg" => user || types().any(|t| !matches!(t, Type::Int2 | Type::Int4 | Type::Int8 | Type::Float4
             | Type::Float8 | Type::Numeric | Type::Interval | Type::Money | Type::Unknown)),
         "min" | "max" => user || types().any(|t| matches!(t, Type::Bool | Type::Uuid | Type::Json | Type::Jsonb)),
-        "count" | "array_agg" | "string_agg" | "every" | "bool_and" | "bool_or" | "bit_and" | "bit_or"
+        "count" | "array_agg" | "string_agg" | "xmlagg" | "every" | "bool_and" | "bool_or" | "bit_and" | "bit_or"
         | "bit_xor" | "json_agg" | "jsonb_agg" | "json_object_agg" | "jsonb_object_agg" | "range_agg"
         | "range_intersect_agg" | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop"
         | "var_samp" | "any_value" => user,

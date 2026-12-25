@@ -1,0 +1,276 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop schema if exists xml_xpath cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+create schema xml_xpath;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+set search_path to xml_xpath, public;
+--
+tag: SET
+
+=== #4 (line 6)
+create table t(id int primary key, doc xml);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+insert into t values (1, '<r a="1"><b id="x">t&amp;1<c/></b><b id="y">2</b><!--cm--><?pi data?></r>');
+--
+tag: INSERT 0 1
+
+=== #6 (line 8)
+insert into t values (2, '<r><b id="z"><![CDATA[<z>]]></b></r>');
+--
+tag: INSERT 0 1
+
+=== #7 (line 9)
+select xpath('/r/b', doc) from t order by id;
+--
+columns: xpath (? 143)
+row: "{\"<b id=\\\"x\\\">t&amp;1<c/></b>\",\"<b id=\\\"y\\\">2</b>\"}"
+row: "{\"<b id=\\\"z\\\"><![CDATA[<z>]]></b>\"}"
+tag: SELECT 2
+
+=== #8 (line 10)
+select xpath('//b/@id', doc), xpath('/r/b/text()', doc) from t order by id;
+--
+columns: xpath (? 143) | xpath (? 143)
+row: {x,y} | {t&amp;1,2}
+row: {z} | {<![CDATA[<z>]]>}
+tag: SELECT 2
+
+=== #9 (line 11)
+select xpath('//b[1]', doc), xpath('//b[last()]/@id', doc), xpath('//b[position() > 1]', doc) from t where id = 1;
+--
+columns: xpath (? 143) | xpath (? 143) | xpath (? 143)
+row: "{\"<b id=\\\"x\\\">t&amp;1<c/></b>\"}" | {y} | "{\"<b id=\\\"y\\\">2</b>\"}"
+tag: SELECT 1
+
+=== #10 (line 12)
+select xpath('//b[@id="y" and not(c)]', doc), xpath('//b[. > 1]', doc), xpath('(//b)[2]/@id', doc) from t where id = 1;
+--
+columns: xpath (? 143) | xpath (? 143) | xpath (? 143)
+row: "{\"<b id=\\\"y\\\">2</b>\"}" | "{\"<b id=\\\"y\\\">2</b>\"}" | {y}
+tag: SELECT 1
+
+=== #11 (line 13)
+select xpath('//comment()|//processing-instruction()|/r/@a', doc) from t where id = 1;
+--
+columns: xpath (? 143)
+row: "{1,<!--cm-->,\"<?pi data?>\"}"
+tag: SELECT 1
+
+=== #12 (line 14)
+select xpath('//*[contains(., "1") or starts-with(@id, "y")]/@id', doc) from t where id = 1;
+--
+columns: xpath (? 143)
+row: {x,y}
+tag: SELECT 1
+
+=== #13 (line 15)
+select xpath('//c/..', doc), xpath('/r/child::b/descendant::c', doc), xpath('/r/*', doc) from t where id = 1;
+--
+columns: xpath (? 143) | xpath (? 143) | xpath (? 143)
+row: "{\"<b id=\\\"x\\\">t&amp;1<c/></b>\"}" | {<c/>} | "{\"<b id=\\\"x\\\">t&amp;1<c/></b>\",\"<b id=\\\"y\\\">2</b>\"}"
+tag: SELECT 1
+
+=== #14 (line 16)
+select xpath('count(//b)', doc), xpath('1 div 0', doc), xpath('1 div 3', doc), xpath('-1 div 0', doc), xpath('0 div 0', doc) from t where id = 1;
+--
+columns: xpath (? 143) | xpath (? 143) | xpath (? 143) | xpath (? 143) | xpath (? 143)
+row: {2} | {Infinity} | {0.3333333333333333} | {-Infinity} | {NaN}
+tag: SELECT 1
+
+=== #15 (line 17)
+select xpath('string(/r)', doc), xpath('name(/*)', doc), xpath('1 = 1', doc) from t where id = 2;
+--
+columns: xpath (? 143) | xpath (? 143) | xpath (? 143)
+row: {&lt;z&gt;} | {r} | {true}
+tag: SELECT 1
+
+=== #16 (line 18)
+select xpath('/', '<?xml version="1.0"?><!--a--><r/>');
+--
+columns: xpath (? 143)
+row: "{\"<!--a-->\n<r/>\n\"}"
+tag: SELECT 1
+
+=== #17 (line 19)
+select xpath('/r', '<r a="&#10;&lt;&quot;''">e&#13;</r>');
+--
+columns: xpath (? 143)
+row: "{\"<r a=\\\"&#10;&lt;&quot;'\\\">e&#13;</r>\"}"
+tag: SELECT 1
+
+=== #18 (line 20)
+select xpath('//q', '<a xmlns:z="urn:p"><z:q z:k="v">w</z:q></a>');
+--
+columns: xpath (? 143)
+row: {}
+tag: SELECT 1
+
+=== #19 (line 21)
+select xpath('//p:q', '<a xmlns:z="urn:p"><z:q z:k="v">w</z:q></a>', array[array['p', 'urn:p']]);
+--
+columns: xpath (? 143)
+row: "{\"<z:q xmlns:z=\\\"urn:p\\\" z:k=\\\"v\\\">w</z:q>\"}"
+tag: SELECT 1
+
+=== #20 (line 22)
+select xpath('name(//z:q)', '<a xmlns:p="urn:p"><p:q/></a>', array[array['z', 'urn:p']]);
+--
+columns: xpath (? 143)
+row: {p:q}
+tag: SELECT 1
+
+=== #21 (line 23)
+select xpath('/a', '<a xmlns="urn:u"/>'), xpath('//x:b', '<a xmlns="urn:u"><b>1</b></a>', array[array['x', 'urn:u']]);
+--
+columns: xpath (? 143) | xpath (? 143)
+row: {} | "{\"<b xmlns=\\\"urn:u\\\">1</b>\"}"
+tag: SELECT 1
+
+=== #22 (line 24)
+select xpath('//*[local-name()="b"]', '<p:a xmlns:p="u"><p:b><p:c/></p:b></p:a>');
+--
+columns: xpath (? 143)
+row: "{\"<p:b xmlns:p=\\\"u\\\"><p:c/></p:b>\"}"
+tag: SELECT 1
+
+=== #23 (line 25)
+select xpath('//@*', '<a xmlns="urn:u" b="2"/>');
+--
+columns: xpath (? 143)
+row: {2}
+tag: SELECT 1
+
+=== #24 (line 26)
+select xpath('/a', '<a/>', '{}'), xpath('/a', '<a/>', array[]::text[]);
+--
+columns: xpath (? 143) | xpath (? 143)
+row: {<a/>} | {<a/>}
+tag: SELECT 1
+
+=== #25 (line 27)
+select xpath('/a', '<a/>', array['p', 'u']);
+--
+ERROR 22000 invalid array for XML namespace mapping
+
+=== #26 (line 28)
+select xpath('/a', '<a/>', array[array['p', null]]);
+--
+ERROR 22004 neither namespace name nor URI may be null
+
+=== #27 (line 29)
+select xpath('/p:a', '<a/>');
+--
+ERROR XX000 could not create XPath object
+
+=== #28 (line 30)
+select xpath('nope()', '<a/>');
+--
+ERROR XX000 could not create XPath object
+
+=== #29 (line 31)
+select xpath('//[', '<a/>');
+--
+ERROR XX000 invalid XPath expression
+
+=== #30 (line 32)
+select xpath('', '<a/>');
+--
+ERROR 22000 empty XPath expression
+
+=== #31 (line 33)
+select xpath('/a', 'abc');
+--
+ERROR 2200M could not parse XML document
+
+=== #32 (line 34)
+select xpath(null, '<a/>'), xpath('/a', null);
+--
+columns: xpath (? 143) | xpath (? 143)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #33 (line 35)
+select pg_typeof(xpath('/a', '<a/>')), (xpath('//b/text()', doc))[1]::text from t where id = 1;
+--
+columns: pg_typeof (? 2206) | xpath (text 25)
+row: xml[] | t&amp;1
+tag: SELECT 1
+
+=== #34 (line 36)
+select xpath_exists('//c', doc), xpath_exists('1 = 2', doc), xpath_exists('count(//nope)', doc) from t order by id;
+--
+columns: xpath_exists (bool 16) | xpath_exists (bool 16) | xpath_exists (bool 16)
+row: t | t | t
+row: f | t | t
+tag: SELECT 2
+
+=== #35 (line 37)
+select xpath_exists('//p:q', '<p:q xmlns:p="u"/>', array[array['p', 'u']]), xpath_exists('/a', null);
+--
+columns: xpath_exists (bool 16) | xpath_exists (bool 16)
+row: t | NULL
+tag: SELECT 1
+
+=== #36 (line 38)
+select xpath_exists('/a', 'abc');
+--
+ERROR 2200M could not parse XML document
+
+=== #37 (line 39)
+select id from t where xmlexists('//b[@id="y"]' passing by ref doc) order by id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #38 (line 40)
+select id from t where xmlexists('//c' passing doc by value);
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #39 (line 41)
+select xmlexists('1 = 2' passing '<a/>'), xmlexists('/a' passing (null::xml));
+--
+columns: xmlexists (bool 16) | xmlexists (bool 16)
+row: t | NULL
+tag: SELECT 1
+
+=== #40 (line 42)
+select xmlexists('/a' passing 'abc');
+--
+ERROR 2200M could not parse XML document
+
+=== #41 (line 43)
+create view v as select id, (xpath('//b/@id', doc))[1]::text as first, xpath_exists('//c', doc) as c from t;
+--
+tag: CREATE VIEW
+
+=== #42 (line 44)
+select pg_get_viewdef('v', true);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id,\n    (xpath('//b/@id'::text, doc))[1]::text AS first,\n    xpath_exists('//c'::text, doc) AS c\n   FROM t;"
+tag: SELECT 1
+
+=== #43 (line 45)
+select * from v order by id;
+--
+columns: id (int4 23) | first (text 25) | c (bool 16)
+row: 1 | x | t
+row: 2 | z | f
+tag: SELECT 2

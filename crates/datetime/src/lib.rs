@@ -90,20 +90,26 @@ pub struct Style {
     pub escape: bool,
     /// extra_float_digits: above 0 the shortest text that reads back exactly.
     pub digits: i8,
+    /// xmloption = document: text read as xml has to be one.
+    pub xml_document: bool,
+    /// xmlbinary = hex.
+    pub xml_hex: bool,
 }
 
 /// A `Style` in four bytes, so that it doesn't grow `Zone`, which every
-/// value has room for. The digits, -15 to 3, also carry the escape flag.
+/// value has room for. The last byte holds the digits, -15 to 3, in its low
+/// five bits and the escape, document and hex flags above them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Packed(Dates, Order, Intervals, i8);
-
-const ESCAPE: i8 = -64;
+struct Packed(Dates, Order, Intervals, u8);
 
 impl Style {
-    pub const DEFAULT: Style = Style { dates: Dates::Iso, order: Order::Mdy, intervals: Intervals::Postgres, escape: false, digits: 1 };
+    pub const DEFAULT: Style = Style { dates: Dates::Iso, order: Order::Mdy, intervals: Intervals::Postgres, escape: false, digits: 1,
+        xml_document: false, xml_hex: false };
 
     const fn packed(self) -> Packed {
-        Packed(self.dates,self.order,self.intervals,if self.escape { self.digits.wrapping_add(ESCAPE) } else { self.digits })
+        let flags = (if self.escape { 32 } else { 0 }) | (if self.xml_document { 64 } else { 0 })
+            | (if self.xml_hex { 128 } else { 0 });
+        Packed(self.dates,self.order,self.intervals,(self.digits.wrapping_add(15) as u8 & 31) | flags)
     }
 }
 
@@ -125,9 +131,9 @@ impl Zone {
     }
 
     pub fn style(self) -> Style {
-        let Packed(dates,order,intervals,digits) = self.3;
-        let escape = digits < ESCAPE / 2;
-        Style { dates,order,intervals,escape,digits: if escape { digits.wrapping_sub(ESCAPE) } else { digits } }
+        let Packed(dates,order,intervals,byte) = self.3;
+        Style { dates,order,intervals,escape: byte & 32 != 0,digits: ((byte & 31) as i8).wrapping_sub(15),
+            xml_document: byte & 64 != 0,xml_hex: byte & 128 != 0 }
     }
 
     /// The same zone for a session that writes and reads values this way.

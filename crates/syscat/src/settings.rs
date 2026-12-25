@@ -511,9 +511,9 @@ static SETTINGS: [Setting; 230] = [
     row("work_mem", Int, "user", "kB", "4096", ("64", "2147483647"), "", "Resource Usage / Memory",
         "Sets the maximum memory to be used for query workspaces.", "This much memory can be used by each internal sort operation and hash table before switching to temporary disk files.", Free),
     row("xmlbinary", Enum, "user", "", "base64", ("", ""), "base64,hex", "Client Connection Defaults / Statement Behavior",
-        "Sets how binary values are to be encoded in XML.", "", Fixed),
+        "Sets how binary values are to be encoded in XML.", "", Used),
     row("xmloption", Enum, "user", "", "content", ("", ""), "content,document", "Client Connection Defaults / Statement Behavior",
-        "Sets whether XML data in implicit parsing and serialization operations is to be considered as documents or content fragments.", "", Fixed),
+        "Sets whether XML data in implicit parsing and serialization operations is to be considered as documents or content fragments.", "", Used),
     row("zero_damaged_pages", Bool, "superuser", "", "off", ("", ""), "", "Developer Options",
         "Continues processing past damaged page headers.", "Detection of a damaged page header normally causes PostgreSQL to report an error, aborting the current transaction. Setting \"zero_damaged_pages\" to true causes the system to instead report a warning, zero out the damaged page, and continue processing. This behavior will destroy data, namely all the rows on the damaged page.", Fixed),
 ];

@@ -96,6 +96,11 @@ pub fn signature(name: &str,args: &[Bound],family: &Families) -> Option<Signatur
     }
     Some(match (name,n) {
         ("cash_words",1) => (vec![Money],Text),
+        ("xmlcomment" | "xmltext" | "xml",1) => (vec![Text],Xml),
+        ("xml_is_well_formed" | "xml_is_well_formed_document" | "xml_is_well_formed_content",1) => (vec![Text],Bool),
+        ("xmlconcat2",2) => (vec![Xml,Xml],Xml),
+        ("xpath",2..=3) => optional(vec![Text,Xml,Array(25)],Array(142)),
+        ("xpath_exists",2..=3) => optional(vec![Text,Xml,Array(25)],Bool),
         ("cashlarger" | "cashsmaller",2) => (vec![Money,Money],Money),
         ("cash_cmp",2) => (vec![Money,Money],Int4),
         ("host",1) => (vec![Inet],Text),
@@ -199,6 +204,8 @@ pub fn apply(name: &str,a: &[Value],ty: Type,zone: types::Zone) -> Res<Value> {
     if name == "quote_nullable" {
         return Ok(Text(text::quote_nullable(a.first().and_then(shown).as_deref())));
     }
+    // Not strict: NULL is no value to join.
+    if name == "xmlconcat2" { return crate::xml_sql::apply("#xmlconcat",a,zone); }
     if a.iter().any(Value::is_null) { return Ok(Null); }
     if let Some(Range(t,_)) = a.iter().find(|x| matches!(x,Range(..))) {
         if matches!(name,"<@" | ">>") {
@@ -211,6 +218,15 @@ pub fn apply(name: &str,a: &[Value],ty: Type,zone: types::Zone) -> Res<Value> {
     let count = |i: usize| match a.get(i) { Some(Int4(n)) => Some(*n), _ => None };
     Ok(match (name,a) {
         ("|/",[Float8(x)]) if *x < 0.0 => return Err(SqlError::new("2201F","cannot take square root of a negative number".to_string())),
+        ("xpath",[Text(path),Xml(document),..]) => crate::xml_sql::xpath(path,document,a.get(2),zone)?,
+        ("xpath_exists",[Text(path),Xml(document),..]) => Bool(crate::xml_sql::xpath_exists(path,document,a.get(2))?),
+        ("xmlcomment",[Text(s)]) => Xml(types::xml::comment(s)
+            .ok_or_else(|| SqlError::new("2200S","invalid XML comment".to_string()))?),
+        ("xmltext",[Text(s)]) => Xml(types::xml::text_node(s)),
+        ("xml",[Text(s)]) => Xml(types::xml_value(s,zone.style().xml_document)?),
+        ("xml_is_well_formed",[Text(s)]) => Bool(types::xml_value(s,zone.style().xml_document).is_ok()),
+        ("xml_is_well_formed_document",[Text(s)]) => Bool(types::xml_value(s,true).is_ok()),
+        ("xml_is_well_formed_content",[Text(s)]) => Bool(types::xml_value(s,false).is_ok()),
         ("|/",[Float8(x)]) => Float8(x.sqrt()),
         ("||/",[Float8(x)]) => Float8(x.cbrt()),
         ("uuid_extract_version",[Uuid(u)]) => u.extract_version().map_or(Null,Int2),

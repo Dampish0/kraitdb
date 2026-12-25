@@ -11,6 +11,7 @@ mod event_triggers;
 mod json_deparse;
 mod json_eval;
 mod json_sql;
+mod xml_sql;
 mod json_table;
 mod dml;
 mod sample;

@@ -51,7 +51,7 @@ fn element_size(ty: Type, v: &Value) -> usize {
 pub fn stored_width(ty: Type, v: &Value) -> usize {
     match v {
         Value::Null => 0,
-        Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) => varlena(s.len()),
+        Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) | Value::Xml(s) => varlena(s.len()),
         Value::Bytea(b) => varlena(b.len()),
         Value::Hstore(h) => varlena(h.size().saturating_add(h.len().saturating_mul(8)).saturating_add(4)),
         Value::Bit(b) | Value::Varbit(b) => varlena(b.bytes().len().saturating_add(4)),
@@ -130,6 +130,8 @@ fn scalar(p: &Params, sample: &[Value]) -> Result<ColumnStat, SqlError> {
         return Ok(out);
     }
     out.width = (total_width as f64 / nonnull_cnt as f64) as i32;
+    // Without equality there is nothing to count.
+    if p.ty == Type::Xml || p.ty.element() == Some(Type::Xml) { return Ok(out); }
     let values_cnt = values.len();
     let totalrows = p.totalrows;
     let mut stadistinct: f64;

@@ -1418,7 +1418,7 @@ impl Engine {
         let mut sort = Vec::new();
         for item in &s.order_by {
             let bound = resolve_key(&mut binder, &item.expr, &targets)?;
-            if matches!(bound.ty,Type::Json | Type::JsonPath | Type::Xid) || bound.ty.geo().is_some() {
+            if matches!(bound.ty,Type::Json | Type::JsonPath | Type::Xid | Type::Xml) || bound.ty.geo().is_some() {
                 let mut e = SqlError::at("42883",format!("could not identify an ordering operator for type {}",bound.ty.name()),item.expr.position);
                 e.hint = Some("Use an explicit ordering operator or modify the query.".to_string());
                 return Err(e);
