@@ -296,7 +296,7 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
             } else if name.starts_with("current_") { name.to_ascii_uppercase() }
             else {
                 let mut args = args.iter().map(|e|expression(db,e)).collect::<Option<Vec<_>>>()?;
-                crate::search::deparse_config(name,&mut args);
+                crate::search::deparse_config(db,name,&mut args);
                 let pin = literals::Pin::read(name);
                 if let Some(o) = pin.as_ref().and_then(|p| db.objects.operators.get(&p.operator)) {
                     let symbol = db.operator_shown(o);

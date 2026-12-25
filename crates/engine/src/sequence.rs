@@ -740,7 +740,7 @@ impl Engine {
                 Dependent::Type { id } => types.push(id),
                 Dependent::Attribute { id,name } => {
                     let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };
-                    let change = sql::TypeAction::DropAttribute(name.clone(),true);
+                    let change = sql::TypeAction::DropAttribute(name.clone(),true,true);
                     ty.alter(&change,&named::stored_type)?;
                     ty.history.push(format!("ALTER TYPE {}.{} DROP ATTRIBUTE {}",
                         system::quote(self.space_name(ty.schema)),system::quote(&ty.name),system::quote(&name)));

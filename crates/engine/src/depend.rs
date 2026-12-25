@@ -270,6 +270,10 @@ impl Edges<'_> {
             }
         }
         for (&oid, c) in &db.objects.collations { self.add((COLLATION, oid, 0), (NAMESPACE, c.schema, 0), NORMAL); }
+        for (&table, &(_, of)) in &db.objects.typed { self.add((RELATION, table, 0), (TYPE, of, 0), NORMAL); }
+        for (&oid, c) in &db.objects.configurations {
+            self.add((search_configs::CLASS, oid, 0), (NAMESPACE, c.schema, 0), NORMAL);
+        }
         Ok(())
     }
 

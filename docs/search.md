@@ -1,8 +1,8 @@
 # Full-text search
 
 rattleDB runs PostgreSQL 17's full-text search: the `tsvector` and `tsquery`
-types, the `simple`, `english` and `french` configurations, matching and
-ranking, `ts_headline`, generated and trigger-maintained columns, and GIN indexes.
+types, the `simple`, `english` and `french` configurations and your own,
+matching and ranking, `ts_headline`, generated and trigger-maintained columns, and GIN indexes.
 Nothing has to be installed.
 
 ```sql
@@ -41,21 +41,44 @@ index expression.
 
 | Group | Names |
 |---|---|
-| Build | `to_tsvector` (text, `json`, `jsonb`), `array_to_tsvector`, `to_tsquery`, `plainto_tsquery`, `phraseto_tsquery`, `websearch_to_tsquery` |
+| Build | `to_tsvector` (text, `json`, `jsonb`), `json_to_tsvector`, `jsonb_to_tsvector`, `array_to_tsvector`, `to_tsquery`, `plainto_tsquery`, `phraseto_tsquery`, `websearch_to_tsquery` |
 | Match | `@@` (`tsvector`, `tsquery`, `text` in all forms) |
-| Combine | `\|\|`, `&&`, `!!`, `<->`, `@>`, `<@`, `tsquery_phrase`, `ts_rewrite` (three arguments) |
+| Combine | `\|\|`, `&&`, `!!`, `<->`, `@>`, `<@`, `tsquery_phrase`, `ts_rewrite` (three arguments, or a query that returns the substitutions) |
 | Change | `setweight`, `strip`, `ts_delete`, `ts_filter`, `unnest`, `tsvector_to_array`, `length`, `numnode`, `querytree` |
 | Rank and show | `ts_rank`, `ts_rank_cd`, `ts_headline` |
 | Inspect | `ts_lexize`, `ts_parse`, `ts_token_type`, `ts_debug`, `ts_stat`, `get_current_ts_config` |
 | Maintain | the triggers `tsvector_update_trigger` and `tsvector_update_trigger_column` |
 
 `ts_headline` takes `MaxWords`, `MinWords`, `ShortWord`, `HighlightAll`,
-`MaxFragments`, `StartSel`, `StopSel` and `FragmentDelimiter`.
+`MaxFragments`, `StartSel`, `StopSel` and `FragmentDelimiter`. Over `json` and
+`jsonb` it marks each string value and keeps the document's shape.
+
+The query of `ts_rewrite(query, sql)` must be a single `SELECT` of two
+`tsquery` columns. It runs as the caller.
+
+## Configurations
+
+```sql
+CREATE EXTENSION unaccent;
+CREATE TEXT SEARCH CONFIGURATION fr (COPY = french);
+ALTER TEXT SEARCH CONFIGURATION fr
+    ALTER MAPPING FOR hword, hword_part, word WITH unaccent, french_stem;
+```
+
+`CREATE TEXT SEARCH CONFIGURATION` takes `COPY` or `PARSER = default`. `ALTER`
+takes `ADD MAPPING`, `ALTER MAPPING` (also `REPLACE`), `DROP MAPPING`,
+`RENAME TO`, `OWNER TO` and `SET SCHEMA`; `DROP` and `COMMENT ON` work as in
+PostgreSQL. A token type takes up to four of `simple`, `english_stem`,
+`french_stem` and `unaccent`, which filters the word for those after it.
+Stored generation expressions, defaults, `CHECK` constraints, indexes and views
+that name a configuration hold back its `DROP` (`2BP01`).
 
 ## Indexes
 
 GIN `tsvector_ops`, the default GIN class of `tsvector`, indexes a column or
-an expression and serves `@@`. See [indexes](indexes.md#gin).
+an expression and serves `@@`. See [indexes](indexes.md#gin). GiST
+`tsvector_ops` serves `@@`, and GiST `tsquery_ops` serves `@>` and `<@` on a
+`tsquery` column.
 
 The index is asked for the lexemes that a matching row must hold: every side
 of `&` and of a phrase, one side of `|`, and every lexeme with a prefix.
@@ -66,7 +89,8 @@ The heap recheck then applies the whole query, with its phrases and weights.
 ## Catalogs
 
 `pg_ts_parser`, `pg_ts_template`, `pg_ts_dict`, `pg_ts_config` and
-`pg_ts_config_map` list the built-in objects with PostgreSQL's OIDs, so
+`pg_ts_config_map` list the built-in objects with PostgreSQL's OIDs, and user
+configurations, so
 psql's `\dF` and `\dFd` work.
 
 ## Design
@@ -77,7 +101,8 @@ psql's `\dF` and `\dFd` work.
   descriptions of the algorithms, and their stop words,
   matching, ranking and headlines.
 - `crates/engine/src/search.rs` binds and applies the functions and
-  operators; `search_triggers.rs` the two triggers.
+  operators; `search_documents.rs` handles JSON documents and `ts_rewrite` of
+  a query; `search_configs.rs` user configurations; `search_triggers.rs` the two triggers.
 - `crates/am/src/gin_search.rs` turns a query into the index's clauses.
 - Rows store values in PostgreSQL's binary format under tags 37 (`tsvector`)
   and 38 (`tsquery`).
@@ -88,17 +113,30 @@ French words (`crates/fts/src/fixtures.rs`). As in PostgreSQL, words over
 
 ## Limits and differences
 
-- Only the `simple`, `english` and `french` configurations, the `default`
-  parser and the `simple`, `english_stem` and `french_stem` dictionaries
-  exist. PostgreSQL's other languages (`arabic` to `yiddish`) raise `42704`.
-- `CREATE`, `ALTER` and `DROP TEXT SEARCH ...` raise `0A000`, so there are no
-  user configurations or dictionaries, and `unaccent` can't be put in front
-  of a stemmer.
-- There is no GiST class for `tsvector` or `tsquery` (`0A000`), and no btree
-  class for `regconfig` beyond that of its OID.
-- `ts_headline` of `json` and `jsonb` documents and the two-argument form of
-  `ts_rewrite` are not implemented, nor are `json_to_tsvector` and
-  `jsonb_to_tsvector`.
+- Only the `simple`, `english` and `french` configurations are built in,
+  with the `default` parser and the `simple`, `english_stem`, `french_stem`
+  and (with its extension) `unaccent` dictionaries. PostgreSQL's other
+  languages (`arabic` to `yiddish`) raise `42704`.
+- `CREATE`, `ALTER` and `DROP TEXT SEARCH DICTIONARY`, `PARSER` and `TEMPLATE`
+  raise `0A000`.
+- The built-in configurations can't be altered or dropped (`0A000`);
+  PostgreSQL lets a superuser.
+- Stored expressions keep a configuration's name, so renaming or moving one
+  that they name raises `0A000`; PostgreSQL keeps its OID. A configuration
+  that only a function body names is not seen as a dependency, as in
+  PostgreSQL.
+- `pg_depend` lists a configuration's schema but not its dictionaries.
+- A binary `regconfig` parameter or COPY number that names a user
+  configuration prints as the number until it is read from a table.
+- `ALTER ROLE` and `ALTER DATABASE ... SET default_text_search_config` store
+  a name that isn't there, with PostgreSQL's notice. At login such a value is
+  passed over with a warning. A name without a schema is looked up on the
+  `search_path` that the role's and database's settings give (PostgreSQL 17
+  warned here even with the schema on the role's path), and `SHOW` prints
+  the schema. Missing
+  `USAGE` on the schema does not refuse a login or a `SET`, as it does in
+  PostgreSQL.
+- There is no btree class for `regconfig` beyond that of its OID.
 - Of the templates, only `simple` and `snowball` exist (no `ispell`, `synonym`
   or `thesaurus`), and the parser's support functions have no `(internal)`
   description in `\dFp+`.

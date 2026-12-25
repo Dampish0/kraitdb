@@ -114,8 +114,9 @@ sequentially.
   searched, as in PostgreSQL.
 - citext has no `citext_pattern_ops`, and `regexp_matches`,
   `regexp_split_to_table` match it case-sensitively.
-- `unaccent` takes the dictionary's name as text. There is no `unaccent`
-  [text search](search.md) dictionary, so `'unaccent'::regdictionary` fails.
+- `unaccent()` takes the dictionary's name as text. The `unaccent`
+  [text search](search.md#configurations) dictionary has OID 16300, and
+  `DROP EXTENSION` is held back by the configurations that use it.
 - A levenshtein distance over `levenshtein_less_equal`'s bound comes back as
   the bound plus one.
 - `gist_trgm_ops` narrows as `gin_trgm_ops` does, and no index orders by

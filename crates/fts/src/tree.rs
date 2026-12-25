@@ -140,6 +140,15 @@ impl Query {
         }
     }
 
+    /// The operands of `&` and of `|` in PostgreSQL's order, as `ts_rewrite` of a query leaves them.
+    pub fn sorted(&self) -> Result<Query, SqlError> {
+        let Some(mut root) = Node::of(self)? else { return Ok(self.clone()) };
+        root.sort();
+        let mut items = Vec::new();
+        root.write(&mut items);
+        Ok(Query { items })
+    }
+
     /// `ts_rewrite`: replaces every subtree equal to `target` with `substitute`.
     pub fn rewrite(&self, target: &Query, substitute: &Query) -> Result<Query, SqlError> {
         if self.is_empty() || target.is_empty() {

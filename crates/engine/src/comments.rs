@@ -301,6 +301,10 @@ impl Engine {
                 self.require_owner(id, "operator", &name)?;
                 self.set_comment((OPERATOR, id, 0), &value)?;
             }
+            Target::SearchConfiguration(name) => {
+                let (id, _) = self.owned_configuration(&name)?;
+                self.set_comment((search_configs::CLASS, id, 0), &value)?;
+            }
             Target::Collation(name) => {
                 let (id, _) = self.owned_collation(&name)?;
                 self.set_comment((collations::CLASS, id, 0), &value)?;
@@ -375,6 +379,7 @@ impl Engine {
             OPERATOR => self.objects.operators.contains_key(&id),
             CAST => self.objects.casts.contains_key(&id),
             collations::CLASS => self.objects.collations.contains_key(&id),
+            search_configs::CLASS => id < 16384 || self.objects.configurations.contains_key(&id),
             event_triggers::CLASS => self.objects.events.values().any(|t| t.oid == id),
             statistics_objects::CLASS => self.objects.extended.values().any(|s| s.oid == id),
             TYPE => id < 16384 || self.objects.types.contains_key(&id) || self.tables.values().any(|t| t.oid == id),

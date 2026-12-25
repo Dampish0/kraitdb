@@ -212,9 +212,10 @@ One key column; INCLUDE and `fillfactor`. Classes: `text_ops` (also
 ## GiST over tsvector, pg_trgm and geometry
 
 `tsvector_ops`, `gist_trgm_ops` ([pg_trgm](extensions.md#pg_trgm)),
-`point_ops`, `box_ops`, `circle_ops` and `poly_ops` use GIN's layout, and so
+`tsquery_ops`, `point_ops`, `box_ops`, `circle_ops` and `poly_ops` use GIN's layout, and so
 does every column of an index that has one of them. `tsvector` and trigram
-columns narrow as their GIN classes do; geometric columns read every value.
+columns narrow as their GIN classes do, and `tsquery` columns narrow `@>` and
+`<@` by their lexemes; geometric columns read every value.
 `ORDER BY col <-> x` is a sort: the right order without index support.
 
 An exclusion constraint over geometry (`&&`, `~=`) reads every stored key for
@@ -355,7 +356,6 @@ and set `pg_index.indisclustered`; heap order does not change.
 | btree_gist | fixed OIDs; 18 scalar classes | OIDs assigned by CREATE EXTENSION; 26 classes |
 | BRIN, SP-GiST, GiST over geometry | a B+tree entry per row; many classes read the whole column | block summaries, space partitioning, bounding boxes |
 | `ORDER BY col <-> x` | a sort | KNN index scan |
-| GiST on `tsquery` | `0A000` | supported |
 | `pg_amop`, `pg_amproc` of `gist_trgm_ops` | no rows | present |
 | GIN pending list | none; `fastupdate` ignored | buffered inserts |
 | Planner | fixed preference: btree equality/order, then hash/GIN/GiST, then btree range | cost-based |

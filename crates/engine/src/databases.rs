@@ -530,6 +530,19 @@ impl Engine {
         let mut test = Settings::new("");
         test.is_superuser = self.superuser();
         if !(command == "reset" && name == "all") { test.run(command, name, value.as_deref())?; }
+        // PostgreSQL stores a configuration that it can't find, and says so.
+        if let (true, Some(written)) = (command == "set" && name == "default_text_search_config", value) {
+            if types::search::name_parts(written).len() > 2 {
+                return Err(SqlError::new("0A000",
+                    format!("cross-database references are not implemented: {written}")));
+            }
+            let known = types::search::config(written).is_ok()
+                || self.configuration_setting(&self.settings, written).is_some();
+            if !known {
+                self.remark(SqlError::new("42704",
+                    format!("text search configuration \"{written}\" does not exist")));
+            }
+        }
         let existing = self.sec().db_settings.iter().find(|(_, x)| x.database == database && x.role == role).map(|(&k, x)| (k, x.clone()));
         let (key, mut entry) = match existing {
             Some(e) => e,

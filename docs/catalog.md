@@ -444,6 +444,21 @@ then the provider, name, `collcollate`, `collctype` and `colllocale`, each a
 u32 length and UTF-8 bytes. Its owner is in the ownership records. Older
 servers do not open a database that holds one.
 
+## Text search configurations
+
+Tag 190 is a configuration made by `CREATE TEXT SEARCH CONFIGURATION`: version
+byte 1, u32 schema OID, the name (u32 length and UTF-8 bytes), a byte counting
+the mapped token types, then for each a token type byte, a byte counting its
+dictionaries (at most 4) and their u32 OIDs. Integers are little-endian. Its
+owner is in the ownership records. The `unaccent` dictionary is OID 16300 and
+its template 16301. Older servers do not open a database that holds one.
+
+## Typed tables
+
+Tag 191 names the composite type of a typed table: version byte 1, the table's
+OID and the type's OID (u32 little-endian each). Older servers do not open a
+database that holds one.
+
 ## Access methods (tag 157)
 
 `CREATE ACCESS METHOD` writes one record: tag 157, version 1, a 0 byte, the

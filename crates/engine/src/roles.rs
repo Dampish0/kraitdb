@@ -162,7 +162,7 @@ pub struct DatabaseTarget {
 }
 
 impl Admission {
-    pub fn configure(&self,settings: &mut Settings,name: &str) -> Result<(),SqlError> {
+    pub fn configure(&self,settings: &mut Settings,name: &str) -> Result<Vec<SqlError>,SqlError> {
         settings.is_superuser=self.admin;
         settings.login = name.to_string();
         settings.session = name.to_string();
@@ -173,10 +173,14 @@ impl Admission {
         // becomes the value RESET returns to.
         let none = Vec::new();
         let (general,specific) = self.database.as_ref().map_or((&none,&none),|t| (&t.general,&t.specific));
-        for (k,v) in general { settings.set_default(k,v,true)?; }
-        for (k,v) in &self.config { settings.set_default(k,v,true)?; }
-        for (k,v) in specific { settings.set_default(k,v,true)?; }
-        Ok(())
+        // A stored value that no longer holds is passed over with a warning: it can't lock the
+        // role out.
+        let mut warnings = Vec::new();
+        let mut set = |k: &str,v: &str| if let Err(e) = settings.set_default(k,v,true) { warnings.push(e); };
+        for (k,v) in general { set(k,v); }
+        for (k,v) in &self.config { set(k,v); }
+        for (k,v) in specific { set(k,v); }
+        Ok(warnings)
     }
 }
 

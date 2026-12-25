@@ -198,7 +198,7 @@ impl Engine {
         }
         match action {
             Alter::Multiple(_) | Alter::RenameIndex(_) | Alter::AddMissing(_) | Alter::DropExisting(..) | Alter::Statistics(..) |
-                Alter::Only(_) | Alter::Attach(..) | Alter::Detach(..) | Alter::AttachIndex(_) | Alter::Inherit(_) | Alter::NoInherit(_) => return Err(no_transaction()),
+                Alter::Only(_) | Alter::Attach(..) | Alter::Detach(..) | Alter::AttachIndex(_) | Alter::Inherit(_) | Alter::NoInherit(_) | Alter::Of(_) => return Err(no_transaction()),
             Alter::ColumnType(id,ty,using,collation) => self.change_type(&mut table,id,ty,using.as_ref(),collation.as_ref())?,
             Alter::RenameConstraint(old,new) => {
                 if table.rules.iter().any(|r|r.name==new.name) || table.indexes.iter().any(|x|x.spec.name==new.name) {

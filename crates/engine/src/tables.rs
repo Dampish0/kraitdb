@@ -18,6 +18,7 @@ impl Engine {
         let settings = parameters::Settings { options: parameters::heap(&s.parameters)?, ..Default::default() };
 
         if let Some(of) = &s.parent { return self.create_partition(s,of,schema); }
+        if let Some(of) = &s.of_type { return self.create_typed(s,of,schema,settings); }
 
         let (slots,origins) = self.slots(s)?;
         let (slots,lineage) = self.inherit_slots(s,schema,slots)?;
@@ -193,6 +194,7 @@ impl Engine {
                     tx.drop_relation(table.oid)?;
                     self.forget_statistics(table.oid,&index_ids)?;
                     self.forget_access_method(table.oid)?;
+                    self.forget_typed(table.oid)?;
                 }
                 None if self.relation_exists(schema,&name.name) => {
                     return Err(SqlError::new("42809", format!("\"{}\" is not a table", name.name)));

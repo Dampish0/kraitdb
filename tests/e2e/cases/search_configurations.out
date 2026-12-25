@@ -1,0 +1,629 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE EXTENSION unaccent;
+--
+tag: CREATE EXTENSION
+
+=== #2 (line 3)
+SELECT ts_lexize('unaccent', 'Hôtel'), ts_lexize('unaccent', 'plain');
+--
+columns: ts_lexize (? 1009) | ts_lexize (? 1009)
+row: {Hotel} | NULL
+tag: SELECT 1
+
+=== #3 (line 4)
+CREATE TEXT SEARCH CONFIGURATION c1 (COPY = pg_catalog.english);
+--
+tag: CREATE TEXT SEARCH CONFIGURATION
+
+=== #4 (line 5)
+CREATE TEXT SEARCH CONFIGURATION c1 (COPY = english);
+--
+ERROR 23505 duplicate key value violates unique constraint "pg_ts_config_cfgname_index" [DETAIL: Key (cfgname, cfgnamespace)=(c1, 2200) already exists.]
+
+=== #5 (line 6)
+CREATE TEXT SEARCH CONFIGURATION c2 (COPY = nope);
+--
+ERROR 42704 text search configuration "nope" does not exist
+
+=== #6 (line 7)
+CREATE TEXT SEARCH CONFIGURATION c2 (PARSER = nope);
+--
+ERROR 42704 text search parser "nope" does not exist
+
+=== #7 (line 8)
+CREATE TEXT SEARCH CONFIGURATION c2 (PARSER = default, COPY = english);
+--
+ERROR 42601 cannot specify both PARSER and COPY options
+
+=== #8 (line 9)
+CREATE TEXT SEARCH CONFIGURATION c2 (foo = 1);
+--
+ERROR 42601 text search configuration parameter "foo" not recognized
+
+=== #9 (line 10)
+CREATE TEXT SEARCH CONFIGURATION c2 (PARSER = default);
+--
+tag: CREATE TEXT SEARCH CONFIGURATION
+
+=== #10 (line 11)
+SELECT to_tsvector('c2', 'Les Hôtels of the mère');
+--
+columns: to_tsvector (? 3614)
+row: ""
+tag: SELECT 1
+
+=== #11 (line 12)
+SELECT cfgname, cfgparser::int, n.nspname FROM pg_ts_config c JOIN pg_namespace n ON n.oid = cfgnamespace WHERE cfgname IN ('c1', 'c2') ORDER BY 1;
+--
+columns: cfgname (name 19) | cfgparser (int4 23) | nspname (name 19)
+row: c1 | 3722 | public
+row: c2 | 3722 | public
+tag: SELECT 2
+
+=== #12 (line 13)
+ALTER TEXT SEARCH CONFIGURATION c1 ALTER MAPPING FOR hword, hword_part, word WITH unaccent, english_stem;
+--
+tag: ALTER TEXT SEARCH CONFIGURATION
+
+=== #13 (line 14)
+SELECT to_tsvector('c1', 'Les Hôtels of the the mère');
+--
+columns: to_tsvector (? 3614)
+row: 'hotel':2 'les':1 'mere':6
+tag: SELECT 1
+
+=== #14 (line 15)
+SELECT to_tsquery('c1', 'Hôtels & mère'), plainto_tsquery('public.c1', 'mères hôtels');
+--
+columns: to_tsquery (? 3615) | plainto_tsquery (? 3615)
+row: 'hotel' & 'mere' | 'mere' & 'hotel'
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT to_tsvector('c1'::regconfig, 'Hôtels') @@ websearch_to_tsquery('c1', 'hotel');
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT ts_headline('c1', 'Les Hôtels of the mère', to_tsquery('c1', 'hotel & mere'));
+--
+columns: ts_headline (text 25)
+row: Les <b>Hôtels</b> of the <b>mère</b>
+tag: SELECT 1
+
+=== #17 (line 18)
+SELECT alias, token, dictionaries, dictionary, lexemes FROM ts_debug('c1', 'Hôtel plain');
+--
+columns: alias (text 25) | token (text 25) | dictionaries (? 3770) | dictionary (? 3769) | lexemes (? 1009)
+row: word | Hôtel | {unaccent,english_stem} | unaccent | {Hotel}
+row: blank | " " | {} | NULL | NULL
+row: asciiword | plain | {english_stem} | english_stem | {plain}
+tag: SELECT 3
+
+=== #18 (line 19)
+SELECT maptokentype, mapseqno, d.dictname FROM pg_ts_config_map m JOIN pg_ts_dict d ON d.oid = mapdict
+  WHERE mapcfg = 'c1'::regconfig AND maptokentype IN (1, 2, 11) ORDER BY 1, 2;
+--
+columns: maptokentype (int4 23) | mapseqno (int4 23) | dictname (name 19)
+row: 1 | 1 | english_stem
+row: 2 | 1 | unaccent
+row: 2 | 2 | english_stem
+row: 11 | 1 | english_stem
+tag: SELECT 4
+
+=== #19 (line 21)
+ALTER TEXT SEARCH CONFIGURATION c2 ADD MAPPING FOR word, asciiword WITH unaccent;
+--
+tag: ALTER TEXT SEARCH CONFIGURATION
+
+=== #20 (line 22)
+SELECT to_tsvector('c2', 'Hôtels plain');
+--
+columns: to_tsvector (? 3614)
+row: ""
+tag: SELECT 1
+
+=== #21 (line 23)
+ALTER TEXT SEARCH CONFIGURATION c2 ADD MAPPING FOR nope WITH simple;
+--
+ERROR 22023 token type "nope" does not exist
+
+=== #22 (line 24)
+ALTER TEXT SEARCH CONFIGURATION c2 ADD MAPPING FOR tag WITH nodict;
+--
+ERROR 42704 text search dictionary "nodict" does not exist
+
+=== #23 (line 25)
+ALTER TEXT SEARCH CONFIGURATION c2 ALTER MAPPING FOR word, asciiword WITH unaccent, simple;
+--
+tag: ALTER TEXT SEARCH CONFIGURATION
+
+=== #24 (line 26)
+SELECT to_tsvector('c2', 'Hôtels plain');
+--
+columns: to_tsvector (? 3614)
+row: 'hotels':1 'plain':2
+tag: SELECT 1
+
+=== #25 (line 27)
+ALTER TEXT SEARCH CONFIGURATION c2 ALTER MAPPING REPLACE simple WITH french_stem;
+--
+tag: ALTER TEXT SEARCH CONFIGURATION
+
+=== #26 (line 28)
+SELECT to_tsvector('c2', 'Hôtels mangées');
+--
+columns: to_tsvector (? 3614)
+row: 'hotel':1 'mange':2
+tag: SELECT 1
+
+=== #27 (line 29)
+ALTER TEXT SEARCH CONFIGURATION c2 DROP MAPPING FOR asciiword;
+--
+tag: ALTER TEXT SEARCH CONFIGURATION
+
+=== #28 (line 30)
+ALTER TEXT SEARCH CONFIGURATION c2 DROP MAPPING FOR asciiword;
+--
+ERROR 42704 mapping for token type "asciiword" does not exist
+
+=== #29 (line 31)
+ALTER TEXT SEARCH CONFIGURATION c2 DROP MAPPING IF EXISTS FOR asciiword;
+--
+notice: NOTICE 00000 mapping for token type "asciiword" does not exist, skipping
+tag: ALTER TEXT SEARCH CONFIGURATION
+
+=== #30 (line 32)
+ALTER TEXT SEARCH CONFIGURATION c2 DROP MAPPING IF EXISTS FOR nope;
+--
+ERROR 22023 token type "nope" does not exist
+
+=== #31 (line 33)
+ALTER TEXT SEARCH CONFIGURATION nope DROP MAPPING FOR word;
+--
+ERROR 42704 text search configuration "nope" does not exist
+
+=== #32 (line 34)
+SELECT 'public.c1'::regconfig::text, 'C1'::regconfig::text;
+--
+columns: text (text 25) | text (text 25)
+row: c1 | c1
+tag: SELECT 1
+
+=== #33 (line 35)
+SELECT 'nope'::regconfig;
+--
+ERROR 42704 text search configuration "nope" does not exist [position 8]
+
+=== #34 (line 36)
+SELECT to_tsvector('nope', 'x');
+--
+ERROR 42704 text search configuration "nope" does not exist [position 20]
+
+=== #35 (line 37)
+SELECT c::regconfig::text, to_tsvector(c::regconfig, 'Hôtels') FROM (VALUES ('c1'), ('english')) v(c) ORDER BY 1;
+--
+columns: c (text 25) | to_tsvector (? 3614)
+row: c1 | 'hotel':1
+row: english | 'hôtel':1
+tag: SELECT 2
+
+=== #36 (line 38)
+SET default_text_search_config = 'c1';
+--
+tag: SET
+
+=== #37 (line 39)
+SHOW default_text_search_config;
+--
+columns: default_text_search_config (text 25)
+row: public.c1
+tag: SHOW
+
+=== #38 (line 40)
+SELECT get_current_ts_config()::text, to_tsvector('Hôtels');
+--
+columns: get_current_ts_config (text 25) | to_tsvector (? 3614)
+row: c1 | 'hotel':1
+tag: SELECT 1
+
+=== #39 (line 41)
+SET default_text_search_config = 'nope';
+--
+ERROR 22023 invalid value for parameter "default_text_search_config": "nope"
+
+=== #40 (line 42)
+RESET default_text_search_config;
+--
+tag: RESET
+
+=== #41 (line 43)
+COMMENT ON TEXT SEARCH CONFIGURATION c1 IS 'folds accents';
+--
+tag: COMMENT
+
+=== #42 (line 44)
+SELECT obj_description('c1'::regconfig, 'pg_ts_config'), pg_ts_config_is_visible('c1'::regconfig);
+--
+columns: obj_description (text 25) | pg_ts_config_is_visible (bool 16)
+row: folds accents | t
+tag: SELECT 1
+
+=== #43 (line 46)
+CREATE TABLE d1 (id int, body text, v tsvector GENERATED ALWAYS AS (to_tsvector('c1', body)) STORED);
+--
+tag: CREATE TABLE
+
+=== #44 (line 47)
+CREATE INDEX d1i ON d1 USING gin (to_tsvector('c1', body));
+--
+tag: CREATE INDEX
+
+=== #45 (line 48)
+CREATE VIEW d1v AS SELECT to_tsvector('c1', body) AS v FROM d1;
+--
+tag: CREATE VIEW
+
+=== #46 (line 49)
+INSERT INTO d1 VALUES (1, 'Les Hôtels'), (2, 'mères et filles');
+--
+tag: INSERT 0 2
+
+=== #47 (line 50)
+SELECT id, v FROM d1 ORDER BY id;
+--
+columns: id (int4 23) | v (? 3614)
+row: 1 | 'hotel':2 'les':1
+row: 2 | 'et':2 'fill':3 'mere':1
+tag: SELECT 2
+
+=== #48 (line 51)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #49 (line 52)
+SELECT id FROM d1 WHERE to_tsvector('c1', body) @@ to_tsquery('c1', 'hotel');
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #50 (line 53)
+RESET enable_seqscan;
+--
+tag: RESET
+
+=== #51 (line 54)
+CREATE TABLE d2 (a int, c text DEFAULT to_tsvector('c2', 'Hôtel')::text);
+--
+tag: CREATE TABLE
+
+=== #52 (line 55)
+INSERT INTO d2 (a) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #53 (line 56)
+SELECT * FROM d2;
+--
+columns: a (int4 23) | c (text 25)
+row: 1 | 'hotel':1
+tag: SELECT 1
+
+=== #54 (line 57)
+DROP TEXT SEARCH CONFIGURATION c1;
+--
+ERROR 2BP01 cannot drop text search configuration c1 because other objects depend on it
+
+=== #55 (line 58)
+DROP TEXT SEARCH CONFIGURATION c1 CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP TEXT SEARCH CONFIGURATION
+
+=== #56 (line 59)
+SELECT id, body FROM d1 ORDER BY id;
+--
+columns: id (int4 23) | body (text 25)
+row: 1 | Les Hôtels
+row: 2 | mères et filles
+tag: SELECT 2
+
+=== #57 (line 60)
+DROP EXTENSION unaccent;
+--
+ERROR 2BP01 cannot drop extension unaccent because other objects depend on it
+
+=== #58 (line 61)
+DROP EXTENSION unaccent CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP EXTENSION
+
+=== #59 (line 62)
+SELECT count(*) FROM pg_ts_config WHERE cfgname IN ('c1', 'c2');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #60 (line 63)
+INSERT INTO d2 (a) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #61 (line 64)
+SELECT * FROM d2 ORDER BY a;
+--
+columns: a (int4 23) | c (text 25)
+row: 1 | 'hotel':1
+row: 2 | NULL
+tag: SELECT 2
+
+=== #62 (line 65)
+DROP TEXT SEARCH CONFIGURATION c2;
+--
+ERROR 42704 text search configuration "c2" does not exist
+
+=== #63 (line 66)
+DROP TEXT SEARCH CONFIGURATION IF EXISTS c2;
+--
+notice: NOTICE 00000 text search configuration "c2" does not exist, skipping
+tag: DROP TEXT SEARCH CONFIGURATION
+
+=== #64 (line 67)
+DROP TEXT SEARCH CONFIGURATION IF EXISTS nosuch.c2;
+--
+notice: NOTICE 00000 schema "nosuch" does not exist, skipping
+tag: DROP TEXT SEARCH CONFIGURATION
+
+=== #65 (line 69)
+CREATE SCHEMA sx;
+--
+tag: CREATE SCHEMA
+
+=== #66 (line 70)
+CREATE TEXT SEARCH CONFIGURATION sx.c9 (COPY = simple);
+--
+tag: CREATE TEXT SEARCH CONFIGURATION
+
+=== #67 (line 71)
+CREATE TEXT SEARCH CONFIGURATION c8 (COPY = sx.c9);
+--
+tag: CREATE TEXT SEARCH CONFIGURATION
+
+=== #68 (line 72)
+SELECT 'c9'::regconfig;
+--
+ERROR 42704 text search configuration "c9" does not exist [position 8]
+
+=== #69 (line 73)
+SELECT 'sx.c9'::regconfig::text, to_tsvector('sx.c9', 'Words');
+--
+columns: text (text 25) | to_tsvector (? 3614)
+row: sx.c9 | 'words':1
+tag: SELECT 1
+
+=== #70 (line 74)
+ALTER TEXT SEARCH CONFIGURATION c8 RENAME TO c7;
+--
+tag: ALTER TEXT SEARCH CONFIGURATION
+
+=== #71 (line 75)
+ALTER TEXT SEARCH CONFIGURATION c7 SET SCHEMA sx;
+--
+tag: ALTER TEXT SEARCH CONFIGURATION
+
+=== #72 (line 76)
+ALTER TEXT SEARCH CONFIGURATION sx.c7 RENAME TO c9;
+--
+ERROR 42710 text search configuration "c9" already exists in schema "sx"
+
+=== #73 (line 77)
+DROP SCHEMA sx;
+--
+ERROR 2BP01 cannot drop schema sx because other objects depend on it
+
+=== #74 (line 78)
+DROP SCHEMA sx CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA
+
+=== #75 (line 79)
+SELECT count(*) FROM pg_ts_config WHERE cfgname IN ('c7', 'c9');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #76 (line 80)
+DROP TABLE d1, d2;
+--
+tag: DROP TABLE
+
+=== #77 (line 82)
+SET default_text_search_config = 'nope';
+--
+ERROR 22023 invalid value for parameter "default_text_search_config": "nope"
+
+=== #78 (line 83)
+SET default_text_search_config = 'pg_catalog.hotel';
+--
+ERROR 22023 invalid value for parameter "default_text_search_config": "pg_catalog.hotel"
+
+=== #79 (line 84)
+SET default_text_search_config = 'a.b.c';
+--
+ERROR 0A000 cross-database references are not implemented: a.b.c
+
+=== #80 (line 85)
+SELECT set_config('default_text_search_config', 'nope', false);
+--
+ERROR 22023 invalid value for parameter "default_text_search_config": "nope"
+
+=== #81 (line 86)
+CREATE SCHEMA cfg;
+--
+tag: CREATE SCHEMA
+
+=== #82 (line 87)
+CREATE TEXT SEARCH CONFIGURATION cfg.hotel (COPY = french);
+--
+tag: CREATE TEXT SEARCH CONFIGURATION
+
+=== #83 (line 88)
+SET default_text_search_config = 'hotel';
+--
+ERROR 22023 invalid value for parameter "default_text_search_config": "hotel"
+
+=== #84 (line 89)
+SET default_text_search_config = 'cfg.hotel';
+--
+tag: SET
+
+=== #85 (line 90)
+SHOW default_text_search_config;
+--
+columns: default_text_search_config (text 25)
+row: cfg.hotel
+tag: SHOW
+
+=== #86 (line 91)
+SELECT to_tsvector('Hôtels de la Gare'), get_current_ts_config()::text;
+--
+columns: to_tsvector (? 3614) | get_current_ts_config (text 25)
+row: 'gar':4 'hôtel':1 | cfg.hotel
+tag: SELECT 1
+
+=== #87 (line 92)
+CREATE TABLE docs (lang regconfig, body text);
+--
+tag: CREATE TABLE
+
+=== #88 (line 93)
+INSERT INTO docs VALUES ('cfg.hotel', 'Hotels'), ('english', 'running');
+--
+tag: INSERT 0 2
+
+=== #89 (line 94)
+SELECT lang, to_tsvector(lang, body) FROM docs ORDER BY body;
+--
+columns: lang (? 3734) | to_tsvector (? 3614)
+row: cfg.hotel | 'hotel':1
+row: english | 'run':1
+tag: SELECT 2
+
+=== #90 (line 95)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #91 (line 96)
+CREATE TEXT SEARCH CONFIGURATION cfg.gone (COPY = simple);
+--
+tag: CREATE TEXT SEARCH CONFIGURATION
+transaction status: T
+
+=== #92 (line 97)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #93 (line 98)
+SET default_text_search_config = 'cfg.gone';
+--
+ERROR 22023 invalid value for parameter "default_text_search_config": "cfg.gone"
+
+=== #94 (line 99)
+SET search_path = cfg, public;
+--
+tag: SET
+
+=== #95 (line 100)
+SET default_text_search_config = 'hotel';
+--
+tag: SET
+
+=== #96 (line 101)
+SHOW default_text_search_config;
+--
+columns: default_text_search_config (text 25)
+row: cfg.hotel
+tag: SHOW
+
+=== #97 (line 102)
+SELECT lang, lang::text FROM public.docs ORDER BY body;
+--
+columns: lang (? 3734) | lang (text 25)
+row: hotel | hotel
+row: english | english
+tag: SELECT 2
+
+=== #98 (line 103)
+SELECT get_current_ts_config();
+--
+columns: get_current_ts_config (? 3734)
+row: hotel
+tag: SELECT 1
+
+=== #99 (line 104)
+RESET search_path;
+--
+tag: RESET
+
+=== #100 (line 105)
+SELECT lang, lang::text FROM docs ORDER BY body;
+--
+columns: lang (? 3734) | lang (text 25)
+row: cfg.hotel | cfg.hotel
+row: english | english
+tag: SELECT 2
+
+=== #101 (line 106)
+SELECT 'cfg.hotel'::regconfig::oid::int::regconfig, 0::regconfig, 'simple'::regconfig::oid::int::regconfig;
+--
+columns: regconfig (? 3734) | regconfig (? 3734) | regconfig (? 3734)
+row: cfg.hotel | - | simple
+tag: SELECT 1
+
+=== #102 (line 107)
+RESET default_text_search_config;
+--
+tag: RESET
+
+=== #103 (line 108)
+CREATE FUNCTION words(text) RETURNS tsvector LANGUAGE plpgsql SET search_path = cfg SET default_text_search_config = 'hotel' AS 'begin return to_tsvector($1); end';
+--
+notice: NOTICE 42704 text search configuration "hotel" does not exist
+tag: CREATE FUNCTION
+
+=== #104 (line 109)
+SELECT public.words('Hotels de la Gare');
+--
+columns: words (? 3614)
+row: 'gar':4 'hotel':1
+tag: SELECT 1
+
+=== #105 (line 110)
+DROP FUNCTION words(text);
+--
+tag: DROP FUNCTION
+
+=== #106 (line 111)
+DROP TABLE docs;
+--
+tag: DROP TABLE
+
+=== #107 (line 112)
+DROP SCHEMA cfg CASCADE;
+--
+notice: NOTICE 00000 drop cascades to text search configuration cfg.hotel
+tag: DROP SCHEMA

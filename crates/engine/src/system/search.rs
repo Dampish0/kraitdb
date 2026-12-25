@@ -61,6 +61,8 @@ pub(super) fn rows(name: &str, rows: &mut Rows) {
                 fts::Dictionary::Simple => (SIMPLE_TEMPLATE, N),
                 fts::Dictionary::EnglishStem => (SNOWBALL_TEMPLATE, text("language = 'english', stopwords = 'english'")),
                 fts::Dictionary::FrenchStem => (SNOWBALL_TEMPLATE, text("language = 'french', stopwords = 'french'")),
+                // Its rows come with the extension.
+                fts::Dictionary::Unaccent => continue,
             };
             rows.push(&[("oid", id(dictionary.oid())), ("dictname", text(dictionary.name())),
                 ("dictnamespace", id(CATALOG)), ("dictowner", id(OWNER)), ("dicttemplate", id(template)),
@@ -72,7 +74,7 @@ pub(super) fn rows(name: &str, rows: &mut Rows) {
         },
         "pg_ts_config_map" => for config in fts::Config::ALL {
             for (kind, _, _) in fts::parser::TOKEN_TYPES {
-                let Some(dictionary) = config.dictionary(kind) else { continue };
+                let Some(dictionary) = config.chain(kind).dictionaries().next() else { continue };
                 rows.push(&[("mapcfg", id(config.oid())), ("maptokentype", I(i32::from(kind))), ("mapseqno", I(1)),
                     ("mapdict", id(dictionary.oid()))]);
             }

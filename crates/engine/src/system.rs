@@ -194,7 +194,7 @@ impl Engine {
         match name {
             "pg_type" => { type_rows(&mut rows); self.extension_type_rows(&mut rows); }
             "pg_ts_config" | "pg_ts_config_map" | "pg_ts_dict" | "pg_ts_parser" | "pg_ts_template" =>
-                search::rows(name,&mut rows),
+                { search::rows(name,&mut rows); self.search_rows(name,&mut rows); }
             "pg_statistic" | "pg_stats" => self.statistic_rows(&mut rows)?,
             "pg_statistic_ext" | "pg_statistic_ext_data" | "pg_stats_ext" => self.statistic_ext_rows(name,&mut rows),
             "pg_proc" | "routines" | "parameters" => {
@@ -552,7 +552,7 @@ impl Engine {
                     }
                     if name == "pg_attribute" {
                         for (i,(field,ty)) in fields.iter().enumerate() {
-                            attribute(self,rows,oid,i,&ColumnDef { collation:0,physical:Default::default(),generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:None,
+                            attribute(self,rows,oid,i,&ColumnDef { collation:0,physical:Default::default(),generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:t.modifiers.get(i).copied().flatten(),
                                 dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false,(0,true));
                         }
                     }

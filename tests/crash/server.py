@@ -1327,6 +1327,70 @@ def files(root):
     return sorted(p.name for p in (root / "db" / "base").iterdir())
 
 
+def search_names(root):
+    """A restart with a login setting that names a text search configuration, two databases
+    that number their configurations alike, and a typed table."""
+    root.mkdir()
+    name = "default_text_search_config"
+
+    def login(database, user="r", **params):
+        return pgclient.connect("127.0.0.1", PORT, user=user, database=database, timeout=120, **params)
+
+    def warned(c):
+        return [(n["S"], n["C"], n["M"]) for n in c.startup_notices]
+
+    invalid = [("WARNING", "22023", f'invalid value for parameter "{name}": "cfg.hotel"')]
+    with server(root), connect() as c:
+        query(c, "create database s1")
+        query(c, "create database s2")
+        query(c, "create role r login")
+        with connect_to("s1") as s1:
+            query(s1, "create schema cfg")
+            query(s1, "grant usage on schema cfg to r")
+            query(s1, "create text search configuration cfg.hotel (copy = french)")
+            query(s1, "create table docs(lang regconfig, body text)")
+            query(s1, "grant select on docs to r")
+            query(s1, "insert into docs values('cfg.hotel', 'hotels'), ('english', 'running')")
+            query(s1, f"alter role r set {name} = 'cfg.hotel'")
+            query(s1, "create type lim as (a varchar(3), n numeric(5,2))")
+            query(s1, "create table tl of lim")
+        with connect_to("s2") as s2:
+            query(s2, "create text search configuration first (copy = simple)")
+            query(s2, "create table d2(lang regconfig)")
+            query(s2, "insert into d2 values('first')")
+            stored = query(s2, f"alter database s2 set {name} = 'cfg.hotel'")
+            assert [n["C"] for n in stored.notices] == ["42704"], stored
+    with server(root):
+        with login("s1") as c:
+            assert warned(c) == [], c.startup_notices
+            assert query(c, f"show {name}").rows == [["cfg.hotel"]]
+            assert query(c, "select lang, to_tsvector(body) from docs where lang <> 'english'").rows \
+                == [["cfg.hotel", "'hotel':1"]]
+        for database, user in [("rattledb", "r"), ("s2", "r"), ("s2", "rattledb")]:
+            with login(database, user) as c:
+                assert warned(c) == invalid, (database, user, c.startup_notices)
+                assert query(c, f"show {name}").rows == [["pg_catalog.english"]]
+        with login("s1", "rattledb") as c:
+            assert query(c, "select lang from docs order by 1").rows == [["english"], ["cfg.hotel"]]
+            assert query(c, "select reloftype::regtype::text from pg_class where relname='tl'").rows == [["lim"]]
+            assert query(c, "select atttypmod from pg_attribute where attrelid='tl'::regclass and attnum>0 "
+                            "order by attnum").rows == [["7"], ["327686"]]
+            error(c, "insert into tl(a) values('abcd')", "22001")
+        with login("s2", "rattledb") as c:
+            assert query(c, "select lang from d2").rows == [["first"]]
+        try:
+            login("s2", default_text_search_config="cfg.hotel").close()
+            raise AssertionError("a startup packet may not name a missing configuration")
+        except pgclient.ServerError as e:
+            assert e.fields["S"] == "FATAL" and e.fields["C"] == "22023", e.fields
+        with login("s1", "rattledb") as c:
+            query(c, "drop table docs")
+            query(c, "drop text search configuration cfg.hotel")
+        with login("s1") as c:
+            assert warned(c) == invalid, c.startup_notices
+    print("search names: 2 databases, restart, 4 logins past a setting that names nothing there")
+
+
 def databases(root, n):
     """Same-named tables in three databases written by concurrent sessions,
     with CREATE and DROP DATABASE under SIGKILL. After every restart each
@@ -1572,6 +1636,7 @@ if __name__ == "__main__":
             objects(root)
         elif mode == "restart":
             restart(root)
+            search_names(root / "names")
         elif mode == "dml":
             dml(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
         elif mode == "analyze":

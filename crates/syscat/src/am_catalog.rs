@@ -8,6 +8,7 @@ pub const OPCLASSES: [&str; 2] = [
 10062|783|poly_ops|2594|604|t|603
 10063|783|circle_ops|2595|718|t|603
 10072|783|tsvector_ops|3655|3614|t|3642
+10075|783|tsquery_ops|3702|3615|t|20
 10092|3580|bytea_minmax_ops|4064|17|t|17
 10093|3580|bytea_bloom_ops|4578|17|f|17
 10098|3580|int8_minmax_ops|4054|20|t|20
@@ -83,6 +84,7 @@ pub const OPFAMILIES: [&str; 1] = [
 2595|783|circle_ops
 3474|4000|range_ops
 3655|783|tsvector_ops
+3702|783|tsquery_ops
 3794|4000|network_ops
 4015|4000|quad_point_ops
 4016|4000|kd_point_ops
@@ -187,6 +189,8 @@ pub const AMOPS: [&str; 8] = [
 10347|2595|718|718|12|s|2590|783|0
 10348|2595|718|600|15|o|3291|783|1970
 10364|3655|3614|3615|1|s|3636|783|0
+10372|3702|3615|3615|7|s|3693|783|0
+10373|3702|3615|3615|8|s|3694|783|0
 10422|4015|600|600|11|s|4161|4000|0
 10423|4015|600|600|30|s|506|4000|0
 10424|4015|600|600|1|s|507|4000|0
@@ -679,6 +683,12 @@ pub const AMPROCS: [&str; 7] = [
 10231|3655|3614|3614|6|gtsvector_picksplit
 10232|3655|3614|3614|7|gtsvector_same
 10233|3655|3614|3614|10|gtsvector_options
+10234|3702|3615|3615|1|pg_catalog.gtsquery_consistent
+10235|3702|3615|3615|2|gtsquery_union
+10236|3702|3615|3615|3|gtsquery_compress
+10237|3702|3615|3615|5|gtsquery_penalty
+10238|3702|3615|3615|6|gtsquery_picksplit
+10239|3702|3615|3615|7|gtsquery_same
 10278|3474|3831|3831|1|spg_range_quad_config
 10279|3474|3831|3831|2|spg_range_quad_choose
 10280|3474|3831|3831|3|spg_range_quad_picksplit

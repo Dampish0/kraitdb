@@ -11,6 +11,8 @@ pub(super) struct Named {
     pub kind: Data,
     /// The domain of each field of a composite type, or 0.
     pub domains: Vec<u32>,
+    /// The length or precision of each field, as a column keeps it.
+    pub modifiers: Vec<Option<usize>>,
 }
 
 #[derive(Clone)]
@@ -84,6 +86,7 @@ fn label(s: &str) -> Result<(),SqlError> {
 impl Named {
     pub fn new(schema: u32,name: &str,a: &TypeAction,resolve: &Resolve) -> Result<Self,SqlError> {
         let mut domains = Vec::new();
+        let mut modifiers = Vec::new();
         let kind = match a {
             TypeAction::Enum(labels) => {
                 let mut seen = BTreeSet::new();
@@ -103,9 +106,10 @@ impl Named {
                 let mut seen = BTreeSet::new();
                 for (n,t) in fields {
                     if !seen.insert(n) { return Err(SqlError::new("42701",format!("column \"{}\" specified more than once",n))); }
-                    let (ty,_,domain) = resolve(t)?;
+                    let (ty,modifier,domain) = resolve(t)?;
                     out.push((n.clone(),ty));
                     domains.push(domain);
+                    modifiers.push(modifier);
                 }
                 Data::Composite(out)
             }
@@ -118,7 +122,7 @@ impl Named {
             }
             _ => return Err(invalid()),
         };
-        let mut ty = Named { schema,name: name.to_string(),history: Vec::new(),kind,domains };
+        let mut ty = Named { schema,name: name.to_string(),history: Vec::new(),kind,domains,modifiers };
         if let TypeAction::Domain(_,actions) = a {
             for action in actions { ty.alter(&TypeAction::AlterDomain(action.clone()),resolve)?; }
         }
@@ -132,6 +136,10 @@ impl Named {
         }
         // The catalog record itself says which schema the type is in.
         if matches!(a,TypeAction::SetSchema(..)) { return Ok(()); }
+        if let TypeAction::Attributes(changes) = a {
+            for change in changes { self.alter_attribute(change,resolve)?; }
+            return Ok(());
+        }
         if matches!(a,TypeAction::AddAttribute(..) | TypeAction::DropAttribute(..)
             | TypeAction::AlterAttribute(..) | TypeAction::RenameAttribute(..)) {
             return self.alter_attribute(a,resolve);
@@ -196,31 +204,35 @@ impl Named {
         let duplicate = |f: &str| SqlError::new("42701",format!("column \"{}\" of relation \"{}\" already exists",f,name));
         let find = |fields: &[(String,Type)],f: &str| fields.iter().position(|(n,_)| n == f);
         match a {
-            TypeAction::AddAttribute(f,t) => {
+            TypeAction::AddAttribute(f,t,_) => {
                 if find(fields,f).is_some() { return Err(duplicate(f)); }
                 if fields.len() >= MAX_COLUMNS { return Err(SqlError::new("54011","too many columns".to_string())); }
-                let (ty,_,domain) = resolve(t)?;
+                let (ty,modifier,domain) = resolve(t)?;
                 fields.push((f.clone(),ty));
                 self.domains.push(domain);
+                self.modifiers.push(modifier);
             }
-            TypeAction::DropAttribute(f,skip) => match find(fields,f) {
+            TypeAction::DropAttribute(f,skip,_) => match find(fields,f) {
                 Some(i) => {
-                    if i >= self.domains.len() { return Err(invalid()); }
+                    if i >= self.domains.len() || i >= self.modifiers.len() { return Err(invalid()); }
                     fields.remove(i);
                     self.domains.remove(i);
+                    self.modifiers.remove(i);
                 }
                 None if *skip => {}
                 None => return Err(missing(f)),
             },
-            TypeAction::AlterAttribute(f,t) => {
+            TypeAction::AlterAttribute(f,t,_) => {
                 let i = find(fields,f).ok_or_else(|| missing(f))?;
-                let (ty,_,domain) = resolve(t)?;
-                if let (Some(field),Some(d)) = (fields.get_mut(i),self.domains.get_mut(i)) {
+                let (ty,modifier,domain) = resolve(t)?;
+                if let (Some(field),Some(d),Some(m)) =
+                    (fields.get_mut(i),self.domains.get_mut(i),self.modifiers.get_mut(i)) {
                     field.1 = ty;
                     *d = domain;
+                    *m = modifier;
                 }
             }
-            TypeAction::RenameAttribute(f,to) => {
+            TypeAction::RenameAttribute(f,to,_) => {
                 let i = find(fields,f).ok_or_else(|| missing(f))?;
                 if find(fields,to).is_some() { return Err(duplicate(to)); }
                 if let Some(field) = fields.get_mut(i) { field.0 = to.clone(); }
@@ -493,11 +505,20 @@ impl Engine {
                     ty.schema = schema;
                 }
                 TypeAction::AddAttribute(..) | TypeAction::DropAttribute(..) | TypeAction::AlterAttribute(..)
-                    | TypeAction::RenameAttribute(..) => self.attributes_free(id,a)?,
+                    | TypeAction::RenameAttribute(..) | TypeAction::Attributes(_) => self.attributes_free(id,a)?,
                 _ => {}
             }
             ty.alter(a,&resolve)?;
-            if let TypeAction::DropAttribute(field,true) = a {
+            if let (TypeAction::Attributes(changes),Data::Composite(fields)) = (a,&t.kind) {
+                for change in changes {
+                    let TypeAction::DropAttribute(field,true,_) = change else { continue; };
+                    if !fields.iter().any(|(n,_)| n == field) {
+                        self.remark(SqlError::new("00000",
+                            format!("column \"{}\" of relation \"{}\" does not exist, skipping",field,t.name)));
+                    }
+                }
+            }
+            if let TypeAction::DropAttribute(field,true,_) = a {
                 if ty.domains.len() == t.domains.len() {
                     let notice = format!("column \"{}\" of relation \"{}\" does not exist, skipping",field,t.name);
                     return Ok(QueryResult::command("ALTER TYPE".to_string()).with_notice("NOTICE",SqlError::new("00000",notice)));
@@ -553,7 +574,7 @@ impl Engine {
         }
         // A view's text holds the attribute's name, which nothing rewrites.
         let users: Vec<(u32,String)> = match a {
-            TypeAction::RenameAttribute(old,_) => self.tables.values().filter(|t| t.view.as_ref()
+            TypeAction::RenameAttribute(old,_,_) => self.tables.values().filter(|t| t.view.as_ref()
                     .map_or(false,|v| v.source.to_lowercase().contains(&old.to_lowercase()) && self.expand(t.oid,v).is_ok()))
                 .map(|t| (t.oid,t.name.clone())).collect(),
             _ => Vec::new(),
@@ -572,6 +593,7 @@ impl Engine {
         if create { self.initial_acl(id,"type",ty.schema,self.uid())?; }
         else { self.revalidate(id,a)?; }
         ty.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,id)?;
+        if !create { self.alter_typed_tables(id,&ty.name,a)?; }
         Ok(QueryResult::command(format!("{} {}",if create {"CREATE"} else {"ALTER"},if domain {"DOMAIN"} else {"TYPE"})))
     }
 
@@ -613,8 +635,11 @@ impl Engine {
         }
         let gone = sequence::Gone { objects: ids.iter().copied().collect(),column: None };
         let mut found = views::Cascade::default();
+        let typed = self.tables_of_types(&ids);
+        self.report_typed(&typed,&mut found);
         self.drop_dependents(&ids,&gone,d.cascade,&mut found)?;
         found.finish(d.cascade,root.as_deref(),&mut result)?;
+        self.drop_tables_of_types(&typed)?;
         for id in ids { self.delete_type(id)?; }
         Ok(result)
     }
@@ -642,7 +667,7 @@ impl Engine {
     }
 
     /// The type of a field or a domain's base, as a new definition names it.
-    fn definition_type(&self,t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
+    pub(super) fn definition_type(&self,t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
         if plpgsql::TypePin::read(&t.name).is_some() {
             return Err(SqlError::new("42704",format!("type \"{}\" does not exist",t.name)));
         }
@@ -662,7 +687,11 @@ impl Engine {
         let named: Vec<&sql::TypeName> = match &action {
             TypeAction::Composite(fields) => fields.iter().map(|f| &f.1).collect(),
             TypeAction::Range(def) => vec![&def.subtype],
-            TypeAction::Domain(t,_) | TypeAction::AddAttribute(_,t) | TypeAction::AlterAttribute(_,t) => vec![t],
+            TypeAction::Domain(t,_) | TypeAction::AddAttribute(_,t,_) | TypeAction::AlterAttribute(_,t,_) => vec![t],
+            TypeAction::Attributes(changes) => changes.iter().filter_map(|c| match c {
+                TypeAction::AddAttribute(_,t,_) | TypeAction::AlterAttribute(_,t,_) => Some(t),
+                _ => None,
+            }).collect(),
             _ => Vec::new(),
         };
         let mut edits = BTreeMap::new();
@@ -697,6 +726,7 @@ impl Engine {
     /// its values.
     fn attributes_free(&self,id: u32,a: &TypeAction) -> Result<(),SqlError> {
         if matches!(a,TypeAction::RenameAttribute(..)) { return Ok(()); }
+        // A list holds at least one action that changes what a value holds.
         for table in self.tables.values().filter(|t| t.kind() != "view") {
             if let Some(c) = table.columns.iter().find(|c| self.holds(c.ty,c.domain,id,0)) {
                 return Err(SqlError::new("0A000",format!("cannot alter type \"{}\" because column \"{}.{}\" uses it",

@@ -578,7 +578,8 @@ impl Settings {
             }
             "search_path" if value::names(raw).is_none() => return Err(bad().with_detail("List syntax is invalid.".to_string())),
             "default_text_search_config" => {
-                value = format!("pg_catalog.{}",types::search::config(raw).map_err(|_| bad())?.name());
+                // The engine's paths, which have a catalog, check that it exists.
+                value = types::search::config_setting(raw).ok_or_else(bad)?;
             }
             "client_encoding" => {
                 value = builtins::encoding::Encoding::parse(raw).ok_or_else(bad)?.name().to_string();
@@ -660,6 +661,8 @@ impl Engine {
             "role" => self.switch(s,command,false,input),
             "session_authorization" => self.switch(s,command,true,input),
             "is_superuser" => Err(SqlError::new("55P02","parameter \"is_superuser\" cannot be changed".to_string())),
+            "default_text_search_config" if command == "set" && input.is_some() =>
+                self.set_configuration(s,input.unwrap_or_default()),
             _ => s.run(command,name,input),
         })?;
         if !local && self.stack.nested() { s.touch(name); }

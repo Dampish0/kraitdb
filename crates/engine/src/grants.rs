@@ -601,7 +601,9 @@ impl Engine {
             // order changed after CREATE OR REPLACE.
             while !owned.is_empty() {
                 let pos=owned.iter().position(|(id,_)| !owned.iter().any(|(other,_)|
-                    self.tables.values().any(|t|t.oid==*other && t.view.as_ref().map_or(false,|v|v.dependencies.contains(id)))))
+                    self.tables.values().any(|t|t.oid==*other && t.view.as_ref().map_or(false,|v|v.dependencies.contains(id)))
+                    // A type goes after its own typed tables.
+                    || self.tables_of_types(&[*id]).iter().any(|(table,_)| table==other)))
                     .ok_or_else(no_transaction)?;
                 let (id,kind)=owned.remove(pos);
                 if !drop { self.transfer(id,&kind,new)?; continue; }
