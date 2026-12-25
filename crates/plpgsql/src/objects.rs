@@ -7,6 +7,7 @@ use ddl::{Alteration, Argument};
 use operators::{OperatorChange, OperatorDef, OperatorRef};
 use casts::CastDef;
 use collations::CollationCommand;
+use search::SearchCommand;
 use events::{EventTriggerChange, EventTriggerDef};
 use parser::Cursor;
 
@@ -31,6 +32,7 @@ pub enum Target {
     Operator(OperatorRef),
     Cast(Box<(Argument, Argument)>),
     Collation(String),
+    SearchConfiguration(String),
     EventTrigger(String),
     Statistics(String),
     LargeObject(u32),
@@ -56,6 +58,7 @@ pub enum ObjectCommand {
     /// Whether `IF EXISTS` was written, and the source and target types.
     DropCast(bool, Box<(Argument, Argument)>),
     Collation(CollationCommand),
+    Search(SearchCommand),
     CreateEventTrigger(Box<EventTriggerDef>),
     AlterEventTrigger(String, EventTriggerChange),
     /// Whether `IF EXISTS` was written, the names and whether `CASCADE` was.
@@ -123,6 +126,11 @@ impl Cursor<'_> {
                 self.need("object")?;
                 Target::LargeObject(self.large_object_id()?)
             }
+            "text" if self.word(0) == "search" && self.word(1) == "configuration" => {
+                self.need("search")?;
+                self.need("configuration")?;
+                Target::SearchConfiguration(self.object()?)
+            }
             "access" | "conversion" | "foreign" | "language" | "publication" | "rule"
             | "server" | "subscription" | "tablespace" | "text" | "transform"
             | "procedural" => {
@@ -158,6 +166,12 @@ impl Cursor<'_> {
             let verb = self.word(0).to_string();
             for _ in 0..=skip { self.bump(); }
             return Ok(Some(ObjectCommand::Collation(self.collation_command(&verb)?)));
+        }
+        if self.word(1) == "text" && self.word(2) == "search" && self.word(3) == "configuration"
+            && matches!(self.word(0), "create" | "drop" | "alter") {
+            let verb = self.word(0).to_string();
+            for _ in 0..4 { self.bump(); }
+            return Ok(Some(ObjectCommand::Search(self.search_command(&verb)?)));
         }
         if self.word(1) == "event" && self.word(2) == "trigger" && matches!(self.word(0), "create" | "drop" | "alter") {
             let verb = self.word(0).to_string();

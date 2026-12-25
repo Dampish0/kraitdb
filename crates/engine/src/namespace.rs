@@ -222,6 +222,11 @@ impl Engine {
             let collations: Vec<u32> = self.objects.collations.iter().filter(|(_,c)| c.schema == id)
                 .map(|(&oid,_)| oid).collect();
             for &oid in &collations { labels.push((oid,format!("collation {}",self.collation_label(oid)),Vec::new())); }
+            let configurations: Vec<u32> = self.objects.configurations.iter().filter(|(_,c)| c.schema == id)
+                .map(|(&oid,_)| oid).collect();
+            for &oid in &configurations {
+                labels.push((oid,format!("text search configuration {}",self.configuration_label(oid)),Vec::new()));
+            }
             for &oid in &types {
                 let ids = match self.objects.types.get(&oid).map(|t| &t.kind) {
                     Some(named::Data::Multirange(_)) => continue,
@@ -236,6 +241,9 @@ impl Engine {
                 .map(|(k,s)| (k.clone(),s.oid,format!("statistics object {}",self.statistics_label(s)))).collect();
             for (_,oid,label) in &extended { labels.push((*oid,label.clone(),Vec::new())); }
             labels.sort_by(|a,b| a.0.cmp(&b.0));
+            // Typed tables of other schemas go with their types.
+            let typed: Vec<(u32,u32)> = self.tables_of_types(&types).into_iter()
+                .filter(|(table,_)| !members.iter().any(|m| m.oid == *table)).collect();
             if !labels.is_empty() {
                 let gone = sequence::Gone { objects: labels.iter().map(|l| l.0).collect(),column: None };
                 let on = format!("schema {}",system::quote(name));
@@ -246,6 +254,12 @@ impl Engine {
                     if !under.contains(&oid) { found.add(label,&on); }
                     for f in self.dependents_of(&ids,&gone)? { found.add(f.label,&f.on); }
                 }
+                for &oid in &configurations {
+                    for d in self.configuration_dependents(oid) {
+                        if let Some((object,on)) = d.line.split_once(" depends on ") { found.add(object.to_string(),on); }
+                    }
+                }
+                self.report_typed(&typed,&mut found);
                 for t in &members {
                     for c in self.heirs(t).into_iter().filter(|c| c.schema != id) {
                         found.add(format!("table {}",self.reg_name(2205,c.oid)),&format!("table {}",self.reg_name(2205,t.oid)));
@@ -264,9 +278,11 @@ impl Engine {
                     self.drop_relations(&DropTable { names: vec![n],if_exists: false,cascade: true },t.kind())?;
                 }
             }
+            self.drop_tables_of_types(&typed)?;
             for s in sequences.iter().filter(|s| s.owner.is_none()) { s.remove(self)?; }
             for oid in operators { self.delete_operator(oid)?; }
             for oid in collations { self.delete_collation(oid)?; }
+            for oid in configurations { self.discard_configuration(oid)?; }
             for oid in functions { self.delete_function(oid)?; }
             for oid in types { self.delete_type(oid)?; }
             for (key,..) in extended { self.delete_statistics(&key)?; }

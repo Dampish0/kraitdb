@@ -98,6 +98,9 @@ pub(super) struct Catalog {
     pub(super) casts: BTreeMap<u32, Arc<casts::Cast>>,
     pub(super) access_methods: access_methods::AccessMethods,
     pub(super) collations: BTreeMap<u32, collations::Collation>,
+    pub(super) configurations: BTreeMap<u32, search_configs::TsConfig>,
+    /// Each typed table's record and type.
+    pub(super) typed: BTreeMap<u32, (u32, u32)>,
     pub(super) events: event_triggers::EventTriggers,
     pub(super) rules: crate::rules::Rules,
     pub(super) extended: statistics_objects::StatisticsObjects,
@@ -153,6 +156,8 @@ impl Catalog {
         if casts::load(self,oid,bytes)? { return Ok(true); }
         if access_methods::load(&mut self.access_methods,oid,bytes)? { return Ok(true); }
         if collations::load(self,oid,bytes)? { return Ok(true); }
+        if search_configs::load(self,oid,bytes)? { return Ok(true); }
+        if typed_tables::load(self,oid,bytes)? { return Ok(true); }
         if event_triggers::load(&mut self.events,oid,bytes)? { return Ok(true); }
         if statistics_objects::load(&mut self.extended,oid,bytes)? { return Ok(true); }
         let mut bindings=Vec::new();
@@ -1417,6 +1422,28 @@ impl Engine {
 
     /// Sends a NOTICE from code that only reads the engine.
     pub(crate) fn inform(&self, error: SqlError) {
+        self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).push(Notice { severity:"NOTICE",error });
+    }
+
+    pub(crate) fn notice_count(&self) -> usize {
+        self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Takes the positions off the notices after the first `from`, for those that a text of its
+    /// own raised.
+    pub(crate) fn unplace_notices(&self, from: usize) {
+        let mut all = self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner());
+        for notice in all.iter_mut().skip(from) {
+            notice.error.position = None;
+        }
+    }
+
+    /// Pass on what a statement run for another one said.
+    pub(super) fn keep_notices(&self, notices: Vec<Notice>) {
+        self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).extend(notices);
+    }
+
+    pub(super) fn remark(&self, error: SqlError) {
         self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).push(Notice { severity:"NOTICE",error });
     }
 

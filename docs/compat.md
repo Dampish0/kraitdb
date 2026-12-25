@@ -369,10 +369,19 @@ changed passes relative to w9-trunk.
 ## Full-text search
 
 [Full-text search](search.md#limits-and-differences) lists the differences:
-only the `simple`, `english` and `french` configurations (other languages raise
-`42704`), `0A000` for `CREATE`/`ALTER`/`DROP TEXT SEARCH` and for GiST
-classes, no `ts_headline` over `json`/`jsonb`, no `json_to_tsvector` and no
-two-argument `ts_rewrite`. The `fts_*` e2e cases are recorded from PostgreSQL 17.11.
+only the `simple`, `english` and `french` configurations are built in (other
+languages raise `42704`), `0A000` for `CREATE`/`ALTER`/`DROP TEXT SEARCH
+DICTIONARY`, `PARSER` and `TEMPLATE`, and built-in configurations can't be
+changed. The `fts_*` and `search_*` e2e cases are recorded from PostgreSQL 17.11.
+
+## Typed tables
+
+`CREATE TABLE ... OF type`, `ALTER TABLE ... OF` and `NOT OF` work, and
+`ALTER TYPE ... CASCADE` changes the typed tables with the type, and dropping
+the type, its schema or its owner's objects with `CASCADE` drops them.
+Identity and collation options on their columns raise `0A000`. The columns
+keep the length and precision of the type's attributes; a cast such as
+`ROW('abcd')::type` does not enforce them, which PostgreSQL does.
 
 ## Extensions
 

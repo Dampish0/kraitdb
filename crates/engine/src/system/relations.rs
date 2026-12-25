@@ -46,7 +46,7 @@ pub(crate) fn class(db: &Engine,rows: &mut Rows,t: &Table,index: Option<&Index>)
     let bound = match (&t.part.parent,index) { (Some((_,span)),None) => text(&partitions::span_text(db,span)), _ => N };
     rows.push(&[("oid",id(oid)),("relname",text(name)),("relnamespace",id(t.schema)),("relkind",text(kind)),
         ("relispartition",B(parent)),("relpartbound",bound),("relhassubclass",B(index.is_none() && t.part.heirs || t.part.key.is_some() && !db.partitions(t).is_empty())),
-        ("reltype",id(if kind == "i" { 0 } else { row_type(oid) })),("reloftype",id(0)),("relowner",id(db.owner_id(t.oid))),
+        ("reltype",id(if kind == "i" { 0 } else { row_type(oid) })),("reloftype",id(db.type_of_table(oid))),("relowner",id(db.owner_id(t.oid))),
         ("reloptions",parameters::relation(t,index)),
         ("relreplident",text(if index.is_some() || t.oid < 16384 || t.view.as_ref().map_or(false,|v| !v.materialized) { "n" } else { t.settings.replica.code() })),
         ("relacl",db.acl_value(oid,"table","").unwrap_or(N)),

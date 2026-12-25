@@ -1,0 +1,566 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TYPE ty_person AS (id int, name text, tags text[]);
+--
+tag: CREATE TYPE
+
+=== #2 (line 3)
+CREATE TABLE ty_a OF ty_person;
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+CREATE TABLE ty_b OF ty_person (PRIMARY KEY (id), name WITH OPTIONS NOT NULL DEFAULT 'anon', CHECK (id > 0));
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE TABLE ty_c OF ty_person (id PRIMARY KEY, name UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+INSERT INTO ty_a VALUES (1, 'a', '{x,y}');
+--
+tag: INSERT 0 1
+
+=== #6 (line 7)
+INSERT INTO ty_b (id) VALUES (1), (2);
+--
+tag: INSERT 0 2
+
+=== #7 (line 8)
+INSERT INTO ty_b VALUES (1, 'dup', NULL);
+--
+ERROR 23505 duplicate key value violates unique constraint "ty_b_pkey" [DETAIL: Key (id)=(1) already exists.]
+
+=== #8 (line 9)
+INSERT INTO ty_b VALUES (0, 'z', NULL);
+--
+ERROR 23514 new row for relation "ty_b" violates check constraint "ty_b_id_check"
+
+=== #9 (line 10)
+INSERT INTO ty_b VALUES (3, NULL, NULL);
+--
+ERROR 23502 null value in column "name" of relation "ty_b" violates not-null constraint
+
+=== #10 (line 11)
+SELECT * FROM ty_a;
+--
+columns: id (int4 23) | name (text 25) | tags (? 1009)
+row: 1 | a | {x,y}
+tag: SELECT 1
+
+=== #11 (line 12)
+SELECT * FROM ty_b ORDER BY id;
+--
+columns: id (int4 23) | name (text 25) | tags (? 1009)
+row: 1 | anon | NULL
+row: 2 | anon | NULL
+tag: SELECT 2
+
+=== #12 (line 13)
+SELECT c.relname, c.reloftype::regtype::text FROM pg_class c WHERE relname IN ('ty_a', 'ty_b') ORDER BY 1;
+--
+columns: relname (name 19) | reloftype (text 25)
+row: ty_a | ty_person
+row: ty_b | ty_person
+tag: SELECT 2
+
+=== #13 (line 14)
+CREATE TABLE ty_bad OF ty_nope;
+--
+ERROR 42704 type "ty_nope" does not exist
+
+=== #14 (line 15)
+CREATE TABLE ty_bad OF int4;
+--
+ERROR 42809 type integer is not a composite type
+
+=== #15 (line 16)
+CREATE TABLE ty_bad OF ty_a;
+--
+ERROR 42809 type ty_a is not a composite type
+
+=== #16 (line 17)
+CREATE TABLE ty_bad OF ty_person (nope NOT NULL);
+--
+ERROR 42703 column "nope" does not exist
+
+=== #17 (line 18)
+CREATE TABLE ty_a OF ty_person;
+--
+ERROR 42P07 relation "ty_a" already exists
+
+=== #18 (line 19)
+CREATE TABLE IF NOT EXISTS ty_a OF ty_person;
+--
+notice: NOTICE 42P07 relation "ty_a" already exists, skipping
+tag: CREATE TABLE
+
+=== #19 (line 20)
+ALTER TABLE ty_a ADD COLUMN x int;
+--
+ERROR 42809 cannot add column to typed table
+
+=== #20 (line 21)
+ALTER TABLE ty_a DROP COLUMN name;
+--
+ERROR 42809 cannot drop column from typed table
+
+=== #21 (line 22)
+ALTER TABLE ty_a ALTER COLUMN id TYPE bigint;
+--
+ERROR 42809 cannot alter column type of typed table
+
+=== #22 (line 23)
+ALTER TABLE ty_a RENAME COLUMN name TO title;
+--
+ERROR 42809 cannot rename column of typed table
+
+=== #23 (line 24)
+ALTER TABLE ty_a ALTER COLUMN name SET NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #24 (line 25)
+ALTER TABLE ty_a ALTER COLUMN name DROP NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #25 (line 26)
+ALTER TYPE ty_person ADD ATTRIBUTE age int;
+--
+ERROR 2BP01 cannot alter type "ty_person" because it is the type of a typed table
+
+=== #26 (line 27)
+ALTER TYPE ty_person ADD ATTRIBUTE age int CASCADE;
+--
+tag: ALTER TYPE
+
+=== #27 (line 28)
+SELECT * FROM ty_a;
+--
+columns: id (int4 23) | name (text 25) | tags (? 1009) | age (int4 23)
+row: 1 | a | {x,y} | NULL
+tag: SELECT 1
+
+=== #28 (line 29)
+ALTER TYPE ty_person RENAME ATTRIBUTE age TO years;
+--
+ERROR 2BP01 cannot alter type "ty_person" because it is the type of a typed table
+
+=== #29 (line 30)
+ALTER TYPE ty_person RENAME ATTRIBUTE age TO years CASCADE;
+--
+tag: ALTER TYPE
+
+=== #30 (line 31)
+ALTER TYPE ty_person ALTER ATTRIBUTE years TYPE bigint CASCADE;
+--
+tag: ALTER TYPE
+
+=== #31 (line 32)
+ALTER TYPE ty_person DROP ATTRIBUTE years;
+--
+ERROR 2BP01 cannot alter type "ty_person" because it is the type of a typed table
+
+=== #32 (line 33)
+ALTER TYPE ty_person DROP ATTRIBUTE tags RESTRICT;
+--
+ERROR 2BP01 cannot alter type "ty_person" because it is the type of a typed table
+
+=== #33 (line 34)
+ALTER TYPE ty_person DROP ATTRIBUTE years CASCADE;
+--
+tag: ALTER TYPE
+
+=== #34 (line 35)
+SELECT * FROM ty_a;
+--
+columns: id (int4 23) | name (text 25) | tags (? 1009)
+row: 1 | a | {x,y}
+tag: SELECT 1
+
+=== #35 (line 37)
+ALTER TABLE ty_a NOT OF;
+--
+tag: ALTER TABLE
+
+=== #36 (line 38)
+SELECT reloftype FROM pg_class WHERE relname = 'ty_a';
+--
+columns: reloftype (oid 26)
+row: 0
+tag: SELECT 1
+
+=== #37 (line 39)
+ALTER TABLE ty_a NOT OF;
+--
+ERROR 42809 "ty_a" is not a typed table
+
+=== #38 (line 40)
+ALTER TABLE ty_a ADD COLUMN extra int;
+--
+tag: ALTER TABLE
+
+=== #39 (line 41)
+ALTER TABLE ty_a OF ty_person;
+--
+ERROR 42804 table has extra column "extra"
+
+=== #40 (line 42)
+ALTER TABLE ty_a DROP COLUMN extra;
+--
+tag: ALTER TABLE
+
+=== #41 (line 43)
+ALTER TABLE ty_a OF ty_person;
+--
+tag: ALTER TABLE
+
+=== #42 (line 44)
+SELECT reloftype::regtype::text FROM pg_class WHERE relname = 'ty_a';
+--
+columns: reloftype (text 25)
+row: ty_person
+tag: SELECT 1
+
+=== #43 (line 45)
+CREATE TABLE ty_p (id int, label text, tags text[]);
+--
+tag: CREATE TABLE
+
+=== #44 (line 46)
+ALTER TABLE ty_p OF ty_person;
+--
+ERROR 42804 table has column "label" where type requires "name"
+
+=== #45 (line 47)
+ALTER TABLE ty_p RENAME COLUMN label TO name;
+--
+tag: ALTER TABLE
+
+=== #46 (line 48)
+ALTER TABLE ty_p ALTER COLUMN tags TYPE text;
+--
+tag: ALTER TABLE
+
+=== #47 (line 49)
+ALTER TABLE ty_p OF ty_person;
+--
+ERROR 42804 table "ty_p" has different type for column "tags"
+
+=== #48 (line 50)
+DROP TABLE ty_p;
+--
+tag: DROP TABLE
+
+=== #49 (line 51)
+CREATE TABLE ty_p (id int, name text);
+--
+tag: CREATE TABLE
+
+=== #50 (line 52)
+ALTER TABLE ty_p OF ty_person;
+--
+ERROR 42804 table is missing column "tags"
+
+=== #51 (line 54)
+DROP TYPE ty_person;
+--
+ERROR 2BP01 cannot drop type ty_person because other objects depend on it
+
+=== #52 (line 55)
+DROP TYPE ty_person CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP TYPE
+
+=== #53 (line 56)
+SELECT count(*) FROM pg_class WHERE relname IN ('ty_a', 'ty_b', 'ty_c');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #54 (line 57)
+DROP TABLE ty_p;
+--
+tag: DROP TABLE
+
+=== #55 (line 59)
+CREATE TYPE ty_lim AS (a varchar(3), n numeric(5,2), d char(4), ts timestamp(0), arr varchar(2)[]);
+--
+tag: CREATE TYPE
+
+=== #56 (line 60)
+CREATE TABLE ty_l OF ty_lim;
+--
+tag: CREATE TABLE
+
+=== #57 (line 61)
+INSERT INTO ty_l VALUES ('abcd', 1, 'x', NULL, NULL);
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #58 (line 62)
+INSERT INTO ty_l VALUES ('abc', 1.239, 'x', '2020-01-01 00:00:00.7', '{ab}');
+--
+tag: INSERT 0 1
+
+=== #59 (line 63)
+SELECT a, n, d, ts, arr FROM ty_l;
+--
+columns: a (varchar 1043) | n (numeric 1700) | d (bpchar 1042) | ts (timestamp 1114) | arr (? 1015)
+row: abc | 1.24 | "x   " | 2020-01-01 00:00:01 | {ab}
+tag: SELECT 1
+
+=== #60 (line 64)
+SELECT attname, atttypmod FROM pg_attribute WHERE attrelid = 'ty_l'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | atttypmod (int4 23)
+row: a | 7
+row: n | 327686
+row: d | 8
+row: ts | 0
+row: arr | 6
+tag: SELECT 5
+
+=== #61 (line 65)
+SELECT a.attname, a.atttypmod FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE c.relname = 'ty_lim' ORDER BY a.attnum;
+--
+columns: attname (name 19) | atttypmod (int4 23)
+row: a | 7
+row: n | 327686
+row: d | 8
+row: ts | 0
+row: arr | 6
+tag: SELECT 5
+
+=== #62 (line 66)
+CREATE TABLE ty_l2 (LIKE ty_l);
+--
+tag: CREATE TABLE
+
+=== #63 (line 67)
+ALTER TABLE ty_l2 OF ty_lim;
+--
+tag: ALTER TABLE
+
+=== #64 (line 68)
+ALTER TABLE ty_l2 NOT OF;
+--
+tag: ALTER TABLE
+
+=== #65 (line 69)
+ALTER TABLE ty_l2 ALTER COLUMN a TYPE varchar(4);
+--
+tag: ALTER TABLE
+
+=== #66 (line 70)
+ALTER TABLE ty_l2 OF ty_lim;
+--
+ERROR 42804 table "ty_l2" has different type for column "a"
+
+=== #67 (line 71)
+DROP TABLE ty_l, ty_l2;
+--
+tag: DROP TABLE
+
+=== #68 (line 72)
+DROP TYPE ty_lim;
+--
+tag: DROP TYPE
+
+=== #69 (line 74)
+CREATE TYPE ty_m AS (a int, b text);
+--
+tag: CREATE TYPE
+
+=== #70 (line 75)
+CREATE TABLE ty_mt OF ty_m (PRIMARY KEY (a));
+--
+tag: CREATE TABLE
+
+=== #71 (line 76)
+INSERT INTO ty_mt VALUES (1, 'x');
+--
+tag: INSERT 0 1
+
+=== #72 (line 77)
+ALTER TYPE ty_m ADD ATTRIBUTE c int CASCADE /* really */;
+--
+tag: ALTER TYPE
+
+=== #73 (line 78)
+ALTER TYPE ty_m ADD ATTRIBUTE "cascade" int;
+--
+ERROR 2BP01 cannot alter type "ty_m" because it is the type of a typed table
+
+=== #74 (line 79)
+ALTER TYPE ty_m ADD ATTRIBUTE e int CASCADE, ADD ATTRIBUTE f int CASCADE;
+--
+tag: ALTER TYPE
+
+=== #75 (line 80)
+ALTER TYPE ty_m ADD ATTRIBUTE g int, ADD ATTRIBUTE h int CASCADE;
+--
+ERROR 2BP01 cannot alter type "ty_m" because it is the type of a typed table
+
+=== #76 (line 81)
+ALTER TYPE ty_m DROP ATTRIBUTE c, DROP ATTRIBUTE f CASCADE;
+--
+ERROR 2BP01 cannot alter type "ty_m" because it is the type of a typed table
+
+=== #77 (line 82)
+ALTER TYPE ty_m DROP ATTRIBUTE c CASCADE, ADD ATTRIBUTE nope nosuchtype CASCADE;
+--
+ERROR 42704 type "nosuchtype" does not exist [position 62]
+
+=== #78 (line 83)
+ALTER TYPE ty_m ADD ATTRIBUTE c text CASCADE, DROP ATTRIBUTE c CASCADE, DROP ATTRIBUTE IF EXISTS zz CASCADE;
+--
+notice: NOTICE 00000 column "zz" of relation "ty_m" does not exist, skipping
+notice: NOTICE 00000 column "zz" of relation "ty_mt" does not exist, skipping
+tag: ALTER TYPE
+
+=== #79 (line 84)
+ALTER TYPE ty_m ALTER ATTRIBUTE b TYPE varchar(10) CASCADE, DROP ATTRIBUTE e CASCADE;
+--
+tag: ALTER TYPE
+
+=== #80 (line 85)
+ALTER TYPE ty_m RENAME ATTRIBUTE b TO bb CASCADE;
+--
+tag: ALTER TYPE
+
+=== #81 (line 86)
+SELECT attname, atttypid::regtype::text, atttypmod FROM pg_attribute WHERE attrelid = 'ty_mt'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (text 25) | atttypmod (int4 23)
+row: a | integer | -1
+row: bb | character varying | 14
+row: f | integer | -1
+row: c | text | -1
+tag: SELECT 4
+
+=== #82 (line 87)
+SELECT * FROM ty_mt;
+--
+columns: a (int4 23) | bb (varchar 1043) | f (int4 23) | c (text 25)
+row: 1 | x | NULL | NULL
+tag: SELECT 1
+
+=== #83 (line 88)
+DROP TABLE ty_mt;
+--
+tag: DROP TABLE
+
+=== #84 (line 89)
+ALTER TYPE ty_m ADD ATTRIBUTE i int, DROP ATTRIBUTE a, ADD ATTRIBUTE a text;
+--
+tag: ALTER TYPE
+
+=== #85 (line 90)
+SELECT a.attname, a.atttypid::regtype::text FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE c.relname = 'ty_m' AND NOT a.attisdropped ORDER BY a.attnum;
+--
+columns: attname (name 19) | atttypid (text 25)
+row: bb | character varying
+row: f | integer
+row: c | text
+row: i | integer
+row: a | text
+tag: SELECT 5
+
+=== #86 (line 91)
+DROP TYPE ty_m;
+--
+tag: DROP TYPE
+
+=== #87 (line 93)
+CREATE SCHEMA ty_s;
+--
+tag: CREATE SCHEMA
+
+=== #88 (line 94)
+CREATE TYPE ty_s.other AS (x int);
+--
+tag: CREATE TYPE
+
+=== #89 (line 95)
+CREATE TABLE ty_u OF ty_s.other;
+--
+tag: CREATE TABLE
+
+=== #90 (line 96)
+CREATE VIEW ty_v AS SELECT x FROM ty_u;
+--
+tag: CREATE VIEW
+
+=== #91 (line 97)
+CREATE TABLE ty_uc () INHERITS (ty_u);
+--
+tag: CREATE TABLE
+
+=== #92 (line 98)
+DROP SCHEMA ty_s;
+--
+ERROR 2BP01 cannot drop schema ty_s because other objects depend on it
+
+=== #93 (line 99)
+DROP SCHEMA ty_s CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA
+
+=== #94 (line 100)
+SELECT count(*) FROM pg_class WHERE relname IN ('ty_u', 'ty_v', 'ty_uc');
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #95 (line 102)
+CREATE ROLE ty_role;
+--
+tag: CREATE ROLE
+
+=== #96 (line 103)
+CREATE TYPE ty_o AS (x int);
+--
+tag: CREATE TYPE
+
+=== #97 (line 104)
+ALTER TYPE ty_o OWNER TO ty_role;
+--
+tag: ALTER TYPE
+
+=== #98 (line 105)
+CREATE TABLE ty_ot OF ty_o;
+--
+tag: CREATE TABLE
+
+=== #99 (line 106)
+ALTER TABLE ty_ot OWNER TO ty_role;
+--
+tag: ALTER TABLE
+
+=== #100 (line 107)
+DROP OWNED BY ty_role;
+--
+tag: DROP OWNED
+
+=== #101 (line 108)
+SELECT count(*) FROM pg_class WHERE relname = 'ty_ot';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #102 (line 109)
+DROP ROLE ty_role;
+--
+tag: DROP ROLE

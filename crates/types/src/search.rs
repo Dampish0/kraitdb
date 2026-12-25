@@ -7,22 +7,24 @@ use fts::{Config, Dictionary};
 
 use crate::{codes, SqlError, Type, Value};
 
-/// The value for an OID, which prints as the number if nothing has it.
+/// The value for an OID as far as no catalog is needed: a built-in object prints by its name, any
+/// other as the number. Objects are numbered per database, so the engine names a user's
+/// configuration where it reads or makes the value.
 pub fn reg_value(ty: Type, oid: u32) -> Value {
     let name = match ty {
-        Type::Regconfig => Config::of_oid(oid).map(Config::name),
-        _ => Dictionary::of_oid(oid).map(Dictionary::name),
+        Type::Regconfig => Config::of_oid(oid).map(|c| c.name().to_string()),
+        _ => Dictionary::of_oid(oid).map(|d| d.name().to_string()),
     };
     let label = match name {
-        Some(name) => name.to_string(),
+        Some(name) => name,
         None if oid == 0 => "-".to_string(),
         None => oid.to_string(),
     };
     Value::Enum(ty.oid(), oid, label)
 }
 
-/// The name as PostgreSQL reads it: without `pg_catalog.`, and in lower case unless quoted.
-fn object_name(input: &str) -> Option<String> {
+/// A written name's parts, in lower case unless quoted.
+pub fn name_parts(input: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut part = String::new();
     let mut quoted = false;
@@ -35,9 +37,36 @@ fn object_name(input: &str) -> Option<String> {
         }
     }
     parts.push(part);
-    match parts.as_slice() {
+    parts
+}
+
+/// The name as PostgreSQL reads it: without `pg_catalog.`.
+fn object_name(input: &str) -> Option<String> {
+    match name_parts(input).as_slice() {
         [name] => Some(name.clone()),
         [schema, name] if schema == "pg_catalog" => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// A name as SQL writes it, quoted where it has to be.
+pub fn quoted(name: &str) -> String {
+    let plain = !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if plain { name.to_string() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
+}
+
+/// The form in which `default_text_search_config` keeps a name: a built-in configuration as
+/// `pg_catalog.x`, any other well formed name as written. None for what can name nothing.
+/// Whether the database has it is for the engine to say.
+pub fn config_setting(input: &str) -> Option<String> {
+    if let Ok(config) = config(input) {
+        return Some(format!("pg_catalog.{}", config.name()));
+    }
+    match name_parts(input).as_slice() {
+        [name] if !name.is_empty() => Some(quoted(name)),
+        [schema, name] if !schema.is_empty() && !name.is_empty() && schema != "pg_catalog" =>
+            Some(format!("{}.{}", quoted(schema), quoted(name))),
         _ => None,
     }
 }

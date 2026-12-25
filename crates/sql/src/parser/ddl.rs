@@ -232,6 +232,11 @@ impl<'a> Parser<'a> {
             let concurrently = self.eat_kw("concurrently");
             if !concurrently { self.eat_kw("finalize"); }
             Alter::Detach(name,concurrently)
+        } else if self.eat_kw("of") {
+            Alter::Of(Some(self.qualified_name()?))
+        } else if self.is_kw("not") && self.is_kw_n(1,"of") {
+            self.bump(); self.bump();
+            Alter::Of(None)
         } else if self.eat_kw("inherit") {
             Alter::Inherit(self.qualified_name()?)
         } else if self.is_kw("no") && self.is_kw_n(1,"inherit") {

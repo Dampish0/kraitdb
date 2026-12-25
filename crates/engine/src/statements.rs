@@ -106,6 +106,7 @@ impl Engine {
                     return Err(SqlError::new("42501", format!("must be owner of extension {}", name)));
                 }
                 uses.extend(self.extension_dependents(name));
+                if name == "unaccent" { uses.extend(self.unaccent_dependents()); }
             }
             if !uses.is_empty() {
                 let what = match doomed.as_slice() {

@@ -1286,6 +1286,15 @@ impl<'a> Binder<'a> {
                             },
                         }
                     }
+                    // A user's configuration is found by the catalog, which a rebound DEFAULT
+                    // has only when it runs.
+                    Value::Text(s) if matches!(to, Type::Regconfig | Type::Regdictionary) => match self.engine {
+                        Some(db) => db.search_object(to, s).map_err(|e| e.or_at(b.pos))?,
+                        None => match parse_text(to, s) {
+                            Ok(value) => value,
+                            Err(_) => return Ok(Some(Bound::new(Kind::Call("#ts:i:regconfig_in".to_string(), vec![Bound { ty: Type::Text, ..b }]), to, pos))),
+                        },
+                    },
                     Value::Text(s) => {
                         let value = parse_text(to, s).map_err(|e| e.or_at(b.pos))?;
                         if let Some(db) = self.engine {
@@ -1317,6 +1326,14 @@ impl<'a> Binder<'a> {
                 let value = parse_text(to, text)?;
                 return Ok(Some(Bound { kind: Kind::Const(value), ty: to, typmod, pos }));
             }
+        }
+        if to == Type::Regconfig && b.ty.is_text() {
+            return Ok(Some(Bound::new(Kind::Call("#ts:i:regconfig_in".to_string(), vec![b]), to, pos)));
+        }
+        // A number is named by the database that runs the cast.
+        if to == Type::Regconfig && matches!(b.ty, Type::Int2 | Type::Int4 | Type::Int8) && cast_allowed(b.ty, to, coercion) {
+            let text = Bound::new(Kind::Cast { operand: Box::new(b), truncate: None }, Type::Text, pos);
+            return Ok(Some(Bound::new(Kind::Call("#ts:i:regconfig_in".to_string(), vec![text]), to, pos)));
         }
         if b.ty == to && truncate.is_none() {
             return Ok(Some(Bound { typmod: if max_length.is_some() { typmod } else { b.typmod }, pos, ..b }));

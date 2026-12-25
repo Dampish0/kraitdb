@@ -354,9 +354,15 @@ impl<'a> Path<'a> {
 
     fn read_rows<F>(&self, engine: &Engine, table: &Table, mut visit: F) -> Result<(), SqlError>
     where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
+        let configurations: Vec<usize> = table.columns.iter().enumerate()
+            .filter(|(_, c)| c.ty.element().unwrap_or(c.ty) == types::Type::Regconfig).map(|(n, _)| n).collect();
+        let mut visit = |tid: Tid, mut row: Row| {
+            engine.name_configurations(&configurations, &mut row);
+            visit(tid, row)
+        };
         let tx = engine.tx()?;
         let index = match self.index {
-            None => return tx.visit(table.oid, visit),
+            None => return tx.visit(table.oid, &mut visit),
             Some(index) => index,
         };
         if let Some(probe) = &self.probe {

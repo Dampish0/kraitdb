@@ -506,8 +506,8 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),
         "pg_function_is_visible" => system::proc_line(oid).map_or(N,|_| B(true)),
         // Every text search object is built in, so each is visible.
-        "pg_ts_config_is_visible" => fts::Config::of_oid(oid).map_or(N,|_| B(true)),
-        "pg_ts_dict_is_visible" => if fts::Dictionary::ALL.iter().any(|d| d.oid() == oid) { B(true) } else { N },
+        "pg_ts_config_is_visible" => db.configuration_visible(oid).map_or(N,B),
+        "pg_ts_dict_is_visible" => fts::Dictionary::of_oid(oid).map_or(N,|_| B(true)),
         "pg_ts_parser_is_visible" => if oid == 3722 { B(true) } else { N },
         "pg_ts_template_is_visible" => if matches!(oid,3727|13260) { B(true) } else { N },
         name if object_visibility::known(name) => db.object_visible(name,oid),

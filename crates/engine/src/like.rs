@@ -66,7 +66,7 @@ impl Engine {
         let schema = found.schema;
         let named::Data::Composite(fields) = &found.kind else { return None; };
         let columns = fields.iter().enumerate().map(|(n,(name,ty))| ColumnDef { name:name.clone(),ty:*ty,
-            dimensions:u16::from(ty.element().is_some()),generated:None,identity:None,small:false,domain:found.domains.get(n).copied().unwrap_or(0),max_length:None,
+            dimensions:u16::from(ty.element().is_some()),generated:None,identity:None,small:false,domain:found.domains.get(n).copied().unwrap_or(0),max_length:found.modifiers.get(n).copied().flatten(),
             not_null:false,default:None,collation:0,physical:Default::default() }).collect();
         Some(Table { unlogged:false,generated:Vec::new(),view:None,schema,owner:String::new(),comments:BTreeMap::new(),rules:Vec::new(),
             key_name:None,name:name.name.clone(),oid,columns,primary_key:Vec::new(),indexes:Vec::new(),part:Default::default(),settings:Default::default() })

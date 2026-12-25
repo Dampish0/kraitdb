@@ -78,8 +78,7 @@ pub(crate) fn run(db: &Engine, function: u32, vars: &[Var]) -> Result<Vec<Row>, 
             return Err(wrong("42804", format!("column \"{configuration}\" is not of regconfig type")));
         }
         match &found.value {
-            Value::Enum(_, oid, _) => fts::Config::of_oid(*oid)
-                .ok_or_else(|| wrong("42704", format!("text search configuration with OID {oid} does not exist")))?,
+            Value::Enum(_, oid, _) => db.configuration_of(*oid)?,
             _ => {
                 let message = format!("configuration column \"{configuration}\" must not be null");
                 return Err(wrong("22004", message));
@@ -90,7 +89,7 @@ pub(crate) fn run(db: &Engine, function: u32, vars: &[Var]) -> Result<Vec<Row>, 
             let message = format!("text search configuration name \"{configuration}\" must be schema-qualified");
             return Err(wrong("22023", message));
         }
-        types::search::config(configuration)?
+        db.configuration_of(db.configuration_written(configuration)?)?
     };
     let mut strings = Vec::new();
     for source in sources {

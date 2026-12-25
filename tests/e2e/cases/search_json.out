@@ -1,0 +1,392 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS sj_t, sj_alias, sj_secret;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+DROP FUNCTION IF EXISTS sj_rec();
+--
+notice: NOTICE 00000 function sj_rec() does not exist, skipping
+tag: DROP FUNCTION
+
+=== #3 (line 5)
+DROP ROLE IF EXISTS sj_reader;
+--
+notice: NOTICE 00000 role "sj_reader" does not exist, skipping
+tag: DROP ROLE
+
+=== #4 (line 6)
+SELECT json_to_tsvector('english', '{"a":"the fat rats","b":123,"c":true,"d":null,"e":[1.5,"cat"],"key words":false}', '"all"');
+--
+columns: json_to_tsvector (? 3614)
+row: '1.5':18 '123':8 'b':6 'c':10 'cat':20 'd':14 'e':16 'fals':25 'fat':3 'key':22 'rat':4 'true':12 'word':23
+tag: SELECT 1
+
+=== #5 (line 7)
+SELECT jsonb_to_tsvector('english', '{"a":"the fat rats","b":123,"c":true,"d":null,"e":[1.5,"cat"],"key words":false}', '["string","numeric","boolean","key"]');
+--
+columns: jsonb_to_tsvector (? 3614)
+row: '1.5':18 '123':8 'b':6 'c':10 'cat':20 'd':14 'e':16 'fals':25 'fat':3 'key':22 'rat':4 'true':12 'word':23
+tag: SELECT 1
+
+=== #6 (line 8)
+SELECT json_to_tsvector('english', '{"a":"the fat rats","b":1.50,"c":true}', '"numeric"');
+--
+columns: json_to_tsvector (? 3614)
+row: '1.50':1
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT jsonb_to_tsvector('simple', '{"a":"the fat rats","b":1.50,"c":true}', '["BOOLEAN","Key"]');
+--
+columns: jsonb_to_tsvector (? 3614)
+row: 'a':1 'b':3 'c':5 'true':7
+tag: SELECT 1
+
+=== #8 (line 10)
+SELECT json_to_tsvector('{"a":"the fat rats","zz":2}', '["key","numeric"]');
+--
+columns: json_to_tsvector (? 3614)
+row: '2':4 'zz':2
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT jsonb_to_tsvector('{"a":"the fat rats","zz":2}', '"string"');
+--
+columns: jsonb_to_tsvector (? 3614)
+row: 'fat':2 'rat':3
+tag: SELECT 1
+
+=== #10 (line 12)
+SELECT jsonb_to_tsvector('english', '"scalar rats"', '"all"'), json_to_tsvector('english', '[]', '"all"');
+--
+columns: jsonb_to_tsvector (? 3614) | json_to_tsvector (? 3614)
+row: 'rat':2 'scalar':1 | ""
+tag: SELECT 1
+
+=== #11 (line 13)
+SELECT jsonb_to_tsvector('english', '{"a":"x"}', '[]');
+--
+columns: jsonb_to_tsvector (? 3614)
+row: ""
+tag: SELECT 1
+
+=== #12 (line 14)
+SELECT jsonb_to_tsvector('english', '{"a":"x"}', NULL), jsonb_to_tsvector('english', NULL, '"all"');
+--
+columns: jsonb_to_tsvector (? 3614) | jsonb_to_tsvector (? 3614)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT jsonb_to_tsvector('english', '{"a":"x"}', '"foo"');
+--
+ERROR 22023 wrong flag in flag array: "foo"
+
+=== #14 (line 16)
+SELECT jsonb_to_tsvector('english', '{"a":"x"}', '[1]');
+--
+ERROR 22023 flag array element is not a string
+
+=== #15 (line 17)
+SELECT jsonb_to_tsvector('english', '{"a":"x"}', '{"a":1}');
+--
+ERROR 22023 wrong flag type, only arrays and scalars are allowed
+
+=== #16 (line 18)
+SELECT jsonb_to_tsvector('english', '{"a":"x"}', 'null');
+--
+ERROR 22023 flag array element is not a string
+
+=== #17 (line 19)
+SELECT json_to_tsvector('english', '{"a":"x"}', '[["all"]]');
+--
+ERROR XX000 unexpected end of flag array
+
+=== #18 (line 20)
+SELECT jsonb_to_tsvector('english', '{"a":"x"}', '["all", "nope"]');
+--
+ERROR 22023 wrong flag in flag array: "nope"
+
+=== #19 (line 21)
+SELECT ts_headline('english', '{"a":"the fat rats sat","b":[1,"a cat and rats",null],"c":{"d":"nothing here"}}'::json, to_tsquery('rat'));
+--
+columns: ts_headline (? 114)
+row: "{\"a\":\"the fat <b>rats</b> sat\",\"b\":[1,\"a cat and <b>rats</b>\",null],\"c\":{\"d\":\"nothing here\"}}"
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT ts_headline('english', '{"a":"the fat rats sat","b":[1,"a cat and rats"]}'::jsonb, to_tsquery('rat'), 'StartSel=<, StopSel=>');
+--
+columns: ts_headline (? 3802)
+row: "{\"a\": \"the fat <rats> sat\", \"b\": [1, \"a cat and <rats>\"]}"
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT ts_headline('{"a":"the fat rats sat", "a":"x"}'::json, to_tsquery('rat'));
+--
+columns: ts_headline (? 114)
+row: "{\"a\":\"the fat <b>rats</b> sat\",\"a\":\"x\"}"
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT ts_headline('{"rats":"the fat rats sat"}'::jsonb, to_tsquery('rat'), 'HighlightAll=true');
+--
+columns: ts_headline (? 3802)
+row: "{\"rats\": \"the fat <b>rats</b> sat\"}"
+tag: SELECT 1
+
+=== #23 (line 25)
+SELECT ts_headline('"rats"'::jsonb, to_tsquery('rat')), ts_headline('123'::json, to_tsquery('rat'));
+--
+columns: ts_headline (? 3802) | ts_headline (? 114)
+row: "\"<b>rats</b>\"" | 123
+tag: SELECT 1
+
+=== #24 (line 26)
+SELECT ts_headline('  { "k" : "rat\nrat \" <b>" , "n": 1.50 } '::json, to_tsquery('rat'));
+--
+columns: ts_headline (? 114)
+row: "{\"k\":\"<b>rat</b>\\n<b>rat</b> \\\"  \",\"n\":1.50}"
+tag: SELECT 1
+
+=== #25 (line 27)
+SELECT ts_headline('  { "k" : "rat\nrat \" <b>" , "n": 1.50 } '::jsonb, to_tsquery('rat'));
+--
+columns: ts_headline (? 3802)
+row: "{\"k\": \"<b>rat</b>\\n<b>rat</b> \\\"  \", \"n\": 1.50}"
+tag: SELECT 1
+
+=== #26 (line 28)
+SELECT ts_headline('english', '[[], {}, "", ["rats"]]'::json, to_tsquery('rat'), 'MaxWords=5, MinWords=2');
+--
+columns: ts_headline (? 114)
+row: "[[],{},\"\",[\"<b>rats</b>\"]]"
+tag: SELECT 1
+
+=== #27 (line 29)
+SELECT ts_headline('english', NULL::json, to_tsquery('rat')), ts_headline('{"a":1}'::jsonb, NULL);
+--
+columns: ts_headline (? 114) | ts_headline (? 3802)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #28 (line 30)
+SELECT ts_headline('{"a":"x"}'::json, to_tsquery('x'), 'MaxWords=1, MinWords=2');
+--
+ERROR 22023 MinWords must be less than MaxWords
+
+=== #29 (line 31)
+SELECT ts_headline('a fat rat', to_tsquery('rat'));
+--
+columns: ts_headline (text 25)
+row: a fat <b>rat</b>
+tag: SELECT 1
+
+=== #30 (line 32)
+SELECT pg_typeof(ts_headline('{}'::json, to_tsquery('rat'))), pg_typeof(ts_headline('{}'::jsonb, to_tsquery('rat'))), pg_typeof(ts_headline('{}', to_tsquery('rat')));
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: json | jsonb | text
+tag: SELECT 1
+
+=== #31 (line 33)
+CREATE TABLE sj_t (id int, doc jsonb, v tsvector GENERATED ALWAYS AS (jsonb_to_tsvector('english', doc, '["string"]')) STORED);
+--
+tag: CREATE TABLE
+
+=== #32 (line 34)
+CREATE INDEX sj_t_doc ON sj_t USING gin ((json_to_tsvector('english', doc::json, '"all"')));
+--
+tag: CREATE INDEX
+
+=== #33 (line 35)
+INSERT INTO sj_t VALUES (1, '{"a":"running dogs","n":7}'), (2, '{"a":"sleeping cats"}');
+--
+tag: INSERT 0 2
+
+=== #34 (line 36)
+SELECT id, v FROM sj_t ORDER BY id;
+--
+columns: id (int4 23) | v (? 3614)
+row: 1 | 'dog':2 'run':1
+row: 2 | 'cat':2 'sleep':1
+tag: SELECT 2
+
+=== #35 (line 37)
+SELECT id FROM sj_t WHERE json_to_tsvector('english', doc::json, '"all"') @@ to_tsquery('english', '7 & dog');
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #36 (line 38)
+SELECT id, ts_headline('english', doc, to_tsquery('english', 'cat')) FROM sj_t ORDER BY id;
+--
+columns: id (int4 23) | ts_headline (? 3802)
+row: 1 | "{\"a\": \"running dogs\", \"n\": 7}"
+row: 2 | "{\"a\": \"sleeping <b>cats</b>\"}"
+tag: SELECT 2
+
+=== #37 (line 40)
+CREATE TABLE sj_alias (t tsquery, s tsquery);
+--
+tag: CREATE TABLE
+
+=== #38 (line 41)
+INSERT INTO sj_alias VALUES ('supernovae', 'supernovae|sn'), ('sn', 'zz'), (NULL, 'x'), ('a', NULL);
+--
+tag: INSERT 0 4
+
+=== #39 (line 42)
+SELECT ts_rewrite('supernovae & a'::tsquery, 'SELECT * FROM sj_alias ORDER BY 1 DESC');
+--
+columns: ts_rewrite (? 3615)
+row: "'a' & ( 'zz' | 'supernovae' )"
+tag: SELECT 1
+
+=== #40 (line 43)
+SELECT ts_rewrite('a & b'::tsquery, 'VALUES (''a''::tsquery, ''c''::tsquery), (''c''::tsquery, ''d''::tsquery)');
+--
+columns: ts_rewrite (? 3615)
+row: 'b' & 'd'
+tag: SELECT 1
+
+=== #41 (line 44)
+SELECT ts_rewrite('a & b'::tsquery, 'SELECT ''c''::tsquery, ''d''::tsquery WHERE false');
+--
+columns: ts_rewrite (? 3615)
+row: 'b' & 'a'
+tag: SELECT 1
+
+=== #42 (line 45)
+SELECT ts_rewrite('a & b'::tsquery, 'SELECT ''a & b''::tsquery, ''''::tsquery');
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: ""
+columns: ts_rewrite (? 3615)
+row: ""
+tag: SELECT 1
+
+=== #43 (line 46)
+SELECT ts_rewrite(''::tsquery, 'garbage'), ts_rewrite(NULL::tsquery, 'garbage'), ts_rewrite('a'::tsquery, NULL);
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 19]
+columns: ts_rewrite (? 3615) | ts_rewrite (? 3615) | ts_rewrite (? 3615)
+row: "" | NULL | NULL
+tag: SELECT 1
+
+=== #44 (line 47)
+SELECT ts_rewrite('a'::tsquery, 'SELECT 1');
+--
+ERROR 22023 ts_rewrite query must return two tsquery columns
+
+=== #45 (line 48)
+SELECT ts_rewrite('a'::tsquery, 'SELECT ''a''::tsquery');
+--
+ERROR 22023 ts_rewrite query must return two tsquery columns
+
+=== #46 (line 49)
+SELECT ts_rewrite('a'::tsquery, 'SELECT ''a''::tsquery, ''c''');
+--
+ERROR 22023 ts_rewrite query must return two tsquery columns
+
+=== #47 (line 50)
+SELECT ts_rewrite('a'::tsquery, 'SELECT ''a''::tsquery, ''c''::tsquery, 1');
+--
+ERROR 22023 ts_rewrite query must return two tsquery columns
+
+=== #48 (line 51)
+SELECT ts_rewrite('a'::tsquery, 'CREATE TABLE sj_no (i int)');
+--
+ERROR 42P11 cannot open CREATE TABLE query as cursor
+
+=== #49 (line 52)
+SELECT ts_rewrite('a'::tsquery, 'SELECT 1; SELECT 2');
+--
+ERROR 42P11 cannot open multi-query plan as cursor
+
+=== #50 (line 53)
+SELECT ts_rewrite('a'::tsquery, '');
+--
+ERROR 42P11 cannot open multi-query plan as cursor
+
+=== #51 (line 54)
+SELECT ts_rewrite('a'::tsquery, 'garbage');
+--
+ERROR 42601 syntax error at or near "garbage"
+
+=== #52 (line 55)
+SELECT ts_rewrite('a'::tsquery, 'INSERT INTO sj_alias VALUES (''a'', ''b'') RETURNING *');
+--
+ERROR 0A000 INSERT is not allowed in a non-volatile function
+
+=== #53 (line 56)
+SELECT ts_rewrite('a'::tsquery, 'WITH x AS (INSERT INTO sj_alias VALUES (''a'', ''b'') RETURNING *) SELECT * FROM x');
+--
+ERROR 0A000 SELECT is not allowed in a non-volatile function
+
+=== #54 (line 57)
+SELECT ts_rewrite('a'::tsquery, 'SELECT * FROM sj_missing');
+--
+ERROR 42P01 relation "sj_missing" does not exist
+
+=== #55 (line 58)
+SELECT count(*) FROM sj_alias;
+--
+columns: count (int8 20)
+row: 4
+tag: SELECT 1
+
+=== #56 (line 59)
+CREATE FUNCTION sj_rec() RETURNS tsquery LANGUAGE plpgsql AS $$ BEGIN RETURN ts_rewrite('a'::tsquery, 'SELECT ''a''::tsquery, sj_rec()'); END $$;
+--
+tag: CREATE FUNCTION
+
+=== #57 (line 60)
+SELECT sj_rec();
+--
+ERROR 54001 stack depth limit exceeded
+
+=== #58 (line 61)
+CREATE TABLE sj_secret (t tsquery, s tsquery);
+--
+tag: CREATE TABLE
+
+=== #59 (line 62)
+CREATE ROLE sj_reader;
+--
+tag: CREATE ROLE
+
+=== #60 (line 63)
+SET ROLE sj_reader;
+--
+tag: SET
+
+=== #61 (line 64)
+SELECT ts_rewrite('a'::tsquery, 'SELECT * FROM sj_secret');
+--
+ERROR 42501 permission denied for table sj_secret
+
+=== #62 (line 65)
+RESET ROLE;
+--
+tag: RESET
+
+=== #63 (line 66)
+DROP ROLE sj_reader;
+--
+tag: DROP ROLE
+
+=== #64 (line 67)
+DROP FUNCTION sj_rec();
+--
+tag: DROP FUNCTION
+
+=== #65 (line 68)
+DROP TABLE sj_t, sj_alias, sj_secret;
+--
+tag: DROP TABLE

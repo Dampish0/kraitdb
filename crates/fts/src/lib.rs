@@ -21,7 +21,7 @@ mod fixtures;
 #[cfg(test)]
 mod tests;
 
-pub use config::{Config, Dictionary};
+pub use config::{Chain, Config, Dictionary};
 pub use query::{Item, Query};
 pub use vector::{Vector, Word};
 

@@ -75,6 +75,11 @@ impl Parameters {
 pub struct Schema(pub(super) Engine);
 
 impl Schema {
+    /// Check the configuration that a login's settings name, against this database.
+    pub fn login_configuration(&self, settings: &mut Settings) -> Result<(), SqlError> {
+        self.0.login_configuration(settings)
+    }
+
     /// A connection owns all mutable execution state. Only committed
     /// definitions and the handles to shared services cross this boundary.
     pub fn session(&self, store: Store, node: Arc<repl::Node>) -> Engine {

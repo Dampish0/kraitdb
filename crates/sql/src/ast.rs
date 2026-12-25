@@ -226,6 +226,8 @@ pub enum Alter {
     Inherit(QualifiedName),
     /// `NO INHERIT p`.
     NoInherit(QualifiedName),
+    /// `OF type`, or `NOT OF` as `None`.
+    Of(Option<QualifiedName>),
 }
 
 /// `REPLICA IDENTITY`.
@@ -288,10 +290,15 @@ pub enum TypeAction {
     /// `RENAME TO`, and whether it's said of a domain.
     Rename(String,bool),
     SetSchema(String,bool),
-    AddAttribute(String,TypeName),
-    DropAttribute(String,bool),
-    AlterAttribute(String,TypeName),
-    RenameAttribute(String,String),
+    /// Each attribute action ends with whether it says CASCADE.
+    AddAttribute(String,TypeName,bool),
+    /// The flags are IF EXISTS and CASCADE.
+    DropAttribute(String,bool,bool),
+    AlterAttribute(String,TypeName,bool),
+    RenameAttribute(String,String,bool),
+    /// Several of ADD, DROP and ALTER ATTRIBUTE in one statement, in the order that PostgreSQL
+    /// does them.
+    Attributes(Vec<TypeAction>),
 }
 
 /// The attributes of `CREATE TYPE ... AS RANGE`, as written.
@@ -466,6 +473,8 @@ pub struct CreateTable {
     pub partition: Option<Box<PartitionBy>>,
     /// `INHERITS (...)`, in written order.
     pub inherits: Vec<QualifiedName>,
+    /// `OF type`: the columns then have no types.
+    pub of_type: Option<QualifiedName>,
     /// `PARTITION OF`: the columns then have no types.
     pub parent: Option<Box<(QualifiedName, PartitionBound)>>,
 }

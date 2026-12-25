@@ -927,3 +927,171 @@ DROP TABLE gm_t, gm_like, gm_part, gm_e, gm_e2, gm_e3;
 DROP EXTENSION pg_trgm;
 --
 (setup: output not checked)
+
+=== #144 (line 150)
+DROP TABLE IF EXISTS gm_q;
+--
+notice: NOTICE 00000 table "gm_q" does not exist, skipping
+tag: DROP TABLE
+
+=== #145 (line 151)
+SELECT c.opcname, c.opcintype, c.opcdefault, c.opckeytype, f.opfname FROM pg_opclass c JOIN pg_opfamily f ON f.oid = c.opcfamily WHERE c.oid = 10075;
+--
+columns: opcname (name 19) | opcintype (oid 26) | opcdefault (bool 16) | opckeytype (oid 26) | opfname (name 19)
+row: tsquery_ops | 3615 | t | 20 | tsquery_ops
+tag: SELECT 1
+
+=== #146 (line 152)
+SELECT a.amopopr, a.amopstrategy FROM pg_amop a JOIN pg_opclass c ON c.opcfamily = a.amopfamily WHERE c.oid = 10075 ORDER BY 2;
+--
+columns: amopopr (oid 26) | amopstrategy (int2 21)
+row: 3693 | 7
+row: 3694 | 8
+tag: SELECT 2
+
+=== #147 (line 153)
+SELECT p.amprocnum, p.amproc FROM pg_amproc p JOIN pg_opclass c ON c.opcfamily = p.amprocfamily WHERE c.oid = 10075 ORDER BY 1;
+--
+columns: amprocnum (int2 21) | amproc (? 24)
+row: 1 | pg_catalog.gtsquery_consistent
+row: 2 | gtsquery_union
+row: 3 | gtsquery_compress
+row: 5 | gtsquery_penalty
+row: 6 | gtsquery_picksplit
+row: 7 | gtsquery_same
+tag: SELECT 6
+
+=== #148 (line 154)
+CREATE TABLE gm_q (id int, q tsquery);
+--
+tag: CREATE TABLE
+
+=== #149 (line 155)
+INSERT INTO gm_q SELECT g, to_tsquery('simple', 'w' || (g % 23) || ' & x' || (g % 7)) FROM generate_series(1, 300) g;
+--
+tag: INSERT 0 300
+
+=== #150 (line 156)
+INSERT INTO gm_q VALUES (301, ''), (302, NULL), (303, 'w3'), (304, 'w3:* | !x1'), (305, 'w3 <-> x3');
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 31]
+tag: INSERT 0 5
+
+=== #151 (line 157)
+CREATE INDEX gm_qi ON gm_q USING gist (q);
+--
+tag: CREATE INDEX
+
+=== #152 (line 158)
+CREATE INDEX gm_qi2 ON gm_q USING gist (q tsquery_ops);
+--
+tag: CREATE INDEX
+
+=== #153 (line 159)
+INSERT INTO gm_q VALUES (306, 'x3 & w3 & y');
+--
+tag: INSERT 0 1
+
+=== #154 (line 160)
+UPDATE gm_q SET q = 'w9' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #155 (line 161)
+DELETE FROM gm_q WHERE id = 2;
+--
+tag: DELETE 1
+
+=== #156 (line 162)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #157 (line 163)
+SELECT count(*), sum(id) FROM gm_q WHERE q @> 'w3 & x3'::tsquery;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 4 | 778
+tag: SELECT 1
+
+=== #158 (line 164)
+SELECT count(*), sum(id) FROM gm_q WHERE q <@ 'w3 & x3'::tsquery;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 1076
+tag: SELECT 1
+
+=== #159 (line 165)
+SELECT count(*), sum(id) FROM gm_q WHERE 'w3 & x3'::tsquery @> q;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 1076
+tag: SELECT 1
+
+=== #160 (line 166)
+SELECT count(*), sum(id) FROM gm_q WHERE 'w3'::tsquery <@ q;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 17 | 3051
+tag: SELECT 1
+
+=== #161 (line 167)
+SELECT count(*), sum(id) FROM gm_q WHERE q @> ''::tsquery;
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 47]
+columns: count (int8 20) | sum (int8 20)
+row: 304 | 46667
+tag: SELECT 1
+
+=== #162 (line 168)
+SELECT count(*), sum(id) FROM gm_q WHERE q <@ ''::tsquery;
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 47]
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 301
+tag: SELECT 1
+
+=== #163 (line 169)
+SELECT count(*), sum(id) FROM gm_q WHERE q @> 'nothing'::tsquery;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #164 (line 170)
+SELECT count(*), sum(id) FROM gm_q WHERE q <@ NULL::tsquery;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #165 (line 171)
+SELECT id FROM gm_q WHERE q @> 'y'::tsquery;
+--
+columns: id (int4 23)
+row: 306
+tag: SELECT 1
+
+=== #166 (line 172)
+SET enable_seqscan = on;
+--
+tag: SET
+
+=== #167 (line 173)
+SELECT count(*), sum(id) FROM gm_q WHERE q @> 'w3 & x3'::tsquery;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 4 | 778
+tag: SELECT 1
+
+=== #168 (line 174)
+SELECT count(*), sum(id) FROM gm_q WHERE q <@ 'w3 & x3'::tsquery;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 1076
+tag: SELECT 1
+
+=== #169 (line 175)
+DROP TABLE gm_q;
+--
+tag: DROP TABLE

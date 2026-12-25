@@ -229,7 +229,8 @@ impl Engine {
             Statement::Update(s) => self.update_current(s),
             Statement::Delete(s) => self.delete_current(s),
             Statement::Merge(s) => self.merge(s),
-            Statement::Alter(name, action) => self.alter(name, action),
+            Statement::Alter(name, sql::Alter::Of(of)) => self.alter_of(name, of.as_ref()),
+            Statement::Alter(name, action) => { self.typed_guard(name, action)?; self.alter(name, action) }
             Statement::With(ctes,body) => self.with_changes(ctes,body),
             Statement::SetConstraints(ids,mode) => self.set_constraints(ids,*mode),
             Statement::Savepoint(name) => self.savepoint(name,"SAVEPOINT"),

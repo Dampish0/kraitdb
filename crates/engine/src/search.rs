@@ -48,8 +48,14 @@ fn routines(name: &str) -> Vec<Routine> {
         "ts_headline" => {
             let mut all = configured(&[Text, TsQuery], Text);
             all.extend(configured(&[Text, TsQuery, Text], Text));
+            for document in [Json, Jsonb] {
+                all.extend(configured(&[document, TsQuery], document));
+                all.extend(configured(&[document, TsQuery, Text], document));
+            }
             all
         }
+        "json_to_tsvector" => configured(&[Json, Jsonb], TsVector),
+        "jsonb_to_tsvector" => configured(&[Jsonb, Jsonb], TsVector),
         "get_current_ts_config" => vec![routine(Vec::new(), Regconfig, "s")],
         "ts_lexize" => vec![plain(&[Regdictionary, Text], text_array)],
         "ts_rank" | "ts_rank_cd" => vec![
@@ -67,7 +73,7 @@ fn routines(name: &str) -> Vec<Routine> {
         "ts_filter" => vec![plain(&[TsVector, text_array], TsVector)],
         "array_to_tsvector" => vec![plain(&[text_array], TsVector)],
         "tsvector_to_array" => vec![plain(&[TsVector], text_array)],
-        "ts_rewrite" => vec![plain(&[TsQuery, TsQuery, TsQuery], TsQuery)],
+        "ts_rewrite" => vec![plain(&[TsQuery, TsQuery, TsQuery], TsQuery), routine(vec![TsQuery, Text], TsQuery, "v")],
         "tsquery_phrase" => vec![plain(&[TsQuery, TsQuery], TsQuery), plain(&[TsQuery, TsQuery, Int4], TsQuery)],
         "tsvector_concat" => vec![plain(&[TsVector, TsVector], TsVector)],
         "tsquery_and" | "tsquery_or" => vec![plain(&[TsQuery, TsQuery], TsQuery)],
@@ -95,9 +101,14 @@ pub(crate) fn called(call: &str) -> Option<&str> {
     call.strip_prefix(PREFIX).and_then(|f| f.get(2..))
 }
 
-/// `@@`, if a bound call is a match of a vector and a query, which an index can serve.
+/// The operator of a bound call that an index can serve.
 pub(crate) fn symbol(call: &str) -> Option<&'static str> {
-    matches!(called(call), Some("ts_match_vq" | "ts_match_qv")).then_some("@@")
+    match called(call)? {
+        "ts_match_vq" | "ts_match_qv" => Some("@@"),
+        "tsquery_contains" => Some("@>"),
+        "tsquery_contained" => Some("<@"),
+        _ => None,
+    }
 }
 
 /// The same match with its operands the other way round.
@@ -105,6 +116,8 @@ pub(crate) fn swapped(call: &str) -> Option<String> {
     let other = match called(call) {
         Some("ts_match_vq") => "ts_match_qv",
         Some("ts_match_qv") => "ts_match_vq",
+        Some("tsquery_contains") => "tsquery_contained",
+        Some("tsquery_contained") => "tsquery_contains",
         _ => return None,
     };
     Some(format!("{PREFIX}i:{other}"))
@@ -213,9 +226,9 @@ pub(crate) fn note_literal(db: &Engine, value: &Value, input: &str, at: usize) {
 }
 
 /// PostgreSQL shows the configuration that a stored full-text call names as a `regconfig`.
-pub(crate) fn deparse_config(name: &str, args: &mut [String]) {
+pub(crate) fn deparse_config(db: &Engine, name: &str, args: &mut [String]) {
     let takes = matches!(name, "to_tsvector" | "to_tsquery" | "plainto_tsquery" | "phraseto_tsquery"
-        | "websearch_to_tsquery" | "ts_headline");
+        | "websearch_to_tsquery" | "ts_headline" | "json_to_tsvector" | "jsonb_to_tsvector");
     if !takes || args.len() < 2 {
         return;
     }
@@ -223,19 +236,20 @@ pub(crate) fn deparse_config(name: &str, args: &mut [String]) {
     let Some(literal) = first.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) else { return };
     if let Ok(config) = types::search::config(literal) {
         *first = format!("'{}'::regconfig", config.name());
+    } else if db.configuration_written(literal).is_ok() {
+        *first = format!("'{literal}'::regconfig");
     }
 }
 
 /// The configuration that `default_text_search_config` names.
 pub(crate) fn current_config(db: &Engine) -> Result<Config, SqlError> {
-    types::search::config(db.settings.value("default_text_search_config").unwrap_or("pg_catalog.english"))
+    let name = db.settings.value("default_text_search_config").unwrap_or("pg_catalog.english");
+    db.configuration_of(db.configuration_written(name)?)
 }
 
-fn config_value(value: &Value) -> Result<Config, SqlError> {
+fn config_value(db: &Engine, value: &Value) -> Result<Config, SqlError> {
     let Value::Enum(_, oid, _) = value else { return Err(bad()) };
-    Config::of_oid(*oid).ok_or_else(|| {
-        SqlError::new("42704", format!("text search configuration with OID {oid} does not exist"))
-    })
+    db.configuration_of(*oid)
 }
 
 /// Sends the notices of a full-text function to the client.
@@ -306,60 +320,9 @@ fn rank_weights(value: &Value) -> Result<[f32; 4], SqlError> {
     Ok(out)
 }
 
-/// The strings of a JSON document, which `to_tsvector` indexes; keys and other values aren't.
-fn json_strings(document: &types::Jsonb, out: &mut Vec<String>, depth: usize) -> Result<(), SqlError> {
-    let depth = depth.checked_sub(1)
-        .ok_or_else(|| SqlError::new("54001", "stack depth limit exceeded".to_string()))?;
-    match document.kind() {
-        "string" => out.extend(document.text()),
-        "array" => for item in document.elements()? {
-            json_strings(item, out, depth)?;
-        },
-        "object" => for (_, item) in document.each()? {
-            json_strings(item, out, depth)?;
-        },
-        _ => {}
-    }
-    Ok(())
-}
-
-/// The same for `json`, which keeps the order and repeated keys of its text.
-fn original_strings(document: &types::Json, out: &mut Vec<String>, depth: usize) -> Result<(), SqlError> {
-    let depth = depth.checked_sub(1)
-        .ok_or_else(|| SqlError::new("54001", "stack depth limit exceeded".to_string()))?;
-    match document.kind() {
-        "string" => out.extend(document.text()?),
-        "array" => for item in document.elements()? {
-            original_strings(&item, out, depth)?;
-        },
-        "object" => for (_, item) in document.each()? {
-            original_strings(&item, out, depth)?;
-        },
-        _ => {}
-    }
-    Ok(())
-}
-
 /// `to_tsvector` of a string or of the strings of a JSON document.
 pub(crate) fn document(db: &Engine, config: Config, value: &Value) -> Result<Vector, SqlError> {
-    let list = match value {
-        Value::Json(j) => {
-            let mut list = Vec::new();
-            original_strings(j, &mut list, 1000)?;
-            list
-        }
-        Value::Jsonb(j) => {
-            let mut list = Vec::new();
-            json_strings(j, &mut list, 1000)?;
-            list
-        }
-        other => vec![types::format_text(other).ok_or_else(bad)?],
-    };
-    let mut notices = Vec::new();
-    let texts: Vec<&str> = list.iter().map(String::as_str).collect();
-    let vector = fts::config::to_tsvector(config, &texts, &mut notices);
-    report(db, notices);
-    Ok(vector)
+    search_documents::vector(db, config, value, search_documents::STRINGS)
 }
 
 /// The functions whose first argument may be a configuration.
@@ -367,7 +330,7 @@ fn with_config(db: &Engine, name: &str, a: &[Value]) -> Result<Value, SqlError> 
     use Value::Text as T;
     let explicit = matches!(a.first(), Some(Value::Enum(..)));
     let (config, rest) = match a.split_first() {
-        Some((first, rest)) if explicit => (config_value(first)?, rest),
+        Some((first, rest)) if explicit => (config_value(db, first)?, rest),
         _ => (current_config(db)?, a),
     };
     let mut notices = Vec::new();
@@ -377,12 +340,18 @@ fn with_config(db: &Engine, name: &str, a: &[Value]) -> Result<Value, SqlError> 
         ("plainto_tsquery", [T(text)]) => query(fts::tsq::plain(config, text, &mut notices)),
         ("phraseto_tsquery", [T(text)]) => query(fts::tsq::phrase(config, text, &mut notices)),
         ("websearch_to_tsquery", [T(text)]) => query(fts::tsq::web(config, text, &mut notices)),
-        ("ts_headline", [T(text), Value::TsQuery(q), options @ ..]) => {
+        ("json_to_tsvector" | "jsonb_to_tsvector", [doc, filter]) => {
+            vector(search_documents::filtered(db, config, doc, filter)?)
+        }
+        ("ts_headline", [doc, Value::TsQuery(q), options @ ..]) => {
             let options = match options {
                 [T(options)] => fts::headline::Options::parse(options)?,
                 _ => fts::headline::Options::default(),
             };
-            T(fts::headline::headline(config, text, q, &options, &mut notices))
+            match doc {
+                T(text) => T(fts::headline::headline(config, text, q, &options, &mut notices)),
+                _ => search_documents::headline(db, config, doc, q, &options)?,
+            }
         }
         _ => return Err(bad()),
     };
@@ -397,13 +366,20 @@ pub(crate) fn apply(db: &Engine, name: &str, a: &[Value]) -> Result<Value, SqlEr
     }
     Ok(match (name, a) {
         ("to_tsvector" | "to_tsquery" | "plainto_tsquery" | "phraseto_tsquery" | "websearch_to_tsquery"
-            | "ts_headline", _) => with_config(db, name, a)?,
-        ("get_current_ts_config", []) => reg_value(Regconfig, current_config(db)?.oid()),
+            | "ts_headline" | "json_to_tsvector" | "jsonb_to_tsvector", _) => with_config(db, name, a)?,
+        ("get_current_ts_config", []) => db.regconfig(current_config(db)?.oid()),
         ("ts_lexize", [Enum(_, oid, _), T(word)]) => {
             let dictionary = fts::Dictionary::of_oid(*oid).ok_or_else(|| {
                 SqlError::new("42704", format!("text search dictionary with OID {oid} does not exist"))
             })?;
-            strings(dictionary.lexize(word).into_iter().collect())?
+            match dictionary {
+                // A word that the filter leaves alone isn't recognized.
+                fts::Dictionary::Unaccent => match fts::config::unaccented(word) {
+                    Some(changed) => strings(vec![changed])?,
+                    None => Value::Null,
+                },
+                _ => strings(dictionary.lexize(word).into_iter().collect())?,
+            }
         }
         ("ts_rank" | "ts_rank_cd", _) => {
             let (weights, rest) = match a {
@@ -454,6 +430,7 @@ pub(crate) fn apply(db: &Engine, name: &str, a: &[Value]) -> Result<Value, SqlEr
         }
         ("tsvector_to_array", [V(v)]) => strings(v.words.iter().map(|w| w.text.clone()).collect())?,
         ("ts_rewrite", [Q(q), Q(target), Q(substitute)]) => query(q.rewrite(target, substitute)?),
+        ("ts_rewrite", [Q(q), T(text)]) => query(search_documents::rewrite(db, q, text)?),
         ("tsquery_phrase", [Q(x), Q(y), rest @ ..]) => {
             let distance = match rest { [I(n)] => *n, _ => 1 };
             let distance = u16::try_from(distance).ok().filter(|d| *d <= fts::query::MAX_DISTANCE).ok_or_else(|| {
@@ -465,6 +442,7 @@ pub(crate) fn apply(db: &Engine, name: &str, a: &[Value]) -> Result<Value, SqlEr
         ("tsquery_and", [Q(x), Q(y)]) => query(x.combine(y, fts::Item::And)),
         ("tsquery_or", [Q(x), Q(y)]) => query(x.combine(y, fts::Item::Or)),
         ("tsquery_not", [Q(x)]) => query(x.not()),
+        ("regconfig_in", [T(text)]) => db.search_object(Regconfig, text)?,
         ("tsquery_contains", [Q(x), Q(y)]) => B(x.contains(y)),
         ("tsquery_contained", [Q(x), Q(y)]) => B(y.contains(x)),
         ("ts_match_vq", [V(v), Q(q)]) | ("ts_match_qv", [Q(q), V(v)]) => B(q.matches(v)),
@@ -597,7 +575,7 @@ pub(crate) fn rows(db: &Engine, name: &str, a: &[Value]) -> Result<Vec<Row>, Sql
         ("ts_debug", _) => {
             let (config, text) = match a {
                 [T(text)] => (current_config(db)?, text),
-                [config, T(text)] => (config_value(config)?, text),
+                [config, T(text)] => (config_value(db, config)?, text),
                 _ => return Err(bad()),
             };
             let mut notices = Vec::new();
@@ -607,11 +585,18 @@ pub(crate) fn rows(db: &Engine, name: &str, a: &[Value]) -> Result<Vec<Row>, Sql
             for entry in lexed {
                 let Some((_, alias, about)) = fts::parser::TOKEN_TYPES.iter().find(|t| t.0 == entry.token.kind)
                 else { continue };
-                let dictionary = config.dictionary(entry.token.kind).map(|d| reg_value(Regdictionary, d.oid()));
-                let list = types::arrays::vector(Regdictionary, dictionary.iter().cloned().collect())?;
-                let lexemes = match dictionary {
-                    Some(_) => strings(entry.lexeme.into_iter().collect())?,
-                    None => Null,
+                let chain = config.chain(entry.token.kind);
+                let list = chain.dictionaries().map(|d| reg_value(Regdictionary, d.oid())).collect();
+                let list = types::arrays::vector(Regdictionary, list)?;
+                // As PostgreSQL shows it: the first of them that knows the token, so a
+                // filter that changes a word is the one named.
+                let known = chain.dictionaries().find_map(|d| match d {
+                    fts::Dictionary::Unaccent => fts::config::unaccented(&entry.token.text).map(|w| (d, vec![w])),
+                    _ => Some((d, d.lexize(&entry.token.text).into_iter().collect())),
+                });
+                let (dictionary, lexemes) = match known {
+                    Some((d, lexemes)) => (Some(reg_value(Regdictionary, d.oid())), strings(lexemes)?),
+                    None => (None, Null),
                 };
                 out.push(vec![
                     T(alias.to_string()), T(about.to_string()), T(entry.token.text),
