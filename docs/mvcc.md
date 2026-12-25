@@ -239,9 +239,25 @@ bootstraps a new primary image. No old reader crosses replay or promotion.
 
 `RATTLEDB_SNAPSHOT_BYTES` defaults to an eighth of the machine's memory,
 or of the container's limit if that is lower, and to 256 MB at least. Zero
-selects serialized operation. A database that fits reads from memory; one
-that does not reads through the buffer pool (`--buffers`, in pages of 8 kB,
-128 MB by default) and its readers wait for writers. The cap charges encoded payloads, per-entry estimates and the
+selects serialized operation.
+
+A database that outgrows the budget keeps its snapshots. Leaves that nobody
+has read lately go to a scratch file in the data directory and are read back
+when they are needed, so its reads are slower but still wait for nobody. The
+file is bounded by `RATTLEDB_SNAPSHOT_SCRATCH_BYTES`, by default four times
+the budget; zero turns it off. It has no name while it is open: it ends with
+the process, is in no backup, and nothing in it is needed after a crash. Each
+leaf in it has a CRC-32C. One that can't be read back fails the statement with
+`58030` or `XX001`, and the next commit builds the image from the store again.
+Published leaves never change, so each is written at most once. Changes
+of open transactions always stay in memory.
+
+A database that doesn't fit the budget and the file together reads through
+the buffer pool (`--buffers`, in pages of 8 kB, 128 MB by default). Its
+readers wait for writers, and an open REPEATABLE READ transaction holds up
+every writer until it ends.
+
+The cap charges encoded payloads, per-entry estimates and the
 installation journal. Private SQL values, replay logs and lock tables
 are outside this estimate. Private write sets have their own pool and
 per-transaction allowance (see [locking](locks.md#what-runs-privately));
@@ -250,8 +266,8 @@ failing. Each leaf charges a shared meter once while any root references
 it, and each root charges its unshared directory and journal. A new root
 that shares most leaves with a pinned old one costs only the changed
 leaves. This is still an estimate, not RSS. Candidate construction and
-temporary SQL memory are separate. If coverage exceeds the budget, the
-new decision disables the snapshot route. Previously pinned readers keep
+temporary SQL memory are separate. If coverage exceeds the budget and the
+scratch file, the new decision disables the snapshot route. Previously pinned readers keep
 their images. Any other failure to build an image also disables the
 route; the server is not fenced.
 
@@ -261,14 +277,15 @@ physically; deferred checks then run against the physical heap under
 exclusive writer admission. Only REPEATABLE READ raises `40001`, when
 its cut is stale.
 A disabled route retries a complete image after a backoff of 1, 2, 4,
-and up to 1024 decisions. It retries only once the last image size, or
-the whole budget after a failed complete build, fits beside the roots
-still pinned. A schema change, VACUUM, promotion or restart retries
+and up to 1024 decisions. Without a scratch file it retries only once the
+last image size, or the whole budget after a failed complete build, fits
+beside the roots still pinned. A schema change, VACUUM, promotion or restart retries
 immediately.
 
 Set `RATTLEDB_SNAPSHOT_CHECK=1` to compare each candidate against the entire
-physical heap and ordered index streams before committing. It is intended
-for tests and does not evaluate SQL twice.
+physical heap and ordered index streams before committing, apart from
+sequences, which are never read from an image. It is intended for tests and
+does not evaluate SQL twice.
 
 The last Arc release reclaims an obsolete directory and its unshared
 leaves immediately. No background scan is required. VACUUM runs through

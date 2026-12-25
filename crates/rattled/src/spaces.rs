@@ -120,12 +120,24 @@ pub(super) fn image_or_none(built: Result<Option<SnapshotGuard>,SqlError>) -> Op
     })
 }
 
+/// Give the images a scratch file. Without one they can't outgrow the budget.
+fn scratch(budget: Budget, dir: &str) -> Budget {
+    let limit = u64::try_from(budget.total()).unwrap_or(u64::MAX);
+    let cap = std::env::var("RATTLEDB_SNAPSHOT_SCRATCH_BYTES").ok().and_then(|v| v.parse().ok())
+        .unwrap_or(limit.saturating_mul(4));
+    if limit == 0 || cap == 0 { return budget; }
+    budget.clone().with_scratch(&format!("{}/snapshot_scratch", dir), cap).unwrap_or_else(|e| {
+        eprintln!("rattled: snapshots stay in memory: {} {}", e.code, e.message);
+        budget
+    })
+}
+
 impl Shared {
-    pub fn new(mut engine: Engine, node: Arc<repl::Node>, replication_user: Option<String>,
+    pub fn new(mut engine: Engine, dir: &str, node: Arc<repl::Node>, replication_user: Option<String>,
         registry: Arc<crate::activity::Registry>) -> Result<Shared,SqlError> {
         let limit = std::env::var("RATTLEDB_SNAPSHOT_BYTES").ok().and_then(|v| v.parse().ok())
             .unwrap_or_else(|| store::machine::image_budget(store::machine::memory()));
-        let budget = Budget::new(limit);
+        let budget = scratch(Budget::new(limit), dir);
         let store = engine.store()?.clone();
         let root = Space::new(&engine, store.clone(), budget.space(), None, 1, 1, false);
         registry.track_locks(root.oid, &root.locks);
@@ -182,6 +194,12 @@ impl Shared {
         large.sort_by(|a, b| b.0.cmp(&a.0));
         for (bytes, other) in large {
             if total.saturating_sub(used) >= fair { break; }
+            // Its cold leaves can go to the scratch file instead.
+            other.budget.set_share(fair);
+            if other.budget.trim() {
+                used = used.saturating_sub(bytes.saturating_sub(other.budget.live()));
+                continue;
+            }
             let mut root = other.lock();
             if root.image.take().is_none() { continue; }
             other.locks.publish(None);

@@ -53,16 +53,22 @@ committed transaction, but the next start has more to recover.
 | Pool | Default | Set with |
 |---|---|---|
 | Snapshot images: tables that readers use without waiting for writers | An eighth of the machine's memory or of the container's limit, at least 256 MB | `RATTLEDB_SNAPSHOT_BYTES`, in bytes |
+| Scratch file for snapshot images that outgrow the first pool | Four times that pool, on disk | `RATTLEDB_SNAPSHOT_SCRATCH_BYTES`, in bytes |
 | Changes of open transactions | A second pool of the same size | the same variable |
 | Buffer pool: pages read from disk | 128 MB | `--buffers`, in pages of 8 kB |
 
-The first is the one that matters. **While a database fits in it, readers
-and writers don't wait for each other.** A database that has outgrown it is
-read through the buffer pool, and its readers wait for writers. Give the
-snapshot pool more than the size of the data you serve:
+The first two are the ones that matter. **While a database fits in the
+snapshot pool and its scratch file together, readers and writers don't wait
+for each other.** It is fastest when the data in use fits in the pool; the
+rest is read back from the file, which is in the data directory and takes
+disk space only when it is needed. A database that has outgrown both is read
+through the buffer pool, its readers wait for writers, and a long REPEATABLE
+READ transaction, such as `pg_dump`, holds up every writer. Give the pool more
+than the size of the data in use, and the file room for the rest:
 
 ```sh
-RATTLEDB_SNAPSHOT_BYTES=8589934592 rattled --data /var/lib/rattledb --buffers 65536
+RATTLEDB_SNAPSHOT_BYTES=8589934592 RATTLEDB_SNAPSHOT_SCRATCH_BYTES=68719476736 \
+  rattled --data /var/lib/rattledb --buffers 65536
 ```
 
 The pools are caps, not reservations, and they don't cover everything:
@@ -127,7 +133,7 @@ uses against the [compatibility list](compat.md).
 | Symptom | Look at |
 |---|---|
 | `cannot open DIR` at start | The rest of the line. `invalid control file magic or version` means that a newer build has written the directory |
-| Reads have become slow while others write | The database has outgrown the [snapshot pool](#memory) |
+| Reads have become slow while others write | The database has outgrown the [snapshot pool and its scratch file](#memory) |
 | Statements hang | `wait_event_type = 'Lock'` in `pg_stat_activity`, and sessions `idle in transaction` |
 | `40001` or `40P01` errors | Expected under REPEATABLE READ, SERIALIZABLE or with deadlocks: run the transaction again |
 | The disk fills with WAL | `pg_stat_archiver`, replication slots |

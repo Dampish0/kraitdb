@@ -663,7 +663,7 @@ impl<'a> Batch<'a> {
             // VACUUM retries a disabled image at once; otherwise wait for
             // the backoff and for pinned roots to leave room.
             let full = prior.is_none() && (changed || self.was_standby || self.vacuum ||
-                (csn >= root.retry && space.budget.live().saturating_add(root.want) <= limit));
+                (csn >= root.retry && (space.budget.spills() || space.budget.live().saturating_add(root.want) <= limit)));
             let base_csn = root.csn;
             drop(root);
             if commit && serializable && ssi_staged.is_none() && resolving.is_none() {

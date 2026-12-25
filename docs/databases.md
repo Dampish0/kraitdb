@@ -210,11 +210,12 @@ total at `RATTLEDB_SNAPSHOT_BYTES` ([default](mvcc.md#budget-and-reclamation)) a
 each build, under the lease, the image is capped at what the other
 databases' images leave. If that is less than an equal share
 (`RATTLEDB_SNAPSHOT_BYTES / (1 + other databases holding an image)`), the
-images of databases holding more than an equal share are retired at
-once, largest first, and the build gets the equal share; a retired
-database rebuilds after its backoff, within its share. A database over
-its cap falls back to serialized reads, as a single database over the
-limit does.
+databases holding more than an equal share are cut down to it, largest
+first, and the build gets the equal share. What they lose goes to the
+[scratch file](mvcc.md#budget-and-reclamation), which all databases share. If
+that has no room the image is retired; its database rebuilds after its
+backoff, within its share, and falls back to serialized reads until then, as
+a single database over both limits does.
 
 A commit that changes the shared partition (roles, memberships,
 databases, their ACLs and settings) gives every other space those rows

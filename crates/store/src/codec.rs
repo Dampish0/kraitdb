@@ -201,7 +201,7 @@ fn encode(mut out: Vec<u8>, row: &[Value]) -> Result<Vec<u8>, SqlError> {
 pub(crate) struct Input<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Input<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], SqlError> {
+    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], SqlError> {
         let bytes = self.0.get(..n).ok_or_else(corrupt)?;
         self.0 = self.0.get(n..).ok_or_else(corrupt)?;
         Ok(bytes)
@@ -223,7 +223,7 @@ impl<'a> Input<'a> {
         Ok(u32::from_le_bytes(bytes))
     }
 
-    fn long(&mut self) -> Result<u64, SqlError> {
+    pub(crate) fn long(&mut self) -> Result<u64, SqlError> {
         let mut bytes = [0; 8];
         bytes.copy_from_slice(self.take(8)?);
         Ok(u64::from_le_bytes(bytes))

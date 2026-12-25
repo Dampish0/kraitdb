@@ -672,7 +672,7 @@ impl Events {
             }
             // Found in a root newer than our refreshed snapshot (a
             // serialized writer moved it meanwhile): refresh and probe again.
-            if !db.tx()?.knows_row(oid,id) { continue; }
+            if !db.tx()?.knows_row(oid,id)? { continue; }
             // Changed or deleted while we waited: probe again, as
             // PostgreSQL rechecks the arbiter after waiting on the holder.
             let id = match db.tx()?.lock_row(oid,id,locks::UPDATE,locks::WAIT,&self.table)? {
