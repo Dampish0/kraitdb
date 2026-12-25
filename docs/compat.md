@@ -107,6 +107,8 @@ Known differences, kept out of those files:
 | `RENAME ATTRIBUTE` that a view uses | the view follows | 0A000 |
 | `DROP TYPE` of a type that a `CHECK` or an index names only after `RETURNING` | not always recorded: it can drop the type and then fail with `cache lookup failed` | 2BP01 |
 | A SQL function returning `record` whose columns don't match the call | 42P13 or 22001 with a `during startup` context, before its statements run | the same error without the context, after they ran (and are rolled back) |
+| `DROP TABLE` when a stored expression elsewhere casts to the table's row type | 2BP01 | accepted |
+| `information_schema.columns` | leaves out materialized views | lists them |
 | `COMMENT ON` a language | accepted | 0A000 |
 | `lo_import`, `lo_export` of server files ([large objects](large_objects.md)) | accepted for a superuser | 0A000 |
 | Collations that don't compare bytes (`en_US`, ICU, nondeterministic) | accepted | 42704, or 0A000 for `CREATE COLLATION` ([settings](settings.md#collations)) |

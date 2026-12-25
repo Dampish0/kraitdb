@@ -51,6 +51,13 @@ comparisons and patterns and hstore's `=` and `<>` can be written as
 (`22023` for another). `DROP SCHEMA` lists the extensions of the schema and
 `CASCADE` drops them.
 
+Differences from PostgreSQL: a function of your own with the same signature
+replaces the extension's instead of failing with `42723`; citext's `=` ignores
+case even when its schema isn't on the path; `pg_get_indexdef` leaves out the
+schema of an extension's operator class; `ALTER EXTENSION ... ADD` and `DROP`
+don't exist, and the extension's member objects have no `pg_depend` rows and
+can't be altered one by one (`0A000`).
+
 The schema of an extension outside `public` is catalog tag 159, so a server
 without it refuses such a directory. With every extension in `public` there
 is no such record.
