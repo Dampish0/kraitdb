@@ -1,0 +1,200 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+DROP TABLE IF EXISTS lt_tree;
+--
+notice: NOTICE 00000 table "lt_tree" does not exist, skipping
+tag: DROP TABLE
+
+=== #2 (line 3)
+DROP EXTENSION IF EXISTS ltree CASCADE;
+--
+notice: NOTICE 00000 extension "ltree" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #3 (line 4)
+CREATE EXTENSION ltree;
+--
+tag: CREATE EXTENSION
+
+=== #4 (line 5)
+CREATE TABLE lt_tree (path ltree, paths ltree[]);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+INSERT INTO lt_tree SELECT ('r.n' || (i % 7) || '.m' || i)::ltree, ARRAY[('r.n' || (i % 7))::ltree] FROM generate_series(1,500) i;
+--
+tag: INSERT 0 500
+
+=== #6 (line 7)
+CREATE INDEX lt_tree_btree ON lt_tree (path);
+--
+tag: CREATE INDEX
+
+=== #7 (line 8)
+CREATE INDEX lt_tree_hash ON lt_tree USING hash (path);
+--
+tag: CREATE INDEX
+
+=== #8 (line 9)
+CREATE INDEX lt_tree_gist ON lt_tree USING gist (path);
+--
+tag: CREATE INDEX
+
+=== #9 (line 10)
+CREATE INDEX lt_tree_gist_array ON lt_tree USING gist (paths);
+--
+tag: CREATE INDEX
+
+=== #10 (line 11)
+CREATE INDEX lt_tree_siglen ON lt_tree USING gist (path gist_ltree_ops(siglen=100));
+--
+tag: CREATE INDEX
+
+=== #11 (line 12)
+ANALYZE lt_tree;
+--
+tag: ANALYZE
+
+=== #12 (line 13)
+SELECT count(*) FROM lt_tree WHERE path = 'r.n1.m1';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #13 (line 14)
+SELECT count(*) FROM lt_tree WHERE path < 'r.n1';
+--
+columns: count (int8 20)
+row: 71
+tag: SELECT 1
+
+=== #14 (line 15)
+SELECT count(*) FROM lt_tree WHERE path >= 'r.n1' AND path < 'r.n2';
+--
+columns: count (int8 20)
+row: 72
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT count(*) FROM lt_tree WHERE path <@ 'r.n3';
+--
+columns: count (int8 20)
+row: 72
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT count(*) FROM lt_tree WHERE path @> 'r.n3.m3.x';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #17 (line 18)
+SELECT count(*) FROM lt_tree WHERE path ~ 'r.n2.*';
+--
+columns: count (int8 20)
+row: 72
+tag: SELECT 1
+
+=== #18 (line 19)
+SELECT count(*) FROM lt_tree WHERE path ? '{r.n2.*,r.n3.*}';
+--
+columns: count (int8 20)
+row: 144
+tag: SELECT 1
+
+=== #19 (line 20)
+SELECT count(*) FROM lt_tree WHERE path @ 'n2 | m3';
+--
+columns: count (int8 20)
+row: 73
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT count(*) FROM lt_tree WHERE paths @> 'r.n4.z';
+--
+columns: count (int8 20)
+row: 71
+tag: SELECT 1
+
+=== #21 (line 22)
+SELECT path::text FROM lt_tree WHERE path <@ 'r.n5' ORDER BY path DESC LIMIT 3;
+--
+columns: path (text 25)
+row: r.n5.m96
+row: r.n5.m89
+row: r.n5.m82
+tag: SELECT 3
+
+=== #22 (line 23)
+INSERT INTO lt_tree VALUES ('r.n9', NULL);
+--
+tag: INSERT 0 1
+
+=== #23 (line 24)
+UPDATE lt_tree SET path = 'r.n8.moved' WHERE path = 'r.n1.m1';
+--
+tag: UPDATE 1
+
+=== #24 (line 25)
+DELETE FROM lt_tree WHERE path ~ '*.m2';
+--
+tag: DELETE 1
+
+=== #25 (line 26)
+SELECT count(*) FROM lt_tree WHERE path <@ 'r.n8';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #26 (line 27)
+SELECT count(*) FROM lt_tree WHERE path ~ 'r.n9|n8.*';
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #27 (line 28)
+CREATE TABLE lt_key (p ltree PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #28 (line 29)
+INSERT INTO lt_key VALUES ('a'), ('a.b');
+--
+tag: INSERT 0 2
+
+=== #29 (line 30)
+INSERT INTO lt_key VALUES ('a');
+--
+ERROR 23505 duplicate key value violates unique constraint "lt_key_pkey" [DETAIL: Key (p)=(a) already exists.]
+
+=== #30 (line 31)
+CREATE INDEX ON lt_tree USING gin (path);
+--
+ERROR 42704 data type ltree has no default operator class for access method "gin"
+
+=== #31 (line 32)
+CREATE INDEX ON lt_tree USING brin (path);
+--
+ERROR 42704 data type ltree has no default operator class for access method "brin"
+
+=== #32 (line 33)
+DROP EXTENSION ltree;
+--
+ERROR 2BP01 cannot drop extension ltree because other objects depend on it
+
+=== #33 (line 34)
+DROP TABLE lt_tree, lt_key;
+--
+tag: DROP TABLE
+
+=== #34 (line 35)
+DROP EXTENSION ltree;
+--
+tag: DROP EXTENSION

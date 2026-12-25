@@ -12,7 +12,7 @@ enum Kind { Whole(i64, i64), Real(f64, f64) }
 fn accepted(class: &Class) -> &'static [(&'static str, Kind)] {
     match class.oid {
         // GiST tsvector_ops and gist_trgm_ops.
-        10072 | 16101 => &[("siglen", Kind::Whole(1, 2024))],
+        10072 | 16101 | 16371 | 16373 => &[("siglen", Kind::Whole(1, 2024))],
         _ if class.method != 3580 => &[],
         _ if class.name.ends_with("_minmax_multi_ops") => &[("values_per_range", Kind::Whole(8, 256))],
         _ if class.name.ends_with("_bloom_ops") => &[("n_distinct_per_range", Kind::Real(-1.0, 2147483647.0)),

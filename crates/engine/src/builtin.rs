@@ -183,6 +183,7 @@ pub(super) fn format_type(oid: u32,modifier: Option<i64>) -> Option<String> {
 fn scalar_name(oid: u32,modifier: Option<i64>) -> Option<String> {
     if oid == Type::Citext.oid() { return Some("citext".to_string()); }
     if oid == Type::Hstore.oid() { return Some("hstore".to_string()); }
+    if let Some(t) = crate::ltree_ext::TYPES.iter().find(|t| t.oid() == oid) { return Some(t.name().to_string()); }
     if let Some(line) = fields(metadata::COMPOSITES,oid) { return Some(line.split('|').nth(1)?.to_string()); }
     let sql = fields(metadata::TYPES,oid)?.split('|').nth(2)?;
     if let Some(n) = modifier {
@@ -308,7 +309,7 @@ impl Engine {
     pub(super) fn type_name(&self,ty: Type) -> String {
         let id = ty.element().unwrap_or(ty).oid();
         let suffix = if ty.element().is_some() { "[]" } else { "" };
-        match self.type_label(id).filter(|_| matches!(ty.element().unwrap_or(ty),Type::Named(_) | Type::Citext | Type::Hstore)) {
+        match self.type_label(id).filter(|_| matches!(ty.element().unwrap_or(ty),Type::Named(_) | Type::Citext | Type::Hstore | Type::Ltree | Type::Lquery | Type::Ltxtquery)) {
             Some(name) => format!("{}{}",name,suffix),
             None => ty.name().to_string(),
         }

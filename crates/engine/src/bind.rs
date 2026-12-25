@@ -1463,6 +1463,7 @@ impl<'a> Binder<'a> {
         };
         if let Some(found) = crate::geometry::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
         if let Some(found) = crate::hstore_ext::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
+        if let Some(found) = crate::ltree_ext::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
         if let symbol @ ("~~" | "!~~" | "~~*" | "!~~*") = op.symbol() {
             return self.like(l, r, None, symbol.starts_with('!'), symbol.ends_with('*'), at, pos);
         }

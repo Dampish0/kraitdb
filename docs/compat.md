@@ -114,6 +114,7 @@ Known differences, kept out of those files:
 | Collations that don't compare bytes (`en_US`, ICU, nondeterministic) | accepted | 42704, or 0A000 for `CREATE COLLATION` ([settings](settings.md#collations)) |
 | Conflicting implicit collations, and explicit ones across `CASE`, `UNION` or function arguments | 42P22, 42P21 | accepted |
 | `gist_hstore_ops` | GiST index | 0A000 |
+| `gist_ltree_ops`, `gist__ltree_ops` | GiST index | read the whole column |
 | GiST, SP-GiST and hash indexes and exclusion constraints over a range type made by CREATE TYPE | built | refused: 0A000 |
 | A range type's `COLLATION` other than C, and `SUBTYPE_OPCLASS` other than the subtype's default | used | 0A000 |
 | `ALTER TYPE` of a multirange made by CREATE TYPE | changes it | 0A000 |
@@ -423,4 +424,5 @@ keep the length and precision of the type's attributes; a cast such as
 
 [Extensions](extensions.md#differences-from-postgresql) lists what each
 built-in extension provides and where it differs: pgcrypto has no OpenPGP, DES or Blowfish ciphers, and pg_trgm's
-`gist_trgm_ops` orders no results by distance.
+`gist_trgm_ops` orders no results by distance. ltree's GiST classes do not
+narrow a search.

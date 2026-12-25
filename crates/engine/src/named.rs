@@ -73,7 +73,7 @@ pub(super) fn stored_type(t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),
     // The schema of an extension's type was checked when the text was written,
     // and the extension may have moved since.
     let local = t.name.rsplit_once('.').map(|p| p.1)
-        .filter(|n| matches!(n.trim_end_matches("[]"), "citext" | "hstore"));
+        .filter(|n| matches!(n.trim_end_matches("[]"), "citext" | "hstore" | "ltree" | "lquery" | "ltxtquery"));
     match local {
         Some(name) => resolve_type(&sql::TypeName { name: name.to_string(), ..t.clone() }),
         None => resolve_type(t),
@@ -380,6 +380,7 @@ impl Engine {
         let ext = match ty.element().unwrap_or(ty) {
             Type::Citext => "citext",
             Type::Hstore => "hstore",
+            Type::Ltree | Type::Lquery | Type::Ltxtquery => "ltree",
             _ => return false,
         };
         !self.extension_reached(ext,space)
@@ -389,7 +390,7 @@ impl Engine {
     /// extension is installed, so that until then the name is free.
     pub(super) fn plain_type(&self,t:&sql::TypeName) -> Option<(Type,Option<usize>)> {
         let written = t.name.split_once('.')
-            .filter(|(_,local)| matches!(local.trim_end_matches("[]"),"citext" | "hstore"));
+            .filter(|(_,local)| matches!(local.trim_end_matches("[]"),"citext" | "hstore" | "ltree" | "lquery" | "ltxtquery"));
         let (ty,m) = match written {
             Some((_,local)) => resolve_type(&sql::TypeName { name: local.to_string(),..t.clone() }),
             None => resolve_type(t),
