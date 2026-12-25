@@ -34,6 +34,7 @@ mod transition;
 mod current_of;
 mod sequence;
 mod constraints;
+mod correlated;
 mod constraint_triggers;
 mod definition;
 mod views;

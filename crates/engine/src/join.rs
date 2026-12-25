@@ -503,6 +503,17 @@ impl Source {
 
     fn lateral(&self) -> bool { matches!(self, Source::Lateral(_) | Source::Function(_)) }
 
+    /// Whether it has the same rows for every outer row of the statement.
+    fn steady(&self, e: &Execution) -> bool {
+        match self {
+            Source::Table(..) => true,
+            Source::Derived(plan) => plan.alone() && !plan.pulled,
+            Source::Nested(input) => input.steady(e),
+            Source::Cte(id) => e.steady_cte(*id),
+            _ => false,
+        }
+    }
+
     /// How many parts a row of it has.
     fn leaves(&self) -> usize {
         match self {
@@ -1350,6 +1361,15 @@ impl Input {
         let table = engine.input_table(sample.table)?;
         lines.push(format!("{}  Filter: {}"," ".repeat(depth),explain::expression(engine,table,filter,sql::MAX_HEIGHT)));
         Ok(())
+    }
+
+    /// Whether it has the same rows for every outer row of the statement.
+    pub fn steady(&self, e: &Execution) -> bool {
+        self.first.steady(e) && self.steps.iter().all(|s| {
+            let width = s.left_width.saturating_add(s.right_width);
+            s.right.steady(e) && s.on.as_ref().map_or(true,|on| correlated::local(on,width))
+                && s.pairs.iter().all(|(a,b,_)| correlated::local(a,width) && correlated::local(b,width))
+        })
     }
 
     pub fn predicates(&self) -> Vec<(&Bound, usize)> {

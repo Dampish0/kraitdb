@@ -109,6 +109,15 @@ outer scope. LEFT JOIN pads an empty or filtered result with NULLs.
 ROWS FROM and multiple target SRFs zip by position, padding shorter sets.
 WITH ORDINALITY numbers the zipped result from one.
 
+A subquery that reads no outer column runs once per statement. One that
+equates a column of its own with an outer value, as in `EXISTS (SELECT 1
+FROM b WHERE b.aid = a.id)`, reads its tables twice at most: from the second
+outer row on, the rows that pass its own conditions are kept by the equated
+values, and the subquery runs over those that match. This covers EXISTS, IN,
+scalar, ARRAY and LATERAL subqueries over tables, views and CTEs. A subquery
+whose WHERE calls a volatile or user-defined function, that locks rows, or
+whose rows need more than 128 MB is still read for every outer row.
+
 ## SELECT INTO
 
 `SELECT ... INTO [TEMP | UNLOGGED] [TABLE] t ...` is `CREATE TABLE t AS SELECT`

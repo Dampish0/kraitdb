@@ -28,7 +28,7 @@ fn nearest(a: Option<usize>, b: Option<usize>) -> Option<usize> {
 /// that one execution serves a whole statement. It says nothing about what
 /// the query computes, so all are equal.
 #[derive(Debug, Clone, Copy)]
-struct Fixed(Option<u64>);
+pub(super) struct Fixed(pub(super) Option<u64>);
 
 impl PartialEq for Fixed {
     fn eq(&self, _: &Fixed) -> bool { true }
@@ -59,6 +59,7 @@ pub(crate) struct Memo {
     members: BTreeMap<u64, Arc<Members>>,
     /// The rows of a query as keys; `None` if one holds a NULL.
     tuples: BTreeMap<u64, Arc<Option<BTreeSet<Vec<u8>>>>>,
+    pub(super) matches: BTreeMap<u64, correlated::Seen>,
 }
 pub(crate) type SharedMemo = Arc<Mutex<Memo>>;
 
@@ -85,7 +86,19 @@ impl<'a> Execution<'a> {
         Execution { memo, engine, outer:Vec::new(), work_budget:None, working: BTreeMap::new(),missing: Vec::new(), ctes: BTreeMap::new() }
     }
 
-    fn memo(&self) -> Result<std::sync::MutexGuard<'_, Memo>, SqlError> {
+    /// The same, with an allowance of its own for the rows it makes.
+    pub(super) fn within(&self, bytes: usize) -> Execution<'a> {
+        let mut e = self.clone();
+        e.work_budget = Some(Arc::new(Mutex::new(bytes)));
+        e
+    }
+
+    /// Whether a CTE has the same rows however often it is read.
+    pub(super) fn steady_cte(&self, id: usize) -> bool {
+        !self.working.contains_key(&id) && self.ctes.get(&id).map_or(false,|c| c.0.alone() && !c.0.inline)
+    }
+
+    pub(super) fn memo(&self) -> Result<std::sync::MutexGuard<'_, Memo>, SqlError> {
         self.memo.lock().map_err(|_| no_transaction())
     }
 
@@ -208,6 +221,13 @@ fn check_group(b: &Bound, keys: &[Bound], scope: &Scope, width: usize, offset: O
 }
 
 impl Plan {
+    /// A plan that gives `targets` of the rows of `inputs` that pass `filter`.
+    pub(super) fn reading(inputs: Vec<join::Input>, width: usize, filter: Option<Bound>, targets: Vec<Target>) -> Plan {
+        Plan { pulled:false,marks:Vec::new(),group_srfs:Vec::new(),lifted:Vec::new(),outer_slots:Vec::new(),with_ties:false,inputs,ctes:Vec::new(),
+            recursive:None,inline:false,fixed:Fixed(None),id:Fixed(None),set:None,width,targets,filter,group:Vec::new(),sets:Vec::new(),
+            windows:Vec::new(),srfs:Vec::new(),extra:0,aggregates:Vec::new(),having:None,sort:Vec::new(),distinct:None,limit:None,offset:None,handed:Vec::new() }
+    }
+
     /// What the first source carries of the system columns, as a DML
     /// statement's RETURNING plan has its target first.
     pub(crate) fn system_columns(&self) -> u8 { self.inputs.first().map_or(0,join::Input::system_columns) }
@@ -309,13 +329,15 @@ pub(crate) struct Plan {
     /// The rows are locked with those of the query around it.
     pub(super) pulled: bool,
     pub(super) marks: Vec<join::RowMark>,
-    inputs: Vec<join::Input>,
+    pub(super) inputs: Vec<join::Input>,
     ctes: Vec<(usize, Plan)>,
     recursive: Option<Recursive>,
     inline: bool,
     fixed: Fixed,
+    /// Tells the queries of a statement apart.
+    pub(super) id: Fixed,
     set: Option<Box<SetPlan>>,
-    width: usize,
+    pub(super) width: usize,
     pub(super) targets: Vec<Target>,
     pub(super) filter: Option<Bound>,
     group: Vec<Bound>,
@@ -525,6 +547,9 @@ impl Plan {
         let ordered = self.limit.is_some() && self.sets.is_empty() && self.windows.is_empty() && self.srfs.is_empty();
         access::Path::over(engine, table, self.filter.as_ref(), if ordered { &self.sort } else { &[] }, only)
     }
+
+    /// Whether its rows come from its own FROM list and nowhere else.
+    pub(super) fn joins_only(&self) -> bool { self.set.is_none() && self.recursive.is_none() && self.ctes.is_empty() }
 
     /// Whether it reads nothing of the queries around it.
     pub fn alone(&self) -> bool { self.fixed.0.is_some() }
@@ -781,7 +806,8 @@ impl Plan {
             contexts.push(context);
         }
         let mut output = Vec::new();
-        let base = self.base(engine.engine)?;
+        let kept = self.matching(engine,outer)?;
+        let base = if kept.is_some() { None } else { self.base(engine.engine)? };
         let path = match base { Some((t,only)) => self.path(engine,t,only)?, None => access::Path::default() };
         let sort = !self.sort.is_empty() && !path.ordered;
         let early = !self.with_ties && !grouped && self.windows.is_empty() && !sort && self.distinct.is_none();
@@ -852,7 +878,9 @@ impl Plan {
             }
             Ok(!early || output.len() < offset.saturating_add(limit))
         };
-        if let Some((table,_)) = base {
+        if let Some(rows) = kept {
+            for row in rows.iter() { if !consume(row.clone())? { break; } }
+        } else if let Some((table,_)) = base {
             let system = self.inputs.first().map_or(0,join::Input::system_columns);
             if table.oid < 16384 {
                 let mut rows = engine.engine.system_rows(table)?;
@@ -1029,9 +1057,10 @@ impl Engine {
         let mut plan = plan?;
         let near = inner.near.filter(|&n| n <= outer.map_or(0,|s| s.columns.len()));
         for c in &s.ctes { inner.ctes.remove(&c.name.position); }
+        let id = self.subplans.get().wrapping_add(1);
+        self.subplans.set(id);
+        plan.id = Fixed(Some(id));
         if near.is_none() && inner.ctes.is_empty() && plan.lifted.is_empty() {
-            let id = self.subplans.get().wrapping_add(1);
-            self.subplans.set(id);
             plan.fixed = Fixed(Some(id));
         }
         r.near = nearest(r.near, near);
@@ -1327,7 +1356,7 @@ impl Engine {
             }
             if marks.iter().all(|m| m.mode == 0) { marks.clear(); }
         }
-        Ok(Plan { pulled:false,marks,group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, fixed:Fixed(None), set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset, handed:Vec::new() })
+        Ok(Plan { pulled:false,marks,group_srfs,lifted:binder.lifted,outer_slots:Vec::new(),with_ties:s.with_ties, inputs, ctes, recursive:None, inline:false, fixed:Fixed(None), id:Fixed(None), set, width, targets, filter, group, sets, windows, srfs, extra, aggregates, having, sort, distinct, limit, offset, handed:Vec::new() })
     }
 
     pub(super) fn result_columns(&self, plan: &Plan) -> Vec<Column> {
