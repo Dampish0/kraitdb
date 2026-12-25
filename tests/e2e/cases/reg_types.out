@@ -1,0 +1,669 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+drop schema if exists regt cascade;
+--
+notice: NOTICE 00000 schema "regt" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 4)
+create schema regt;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+set search_path = regt, public;
+--
+tag: SET
+
+=== #4 (line 6)
+create type mood as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #5 (line 7)
+create type "Mood" as enum ('b');
+--
+tag: CREATE TYPE
+
+=== #6 (line 8)
+select 'character varying(1024)'::regtype, 'decimal[]'::regtype, 'decimal(10,2)'::regtype, 'timestamp(3) with time zone'::regtype, 'int[][]'::regtype;
+--
+columns: regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206)
+row: character varying | numeric[] | numeric | timestamp with time zone | integer[]
+tag: SELECT 1
+
+=== #7 (line 9)
+select 'double precision'::regtype, 'varchar array'::regtype, 'interval day to second'::regtype, 'float(3)'::regtype, 'bit varying(3)[]'::regtype;
+--
+columns: regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206)
+row: double precision | character varying[] | interval | real | bit varying[]
+tag: SELECT 1
+
+=== #8 (line 10)
+select 'character varying(1024)'::regtype::oid, 'bpchar'::regtype, 'char(3)'::regtype, 'timestamptz[]'::regtype, '"char"'::regtype, 'char'::regtype;
+--
+columns: oid (oid 26) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206)
+row: 1043 | character | character | timestamp with time zone[] | "\"char\"" | character
+tag: SELECT 1
+
+=== #9 (line 11)
+select 'mood'::regtype, '"Mood"'::regtype, 'mood[]'::regtype, 'regt.mood'::regtype, 'pg_catalog."int4"'::regtype, 'int4 '::regtype, '-'::regtype;
+--
+columns: regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | regtype (? 2206)
+row: mood | "\"Mood\"" | mood[] | mood | integer | integer | -
+tag: SELECT 1
+
+=== #10 (line 12)
+select '"Nope"'::regtype;
+--
+ERROR 42704 type "Nope" does not exist [position 8]
+
+=== #11 (line 13)
+select '"nope"'::regtype;
+--
+ERROR 42704 type "nope" does not exist [position 8]
+
+=== #12 (line 14)
+select '"INT4"'::regtype;
+--
+ERROR 42704 type "INT4" does not exist [position 8]
+
+=== #13 (line 15)
+select 'nope[]'::regtype;
+--
+ERROR 42704 type "nope[]" does not exist [position 8]
+
+=== #14 (line 16)
+select 'nope(3)'::regtype;
+--
+ERROR 42704 type "nope" does not exist [position 8]
+
+=== #15 (line 17)
+select 's.nope'::regtype;
+--
+ERROR 3F000 schema "s" does not exist [position 8]
+
+=== #16 (line 18)
+select 'foo bar'::regtype;
+--
+ERROR 42601 syntax error at or near "bar" [position 8]
+
+=== #17 (line 19)
+select 'int4(3)'::regtype;
+--
+ERROR 42601 type modifier is not allowed for type "int4" [position 8]
+
+=== #18 (line 20)
+select 'varchar(0)'::regtype;
+--
+ERROR 22023 length for type varchar must be at least 1 [position 8]
+
+=== #19 (line 21)
+select 'numeric(2000)'::regtype;
+--
+ERROR 22023 NUMERIC precision 2000 must be between 1 and 1000 [position 8]
+
+=== #20 (line 22)
+select ''::regtype;
+--
+ERROR 42601 invalid type name "" [position 8]
+
+=== #21 (line 23)
+select to_regtype('character varying(10)'), to_regtype('decimal[]'), to_regtype('"nope"'), to_regtype('s.nope'), to_regtype(''), to_regtype('nope[]');
+--
+columns: to_regtype (? 2206) | to_regtype (? 2206) | to_regtype (? 2206) | to_regtype (? 2206) | to_regtype (? 2206) | to_regtype (? 2206)
+row: character varying | numeric[] | NULL | NULL | NULL | NULL
+tag: SELECT 1
+
+=== #22 (line 24)
+select to_regtype('foo bar');
+--
+ERROR 42601 syntax error at or near "bar" [position 5]
+
+=== #23 (line 25)
+select to_regtype('int4(3)');
+--
+ERROR 42601 type modifier is not allowed for type "int4"
+
+=== #24 (line 26)
+select to_regtypemod('varchar(10)'), to_regtypemod('numeric(10,2)'), to_regtypemod('timestamp(3) with time zone'), to_regtypemod('int4'), to_regtypemod('nope');
+--
+columns: to_regtypemod (int4 23) | to_regtypemod (int4 23) | to_regtypemod (int4 23) | to_regtypemod (int4 23) | to_regtypemod (int4 23)
+row: 14 | 655366 | 3 | -1 | NULL
+tag: SELECT 1
+
+=== #25 (line 27)
+select to_regtypemod('interval(2)'), to_regtypemod('bit(3)'), to_regtypemod('char'), to_regtypemod('varchar(10)[]');
+--
+columns: to_regtypemod (int4 23) | to_regtypemod (int4 23) | to_regtypemod (int4 23) | to_regtypemod (int4 23)
+row: 2147418114 | 3 | 5 | 14
+tag: SELECT 1
+
+=== #26 (line 28)
+select pg_typeof(to_regtype('int4')), pg_typeof(to_regtypemod('int4'));
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206)
+row: regtype | integer
+tag: SELECT 1
+
+=== #27 (line 29)
+select '{"character varying(3)",int,"decimal[]"}'::regtype[];
+--
+columns: regtype (? 2211)
+row: "{\"character varying\",integer,numeric[]}"
+tag: SELECT 1
+
+=== #28 (line 30)
+prepare p7 as select $1::regtype, $1::regtype::oid;
+--
+tag: PREPARE
+
+=== #29 (line 31)
+execute p7('character varying(2)');
+--
+columns: regtype (? 2206) | oid (oid 26)
+row: character varying | 1043
+tag: SELECT 1
+
+=== #30 (line 32)
+prepare p8(regtype) as select $1, $1::oid;
+--
+tag: PREPARE
+
+=== #31 (line 33)
+execute p8('decimal[]');
+--
+columns: ?column? (? 2206) | oid (oid 26)
+row: numeric[] | 1231
+tag: SELECT 1
+
+=== #32 (line 35)
+select '"nope"'::regclass;
+--
+ERROR 42P01 relation "nope" does not exist [position 8]
+
+=== #33 (line 36)
+select '"s"."nope"'::regclass;
+--
+ERROR 42P01 relation "s.nope" does not exist [position 8]
+
+=== #34 (line 37)
+select 's.nope'::regclass;
+--
+ERROR 42P01 relation "s.nope" does not exist [position 8]
+
+=== #35 (line 38)
+select '"a""b"'::regclass;
+--
+ERROR 42P01 relation "a"b" does not exist [position 8]
+
+=== #36 (line 39)
+select '"nope"'::regrole;
+--
+ERROR 42704 role "nope" does not exist [position 8]
+
+=== #37 (line 40)
+select '"nope"'::regnamespace;
+--
+ERROR 3F000 schema "nope" does not exist [position 8]
+
+=== #38 (line 41)
+select to_regclass('"nope"'), to_regclass('"s"."nope"'), to_regclass('"pg_class"'), to_regclass('s.nope');
+--
+columns: to_regclass (? 2205) | to_regclass (? 2205) | to_regclass (? 2205) | to_regclass (? 2205)
+row: NULL | NULL | pg_class | NULL
+tag: SELECT 1
+
+=== #39 (line 43)
+select pg_typeof(1)::oid, pg_typeof('a'::varchar)::oid, pg_typeof(1)::int8, pg_typeof(1)::int4, pg_typeof(array[1])::oid;
+--
+columns: pg_typeof (oid 26) | pg_typeof (oid 26) | pg_typeof (int8 20) | pg_typeof (int4 23) | pg_typeof (oid 26)
+row: 23 | 1043 | 23 | 23 | 1007
+tag: SELECT 1
+
+=== #40 (line 44)
+select 'int4'::regtype::oid, 'int4'::regtype::int8, 'int4'::regtype::int4, 'pg_class'::regclass::int8, 'pg_class'::regclass::int4;
+--
+columns: oid (oid 26) | int8 (int8 20) | int4 (int4 23) | int8 (int8 20) | int4 (int4 23)
+row: 23 | 23 | 23 | 1259 | 1259
+tag: SELECT 1
+
+=== #41 (line 45)
+select to_regtype('int4')::oid, to_regtype('int4')::int8, to_regclass('pg_class')::int4;
+--
+columns: to_regtype (oid 26) | to_regtype (int8 20) | to_regclass (int4 23)
+row: 23 | 23 | 1259
+tag: SELECT 1
+
+=== #42 (line 46)
+select 'now'::regproc::oid, 'abs(int4)'::regprocedure::int4, 'public'::regnamespace::int8, '"C"'::regcollation::int4;
+--
+columns: oid (oid 26) | int4 (int4 23) | int8 (int8 20) | int4 (int4 23)
+row: 1299 | 1397 | 2200 | 950
+tag: SELECT 1
+
+=== #43 (line 47)
+select 'english'::regconfig::oid = 'english'::regconfig::int4::oid, 'english'::regconfig::int8 > 0;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #44 (line 48)
+create table r(rt regtype, rc regclass, rp regproc);
+--
+tag: CREATE TABLE
+
+=== #45 (line 49)
+create table keyed(a int primary key);
+--
+tag: CREATE TABLE
+
+=== #46 (line 50)
+insert into r values ('int4', 'pg_class', 'now');
+--
+tag: INSERT 0 1
+
+=== #47 (line 51)
+select rt::oid, rt::int8, rt::int4, rc::oid, rc::int8, rp::oid, rp::int4, rt, rc, rp from r;
+--
+columns: rt (oid 26) | rt (int8 20) | rt (int4 23) | rc (oid 26) | rc (int8 20) | rp (oid 26) | rp (int4 23) | rt (? 2206) | rc (? 2205) | rp (? 24)
+row: 23 | 23 | 23 | 1259 | 1259 | 1299 | 1299 | integer | pg_class | now
+tag: SELECT 1
+
+=== #48 (line 52)
+select prorettype::regtype::int4, prorettype::int8, pg_typeof(prorettype::regtype) from pg_proc where proname = 'now';
+--
+columns: prorettype (int4 23) | prorettype (int8 20) | pg_typeof (? 2206)
+row: 1184 | 1184 | regtype
+tag: SELECT 1
+
+=== #49 (line 54)
+select '23 25'::oidvector, '1 2'::int2vector, pg_typeof('1'::oidvector), pg_typeof('1'::int2vector);
+--
+columns: oidvector (? 30) | int2vector (? 22) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: 23 25 | 1 2 | oidvector | int2vector
+tag: SELECT 1
+
+=== #50 (line 55)
+select array['uuid'::regtype]::oidvector, array[1,2]::int2vector, array['23','25']::oidvector, '1 2'::text::oidvector;
+--
+columns: array (? 30) | array (? 22) | array (? 30) | oidvector (? 30)
+row: 2950 | 1 2 | 23 25 | 1 2
+tag: SELECT 1
+
+=== #51 (line 56)
+select '23 25'::oidvector::oid[], '1 2'::int2vector::int2[], '23 25'::oidvector::text, ''::oidvector::text;
+--
+columns: oid (? 1028) | int2 (? 1005) | text (text 25) | text (text 25)
+row: [0:1]={23,25} | [0:1]={1,2} | 23 25 | ""
+tag: SELECT 1
+
+=== #52 (line 57)
+select '23 25'::oidvector = '23 25', array['uuid'::regtype]::oidvector = '2950';
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #53 (line 58)
+select '{1,2}'::int2[]::int2vector;
+--
+ERROR 42846 cannot cast type smallint[] to int2vector [position 23]
+
+=== #54 (line 59)
+select '{1,2}'::oid[]::oidvector;
+--
+ERROR 42846 cannot cast type oid[] to oidvector [position 22]
+
+=== #55 (line 60)
+select array[1,null]::oidvector;
+--
+ERROR 42804 array is not a valid oidvector
+
+=== #56 (line 61)
+select 'a'::oidvector;
+--
+ERROR 22P02 invalid input syntax for type oid: "a" [position 8]
+
+=== #57 (line 62)
+select '99999'::int2vector;
+--
+ERROR 22003 value "99999" is out of range for type smallint [position 8]
+
+=== #58 (line 63)
+select pg_typeof(proargtypes), proargtypes, proargtypes::oid[], array_lower(proargtypes,1), proargtypes[0] from pg_proc where proname = 'lower' and proargtypes = array['text'::regtype]::oidvector;
+--
+columns: pg_typeof (? 2206) | proargtypes (? 30) | proargtypes (? 1028) | array_lower (int4 23) | proargtypes (oid 26)
+row: oidvector | 25 | [0:0]={25} | 0 | 25
+tag: SELECT 1
+
+=== #59 (line 64)
+select proname from pg_proc where proname = 'lower' and proargtypes = '25';
+--
+columns: proname (name 19)
+row: lower
+tag: SELECT 1
+
+=== #60 (line 65)
+select pg_typeof(indkey), indkey, pg_typeof(indclass), pg_typeof(indoption) from pg_index where indexrelid = 'regt.keyed_pkey'::regclass;
+--
+columns: pg_typeof (? 2206) | indkey (? 22) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: int2vector | 1 | oidvector | int2vector
+tag: SELECT 1
+
+=== #61 (line 67)
+create table parent(id int primary key);
+--
+tag: CREATE TABLE
+
+=== #62 (line 68)
+create table child(id int, p int, constraint child_fk foreign key (p) references parent, constraint positive check (id > 0));
+--
+tag: CREATE TABLE
+
+=== #63 (line 69)
+insert into parent values (1);
+--
+tag: INSERT 0 1
+
+=== #64 (line 70)
+insert into child values (1, 1);
+--
+tag: INSERT 0 1
+
+=== #65 (line 71)
+update pg_catalog.pg_constraint set convalidated = false where conname = 'child_fk' and connamespace::regnamespace = 'regt'::regnamespace;
+--
+tag: UPDATE 1
+
+=== #66 (line 72)
+select conname, convalidated from pg_constraint where conrelid = 'child'::regclass order by 1;
+--
+columns: conname (name 19) | convalidated (bool 16)
+row: child_fk | f
+row: positive | t
+tag: SELECT 2
+
+=== #67 (line 73)
+alter table child validate constraint child_fk;
+--
+tag: ALTER TABLE
+
+=== #68 (line 74)
+select conname, convalidated from pg_constraint where conrelid = 'child'::regclass order by 1;
+--
+columns: conname (name 19) | convalidated (bool 16)
+row: child_fk | t
+row: positive | t
+tag: SELECT 2
+
+=== #69 (line 75)
+update pg_constraint set convalidated = false where conrelid = 'child'::regclass;
+--
+tag: UPDATE 2
+
+=== #70 (line 76)
+select conname, convalidated from pg_constraint where conrelid = 'child'::regclass order by 1;
+--
+columns: conname (name 19) | convalidated (bool 16)
+row: child_fk | f
+row: positive | f
+tag: SELECT 2
+
+=== #71 (line 77)
+alter table child validate constraint child_fk;
+--
+tag: ALTER TABLE
+
+=== #72 (line 78)
+alter table child validate constraint positive;
+--
+tag: ALTER TABLE
+
+=== #73 (line 79)
+do $$ declare r record; begin for r in (select format('update pg_catalog.pg_constraint set convalidated=false where conname = ''%1$I'' and connamespace::regnamespace = ''%2$I''::regnamespace and conrelid::regclass = ''%3$I''::regclass; alter table %2$I.%3$I validate constraint %1$I;', constraint_name, table_schema, table_name) as q from information_schema.table_constraints where constraint_type = 'FOREIGN KEY' and table_schema = 'regt') loop execute (r.q); end loop; end; $$;
+--
+tag: DO
+
+=== #74 (line 80)
+select conname, convalidated from pg_constraint where conrelid = 'child'::regclass order by 1;
+--
+columns: conname (name 19) | convalidated (bool 16)
+row: child_fk | t
+row: positive | t
+tag: SELECT 2
+
+=== #75 (line 82)
+insert into child values (2, 1);
+--
+tag: INSERT 0 1
+
+=== #76 (line 83)
+create table stray(p int);
+--
+tag: CREATE TABLE
+
+=== #77 (line 84)
+insert into stray values (7);
+--
+tag: INSERT 0 1
+
+=== #78 (line 85)
+alter table stray add constraint stray_fk foreign key (p) references parent not valid;
+--
+tag: ALTER TABLE
+
+=== #79 (line 86)
+update pg_constraint set convalidated = true where conname = 'stray_fk' and connamespace = 'regt'::regnamespace;
+--
+tag: UPDATE 1
+
+=== #80 (line 87)
+update pg_constraint set convalidated = false where conname = 'stray_fk' and connamespace = 'regt'::regnamespace;
+--
+tag: UPDATE 1
+
+=== #81 (line 88)
+alter table stray validate constraint stray_fk;
+--
+ERROR 23503 insert or update on table "stray" violates foreign key constraint "stray_fk"
+
+=== #82 (line 89)
+select conname, convalidated from pg_constraint where conrelid = 'stray'::regclass;
+--
+columns: conname (name 19) | convalidated (bool 16)
+row: stray_fk | f
+tag: SELECT 1
+
+=== #83 (line 90)
+drop schema regt cascade;
+--
+notice: NOTICE 00000 drop cascades to 7 other objects
+tag: DROP SCHEMA
+
+=== #84 (line 92)
+create schema regt2;
+--
+tag: CREATE SCHEMA
+
+=== #85 (line 93)
+set search_path = regt2;
+--
+tag: SET
+
+=== #86 (line 94)
+create table parent(id int primary key);
+--
+tag: CREATE TABLE
+
+=== #87 (line 95)
+create table child(p int constraint fk references parent);
+--
+tag: CREATE TABLE
+
+=== #88 (line 96)
+prepare u(name) as update pg_constraint set convalidated = false where conname = $1 and conrelid = 'child'::regclass;
+--
+tag: PREPARE
+
+=== #89 (line 97)
+prepare u2(boolean, regclass) as update pg_constraint set convalidated = $1 where conrelid = $2;
+--
+tag: PREPARE
+
+=== #90 (line 98)
+execute u('fk');
+--
+tag: UPDATE 1
+
+=== #91 (line 99)
+select convalidated from pg_constraint where conname = 'fk' and conrelid = 'child'::regclass;
+--
+columns: convalidated (bool 16)
+row: f
+tag: SELECT 1
+
+=== #92 (line 100)
+execute u2(true, 'child');
+--
+tag: UPDATE 1
+
+=== #93 (line 101)
+select convalidated from pg_constraint where conname = 'fk' and conrelid = 'child'::regclass;
+--
+columns: convalidated (bool 16)
+row: t
+tag: SELECT 1
+
+=== #94 (line 102)
+begin read only;
+--
+tag: BEGIN
+transaction status: T
+
+=== #95 (line 103)
+update pg_constraint set convalidated = false where conname = 'fk';
+--
+ERROR 25006 cannot execute UPDATE in a read-only transaction
+transaction status: E
+
+=== #96 (line 104)
+rollback;
+--
+tag: ROLLBACK
+
+=== #97 (line 105)
+begin read only;
+--
+tag: BEGIN
+transaction status: T
+
+=== #98 (line 106)
+execute u('fk');
+--
+ERROR 25006 cannot execute UPDATE in a read-only transaction
+transaction status: E
+
+=== #99 (line 107)
+rollback;
+--
+tag: ROLLBACK
+
+=== #100 (line 108)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #101 (line 109)
+execute u('fk');
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #102 (line 110)
+select convalidated from pg_constraint where conname = 'fk' and conrelid = 'child'::regclass;
+--
+columns: convalidated (bool 16)
+row: f
+tag: SELECT 1
+transaction status: T
+
+=== #103 (line 111)
+rollback;
+--
+tag: ROLLBACK
+
+=== #104 (line 112)
+select convalidated from pg_constraint where conname = 'fk' and conrelid = 'child'::regclass;
+--
+columns: convalidated (bool 16)
+row: t
+tag: SELECT 1
+
+=== #105 (line 113)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #106 (line 114)
+savepoint s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #107 (line 115)
+execute u('fk');
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #108 (line 116)
+rollback to savepoint s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #109 (line 117)
+select convalidated from pg_constraint where conname = 'fk' and conrelid = 'child'::regclass;
+--
+columns: convalidated (bool 16)
+row: t
+tag: SELECT 1
+transaction status: T
+
+=== #110 (line 118)
+commit;
+--
+tag: COMMIT
+
+=== #111 (line 119)
+select convalidated from pg_constraint where conname = 'fk' and conrelid = 'child'::regclass;
+--
+columns: convalidated (bool 16)
+row: t
+tag: SELECT 1
+
+=== #112 (line 120)
+drop table child, parent;
+--
+tag: DROP TABLE
+
+=== #113 (line 121)
+deallocate u;
+--
+tag: DEALLOCATE
+
+=== #114 (line 122)
+deallocate u2;
+--
+tag: DEALLOCATE
+
+=== #115 (line 123)
+drop schema regt2;
+--
+tag: DROP SCHEMA

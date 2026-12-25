@@ -89,7 +89,7 @@ fn violation(db: &Engine, table: &Table, index: &Index, key: &[Value], other: &[
     let name = &index.spec.name;
     let message = if building { format!("could not create exclusion constraint \"{}\"",name) }
         else { format!("conflicting key value violates exclusion constraint \"{}\"",name) };
-    let err = SqlError::new("23P01",message).with_constraint("",&table.name,name);
+    let err = SqlError::new("23P01",message).with_constraint(db.space_name(table.schema),&table.name,name);
     if !visible.key(&index.keys) { return err; }
     let names = system::index_columns(db,table,index,false,true).join(", ");
     let show = |k: &[Value]| k.iter().map(|v| db.settings.format(v).unwrap_or_else(|| "null".to_string())).collect::<Vec<_>>().join(", ");

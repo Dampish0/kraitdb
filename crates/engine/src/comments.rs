@@ -301,6 +301,10 @@ impl Engine {
                 self.require_owner(id, "operator", &name)?;
                 self.set_comment((OPERATOR, id, 0), &value)?;
             }
+            Target::SearchConfiguration(name) => {
+                let (id, _) = self.owned_configuration(&name)?;
+                self.set_comment((search_configs::CLASS, id, 0), &value)?;
+            }
             Target::Collation(name) => {
                 let (id, _) = self.owned_collation(&name)?;
                 self.set_comment((collations::CLASS, id, 0), &value)?;
@@ -311,6 +315,7 @@ impl Engine {
                 self.own_cast(&c.def.source, &c.def.target)?;
                 self.set_comment((CAST, id, 0), &value)?;
             }
+            Target::Language(name) => self.comment_on_language(&name, &value)?,
             Target::Extension(name) => {
                 let id = if name == "plpgsql" { Some(PLPGSQL) }
                     else { self.objects.statistics.extensions.get(&name).map(|e| e.0) };
@@ -375,6 +380,7 @@ impl Engine {
             OPERATOR => self.objects.operators.contains_key(&id),
             CAST => self.objects.casts.contains_key(&id),
             collations::CLASS => self.objects.collations.contains_key(&id),
+            search_configs::CLASS => id < 16384 || self.objects.configurations.contains_key(&id),
             event_triggers::CLASS => self.objects.events.values().any(|t| t.oid == id),
             statistics_objects::CLASS => self.objects.extended.values().any(|s| s.oid == id),
             TYPE => id < 16384 || self.objects.types.contains_key(&id) || self.tables.values().any(|t| t.oid == id),
@@ -445,7 +451,7 @@ impl Engine {
             if let Some(s) = self.spaces.get(&oid).filter(|s| !s.comment.is_empty()) { return Some(s.comment.clone()); }
         }
         // Only these have comments under another key or built-in ones.
-        if let Some(c) = class.filter(|c| !matches!(*c, CONSTRAINT | DATABASE | EXTENSION | lo_catalog::CLASS | 3600..=3764)) {
+        if let Some(c) = class.filter(|c| !matches!(*c, CONSTRAINT | DATABASE | EXTENSION | lo_catalog::CLASS | languages::CLASS | 3600..=3764)) {
             return self.objects.comments.get(&(c, oid, sub)).map(|c| c.1.clone()).filter(|text| text != "\0");
         }
         self.description_rows().into_iter()
@@ -466,7 +472,8 @@ impl Engine {
         }
         let builtin = [(1, DATABASE, "default template for new databases"), (4, DATABASE, "unmodifiable empty database"),
             (5, DATABASE, "default administrative connection database"), (PLPGSQL, EXTENSION, "PL/pgSQL procedural language")];
-        for (id, class, text) in builtin {
+        let languages = languages::LANGUAGES.map(|(id, _, text)| (id, languages::CLASS, text));
+        for (id, class, text) in builtin.into_iter().chain(languages) {
             if !self.objects.comments.contains_key(&(class, id, 0)) { out.push((id, class, 0, text.to_string())); }
         }
         out.extend(system::text_search_comments());

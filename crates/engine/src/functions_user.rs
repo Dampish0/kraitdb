@@ -98,6 +98,9 @@ pub(super) struct Catalog {
     pub(super) casts: BTreeMap<u32, Arc<casts::Cast>>,
     pub(super) access_methods: access_methods::AccessMethods,
     pub(super) collations: BTreeMap<u32, collations::Collation>,
+    pub(super) configurations: BTreeMap<u32, search_configs::TsConfig>,
+    /// Each typed table's record and type.
+    pub(super) typed: BTreeMap<u32, (u32, u32)>,
     pub(super) events: event_triggers::EventTriggers,
     pub(super) rules: crate::rules::Rules,
     pub(super) extended: statistics_objects::StatisticsObjects,
@@ -153,6 +156,8 @@ impl Catalog {
         if casts::load(self,oid,bytes)? { return Ok(true); }
         if access_methods::load(&mut self.access_methods,oid,bytes)? { return Ok(true); }
         if collations::load(self,oid,bytes)? { return Ok(true); }
+        if search_configs::load(self,oid,bytes)? { return Ok(true); }
+        if typed_tables::load(self,oid,bytes)? { return Ok(true); }
         if event_triggers::load(&mut self.events,oid,bytes)? { return Ok(true); }
         if statistics_objects::load(&mut self.extended,oid,bytes)? { return Ok(true); }
         let mut bindings=Vec::new();
@@ -252,7 +257,7 @@ impl Catalog {
                 t.function_oid = self.functions.iter().find(|(_,f)| f.schema == 2200 &&
                     f.name == qualified(&t.function).name && f.args.is_empty()).map(|(&id,_)| id).ok_or_else(invalid)?;
             }
-            let builtin = matches!(t.function_oid, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN);
+            let builtin = crate::search_triggers::name(t.function_oid).is_some();
             if t.from_oid != 0 && !tables.values().any(|r| r.oid == t.from_oid) { return Err(invalid()); }
             if !tables.values().any(|r| r.oid == t.table_oid) ||
                 !builtin && !self.functions.get(&t.function_oid).map_or(false, |f| f.trigger) { return Err(invalid()); }
@@ -308,7 +313,10 @@ impl Engine {
     }
 
     fn resolve_call(&self, name:&str, args:&[Bound]) -> bool {
-        if name.contains('\0') { return true; }
+        if let (Some(space),local) = crate::extension_schemas::split(name) {
+            // An extension's function, unless the user has one of that name there.
+            return self.extension_shadowed(space,local) || !self.extension_function_in(space,local).unwrap_or(true);
+        }
         if !self.objects.functions.values().any(|f| f.name==name) { return false; }
         // Only a routine of the user's own types goes past a built-in aggregate.
         if self.has_aggregate(name) && aggregates::builtin_aggregate(name) && !self.takes_aggregate(name,args) {
@@ -775,6 +783,7 @@ impl Engine {
                     return Err(SqlError::new("42704", format!("trigger \"{}\" for table \"{}\" does not exist", name, table)));
                 }
                 for (id,t,source) in changed { self.save_trigger(Some(id),&t,&source)?; }
+                if name == "all" { self.switch_keys(relation,enabled != b'D')?; }
                 Ok(QueryResult::command("ALTER TABLE".to_string()))
             }
         }
@@ -1123,7 +1132,7 @@ impl Engine {
     /// `within` is set for a call in the middle of a query.
     fn enter_routine(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>,
         transitions: transition::Relations, within: bool, columns: Vec<plpgsql::Expected>, trigger: bool) -> Result<Vec<Row>, SqlError> {
-        if matches!(id, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN) {
+        if crate::search_triggers::name(id).is_some() {
             return crate::search_triggers::run(self, id, &extra);
         }
         // The caller counts the rows of the result that it keeps.
@@ -1437,6 +1446,28 @@ impl Engine {
         self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).push(Notice { severity:"NOTICE",error });
     }
 
+    pub(crate) fn notice_count(&self) -> usize {
+        self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Takes the positions off the notices after the first `from`, for those that a text of its
+    /// own raised.
+    pub(crate) fn unplace_notices(&self, from: usize) {
+        let mut all = self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner());
+        for notice in all.iter_mut().skip(from) {
+            notice.error.position = None;
+        }
+    }
+
+    /// Pass on what a statement run for another one said.
+    pub(super) fn keep_notices(&self, notices: Vec<Notice>) {
+        self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).extend(notices);
+    }
+
+    pub(super) fn remark(&self, error: SqlError) {
+        self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).push(Notice { severity:"NOTICE",error });
+    }
+
     pub(super) fn warn(&self, error: SqlError) {
         self.runtime.notices.lock().unwrap_or_else(|e| e.into_inner()).push(Notice { severity:"WARNING",error });
     }
@@ -1545,7 +1576,7 @@ impl Engine {
                 let plan = self.bind_insert(&s)?;
                 Prepared::Insert(s,plan)
             }
-            Statement::Update(s) if current_of::named(&s.filter).is_none() => {
+            Statement::Update(s) if current_of::named(&s.filter).is_none() && !crate::sets_convalidated(&s) => {
                 let (filter,values) = self.bind_update(&s)?;
                 Prepared::Update(s,filter,values)
             }

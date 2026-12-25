@@ -31,6 +31,16 @@ pub(super) struct Foreign {
     pub update: Action,
 }
 
+/// A foreign key that refers to a table or to one above it.
+pub(super) struct Referring {
+    /// The table that it refers to.
+    pub parent: Table,
+    pub child: String,
+    pub oid: u32,
+    pub rule: String,
+    pub key: Foreign,
+}
+
 fn names(table: &Table, slots: &[usize]) -> Result<Vec<String>,SqlError> {
     slots.iter().map(|&i| table.columns.get(i).map(|c| c.name.clone()).ok_or_else(no_transaction)).collect()
 }
@@ -81,9 +91,21 @@ fn missing(name: &str, table: &Table) -> SqlError {
 
 impl Engine {
     /// A stored check, bound to evaluate it. Only the database knows a range
-    /// type's constructor.
+    /// type's constructor or the fields of a composite value.
     pub(super) fn bound_check(&self,t: &Table,expr: &sql::Expr) -> Result<Bound,SqlError> {
-        check(t,expr,None).or_else(|e| if e.code == "42883" { check(t,expr,Some(self)) } else { Err(e) })
+        check(t,expr,None).or_else(|_| self.as_stored(|| check(t,expr,Some(self))))
+    }
+
+    /// `bound_check` of the constraint `oid`, for the rows of a table.
+    fn row_check(&self,oid: u32,t: &Table,expr: &sql::Expr) -> Result<Bound,SqlError> {
+        if self.engine_checks.try_borrow().map_or(false,|known| known.contains(&oid)) { return self.as_stored(|| check(t,expr,Some(self))); }
+        check(t,expr,None).or_else(|_| {
+            let bound = self.as_stored(|| check(t,expr,Some(self)))?;
+            // Binding with the database works for any check, so an entry
+            // that outlives its constraint costs nothing.
+            if let Ok(mut known) = self.engine_checks.try_borrow_mut() { known.insert(oid); }
+            Ok(bound)
+        })
     }
 
     pub(super) fn add_rule(&mut self, t: &mut Table, spec: &Constraint, invalid: bool) -> Result<(),SqlError> {
@@ -173,8 +195,9 @@ impl Engine {
             self.check_cancel()?;
             match &rule.test {
                 Test::Check(expr) => {
-                    if matches!(eval(&Execution::new(self),&self.bound_check(t,expr)?,&row,&[])?,Value::Bool(false)) {
-                        return Err(SqlError::new("23514",format!("check constraint \"{}\" of relation \"{}\" is violated by some row",name,t.name)));
+                    if matches!(eval(&Execution::new(self),&self.row_check(rule.oid,t,expr)?,&row,&[])?,Value::Bool(false)) {
+                        return Err(SqlError::new("23514",format!("check constraint \"{}\" of relation \"{}\" is violated by some row",name,t.name))
+                            .with_constraint(self.space_name(t.schema),&t.name,name));
                     }
                 }
                 Test::Foreign(f) => self.check_foreign(t,&row,f,name)?,
@@ -187,7 +210,7 @@ impl Engine {
     pub(super) fn checks(&self, t: &Table, row: &[Value], visible:&Visibility) -> Result<(),SqlError> {
         for rule in &t.rules {
             if let Test::Check(expr) = &rule.test {
-                if matches!(eval(&Execution::new(self),&self.bound_check(t,expr)?,row,&[])?,Value::Bool(false)) {
+                if matches!(eval(&Execution::new(self),&self.row_check(rule.oid,t,expr)?,row,&[])?,Value::Bool(false)) {
                     return Err(visible.failure(SqlError::new("23514",format!("new row for relation \"{}\" violates check constraint \"{}\"",t.name,rule.name))
                         .with_constraint(self.space_name(t.schema),&t.name,&rule.name),t,row));
                 }
@@ -375,12 +398,13 @@ impl Engine {
     /// The foreign keys that refer to the table or to one above it, with the
     /// table each refers to. The one of a partitioned table acts for those
     /// that it hands down.
-    fn referring(&self, t: &Table) -> Vec<(Table,String,String,Foreign)> {
+    pub(super) fn referring(&self, t: &Table) -> Vec<Referring> {
         let mut all = Vec::new();
         for parent in std::iter::once(t).chain(self.above(t)) {
             for (child,rule,f) in self.incoming(&parent.key()) {
-                let copy = self.tables.get(&child).map_or(false,|c| c.rules.iter().any(|r| r.name == rule && self.handed_down(c,r)));
-                if !copy { all.push((parent.clone(),child,rule,f)); }
+                let Some(c) = self.tables.get(&child) else { continue; };
+                let Some(r) = c.rules.iter().find(|r| r.name == rule) else { continue; };
+                if !self.handed_down(c,r) { all.push(Referring { parent:parent.clone(),child,oid:r.oid,rule,key:f }); }
             }
         }
         all
@@ -391,13 +415,15 @@ impl Engine {
         for (oid,_,_) in edits {
             if known.contains_key(oid) { continue; }
             let t = self.trigger_table(*oid)?;
-            known.insert(*oid,(t.clone(),self.referring(t)));
+            let mut incoming = self.referring(t);
+            incoming.retain(|r| !t.settings.silent.contains(&(r.oid,true)));
+            known.insert(*oid,(t.clone(),incoming));
         }
         for (oid,tid,old) in edits {
             let (t,incoming) = known.get(oid).ok_or_else(no_transaction)?;
             let new = match tid { Some((oid,id)) => self.tx()?.get(*oid,*id)?, None => None };
             if let Some(prev) = old {
-                for (parent,child,rule,f) in incoming {
+                for Referring { parent,child,rule,key:f,.. } in incoming {
                     let key = project(t,&f.keys,prev)?;
                     if key.iter().any(Value::is_null) { continue; }
                     let mut replacement = None;
@@ -462,6 +488,7 @@ impl Engine {
             if let Some(row) = new.filter(|_| t.part.key.is_none()) {
                 for rule in &t.rules {
                     if let Test::Foreign(f) = &rule.test {
+                        if t.settings.silent.contains(&(rule.oid,false)) { continue; }
                         if let Some(prev) = old {
                             if same(&project(t,&f.columns,prev)?,&project(t,&f.columns,&row)?)? { continue; }
                         }

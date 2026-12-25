@@ -183,6 +183,57 @@ impl<'a> Parser<'a> {
 
     /// `CASCADE` or `RESTRICT` after an attribute's change. It only matters
     /// to typed tables, which don't exist.
+    /// An optional CASCADE or RESTRICT, and whether it was CASCADE.
+    fn cascades(&mut self) -> bool {
+        let cascade = self.eat_kw("cascade");
+        if !cascade { self.eat_kw("restrict"); }
+        cascade
+    }
+
+    /// `{ADD | DROP | ALTER} ATTRIBUTE ... [, ...]`, after the first verb.
+    fn attribute_changes(&mut self, first: &str) -> Result<TypeAction, SqlError> {
+        let mut verb = first.to_string();
+        let mut changes = Vec::new();
+        loop {
+            self.expect_kw("attribute")?;
+            changes.push(match verb.as_str() {
+                "add" => {
+                    let field = self.col_id()?.name;
+                    let ty = self.type_name()?;
+                    TypeAction::AddAttribute(field, ty, self.cascades())
+                }
+                "drop" => {
+                    let skip = self.eat_kw("if");
+                    if skip { self.expect_kw("exists")?; }
+                    let field = self.col_id()?.name;
+                    TypeAction::DropAttribute(field, skip, self.cascades())
+                }
+                _ => {
+                    let field = self.col_id()?.name;
+                    if self.eat_kw("set") { self.expect_kw("data")?; }
+                    self.expect_kw("type")?;
+                    let ty = self.type_name()?;
+                    TypeAction::AlterAttribute(field, ty, self.cascades())
+                }
+            });
+            if !self.eat(&TokenKind::Comma) { break; }
+            verb = if self.eat_kw("add") { "add" } else if self.eat_kw("drop") { "drop" } else {
+                self.expect_kw("alter")?;
+                "alter"
+            }.to_string();
+        }
+        if changes.len() == 1 {
+            return changes.pop().ok_or_else(|| self.unexpected());
+        }
+        // PostgreSQL drops first, then changes types, then adds.
+        changes.sort_by_key(|c| match c {
+            TypeAction::DropAttribute(..) => 0,
+            TypeAction::AlterAttribute(..) => 1,
+            _ => 2,
+        });
+        Ok(TypeAction::Attributes(changes))
+    }
+
     fn drop_behaviour(&mut self) {
         if !self.eat_kw("cascade") { self.eat_kw("restrict"); }
     }
@@ -268,27 +319,14 @@ impl<'a> Parser<'a> {
             }
             if labels { Enum(values) } else { Composite(fields) }
         } else if self.eat_kw("drop") {
-            self.expect_kw("attribute")?;
-            let skip = self.eat_kw("if");
-            if skip { self.expect_kw("exists")?; }
-            let field = self.col_id()?.name;
-            self.drop_behaviour();
-            DropAttribute(field,skip)
+            self.attribute_changes("drop")?
         } else if self.eat_kw("alter") {
-            self.expect_kw("attribute")?;
-            let field = self.col_id()?.name;
-            if self.eat_kw("set") { self.expect_kw("data")?; }
-            self.expect_kw("type")?;
-            let ty = self.type_name()?;
-            self.drop_behaviour();
-            AlterAttribute(field,ty)
+            self.attribute_changes("alter")?
         } else if self.eat_kw("add") {
-            if self.eat_kw("attribute") {
-                let field = self.col_id()?.name;
-                let ty = self.type_name()?;
-                self.drop_behaviour();
+            if self.is_kw("attribute") {
+                let change = self.attribute_changes("add")?;
                 let src = self.src.get(start..self.start()).ok_or_else(|| self.unexpected())?.trim().to_string();
-                return Ok(Statement::TypeDdl(n,AddAttribute(field,ty),src));
+                return Ok(Statement::TypeDdl(n,change,src));
             }
             self.expect_kw("value")?;
             let skip = self.eat_kw("if");
@@ -303,9 +341,9 @@ impl<'a> Parser<'a> {
                 let field = self.col_id()?.name;
                 self.expect_kw("to")?;
                 let to = self.col_id()?.name;
-                self.drop_behaviour();
+                let cascade = self.cascades();
                 let src = self.src.get(start..self.start()).ok_or_else(|| self.unexpected())?.trim().to_string();
-                return Ok(Statement::TypeDdl(n,RenameAttribute(field,to),src));
+                return Ok(Statement::TypeDdl(n,RenameAttribute(field,to,cascade),src));
             }
             self.expect_kw("value")?;
             let old = self.enum_label()?;
@@ -621,7 +659,7 @@ impl<'a> Parser<'a> {
         };
         let name = self.qualified_name()?;
         if self.is_kw("partition") { return self.partition_of(name, if_not_exists); }
-        if self.is_kw("of") { return Err(unsupported("typed tables", self.start())); }
+        if self.is_kw("of") { return self.typed_table(name, if_not_exists); }
         let mut table = CreateTable { name, if_not_exists, ..CreateTable::default() };
         self.expect(&TokenKind::LParen)?;
         if !self.eat(&TokenKind::RParen) { self.table_elements(&mut table)?; }
@@ -632,6 +670,23 @@ impl<'a> Parser<'a> {
                 if !self.eat(&TokenKind::Comma) { break; }
             }
             self.expect(&TokenKind::RParen)?;
+        }
+        table.partition = self.partition_by()?;
+        table.parameters = self.table_parameters()?;
+        self.tablespace()?;
+        Ok(table)
+    }
+
+    /// The rest of `CREATE TABLE name OF type ...`.
+    fn typed_table(&mut self, name: QualifiedName, if_not_exists: bool) -> Result<CreateTable, SqlError> {
+        self.expect_kw("of")?;
+        let of = self.qualified_name()?;
+        let mut table = CreateTable { name, if_not_exists, of_type: Some(of), ..CreateTable::default() };
+        if self.eat(&TokenKind::LParen) {
+            self.untyped = true;
+            let elements = self.table_elements(&mut table);
+            self.untyped = false;
+            elements?;
         }
         table.partition = self.partition_by()?;
         table.parameters = self.table_parameters()?;

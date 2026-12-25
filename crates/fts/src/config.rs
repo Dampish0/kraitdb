@@ -11,11 +11,70 @@ const MAX_LEXEMES: usize = 1_000_000;
 /// The longest word in bytes that a stemmer looks at.
 const MAX_STEMMED: usize = 1000;
 
+/// The most dictionaries that a token type is mapped to.
+pub const MAX_CHAIN: usize = 4;
+
+/// Token types are numbered from 1 to 23.
+const KINDS: usize = 24;
+
+/// The dictionaries that a token type goes through, in order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chain {
+    len: usize,
+    list: [Dictionary; MAX_CHAIN],
+}
+
+impl Chain {
+    pub const EMPTY: Chain = Chain { len: 0, list: [Dictionary::Simple; MAX_CHAIN] };
+
+    /// `None` if there are more than [`MAX_CHAIN`].
+    pub fn of(dictionaries: &[Dictionary]) -> Option<Chain> {
+        if dictionaries.len() > MAX_CHAIN {
+            return None;
+        }
+        let mut chain = Chain::EMPTY;
+        for (slot, &d) in chain.list.iter_mut().zip(dictionaries) {
+            *slot = d;
+        }
+        chain.len = dictionaries.len();
+        Some(chain)
+    }
+
+    pub fn dictionaries(&self) -> impl Iterator<Item = Dictionary> + '_ {
+        self.list.iter().copied().take(self.len)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// What a configuration made by `CREATE TEXT SEARCH CONFIGURATION` maps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Table {
+    pub oid: u32,
+    chains: [Chain; KINDS],
+}
+
+impl Table {
+    pub fn new(oid: u32) -> Table {
+        Table { oid, chains: [Chain::EMPTY; KINDS] }
+    }
+
+    /// Ignores a token type that the parser doesn't have.
+    pub fn set(&mut self, kind: u8, chain: Chain) {
+        if let Some(slot) = self.chains.get_mut(usize::from(kind)) {
+            *slot = chain;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Config {
     Simple,
     English,
     French,
+    Custom(Table),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,7 +82,12 @@ pub enum Dictionary {
     Simple,
     EnglishStem,
     FrenchStem,
+    /// The `unaccent` extension's filtering dictionary.
+    Unaccent,
 }
+
+/// The OID of `unaccent`'s dictionary, which PostgreSQL assigns on installation.
+pub const UNACCENT_OID: u32 = 16300;
 
 /// Lower case as the reference's C locale has it: only ASCII letters change.
 fn lower(word: &str) -> String {
@@ -38,6 +102,7 @@ impl Dictionary {
             Dictionary::Simple => "simple",
             Dictionary::EnglishStem => "english_stem",
             Dictionary::FrenchStem => "french_stem",
+            Dictionary::Unaccent => "unaccent",
         }
     }
 
@@ -47,6 +112,7 @@ impl Dictionary {
             Dictionary::Simple => 3765,
             Dictionary::EnglishStem => 13273,
             Dictionary::FrenchStem => 13277,
+            Dictionary::Unaccent => UNACCENT_OID,
         }
     }
 
@@ -55,6 +121,9 @@ impl Dictionary {
     }
 
     pub fn of_oid(oid: u32) -> Option<Dictionary> {
+        if oid == UNACCENT_OID {
+            return Some(Dictionary::Unaccent);
+        }
         Dictionary::ALL.into_iter().find(|d| d.oid() == oid)
     }
 
@@ -69,6 +138,8 @@ impl Dictionary {
             Dictionary::EnglishStem => Some(stem::stem(&word)),
             Dictionary::FrenchStem if french::is_stop_word(&word) => None,
             Dictionary::FrenchStem => Some(french::stem(&word)),
+            // A filter, which `lex` applies itself.
+            Dictionary::Unaccent => None,
         }
     }
 }
@@ -81,6 +152,8 @@ impl Config {
             Config::Simple => "simple",
             Config::English => "english",
             Config::French => "french",
+            // Its name is a catalog's business.
+            Config::Custom(_) => "",
         }
     }
 
@@ -89,6 +162,7 @@ impl Config {
             Config::Simple => 3748,
             Config::English => 13274,
             Config::French => 13278,
+            Config::Custom(table) => table.oid,
         }
     }
 
@@ -100,18 +174,22 @@ impl Config {
         Config::ALL.into_iter().find(|c| c.oid() == oid)
     }
 
-    /// The dictionary for a token type, or `None` if tokens of that type aren't indexed.
-    pub fn dictionary(self, kind: u8) -> Option<Dictionary> {
+    /// The dictionaries for a token type; none if tokens of that type aren't indexed.
+    pub fn chain(&self, kind: u8) -> Chain {
         use parser::*;
+        let one = |d| Chain { len: 1, list: [d; MAX_CHAIN] };
+        if let Config::Custom(table) = self {
+            return table.chains.get(usize::from(kind)).copied().unwrap_or(Chain::EMPTY);
+        }
         match kind {
-            BLANK | TAG | PROTOCOL | ENTITY => None,
-            ASCII_WORD | WORD | WORD_PART | ASCII_PART | ASCII_HWORD | HWORD => Some(match self {
-                Config::Simple => Dictionary::Simple,
+            BLANK | TAG | PROTOCOL | ENTITY => Chain::EMPTY,
+            ASCII_WORD | WORD | WORD_PART | ASCII_PART | ASCII_HWORD | HWORD => one(match self {
                 Config::English => Dictionary::EnglishStem,
                 Config::French => Dictionary::FrenchStem,
+                _ => Dictionary::Simple,
             }),
-            1..=23 => Some(Dictionary::Simple),
-            _ => None,
+            1..=23 => one(Dictionary::Simple),
+            _ => Chain::EMPTY,
         }
     }
 }
@@ -119,10 +197,44 @@ impl Config {
 /// A token of a document with what the configuration makes of it.
 pub struct Lexed {
     pub token: Token,
-    /// The word position, which tokens without a dictionary don't have.
+    /// The word position, which tokens that no dictionary takes don't have.
     pub position: Option<u32>,
     /// `None` for stop words and tokens that aren't indexed.
     pub lexeme: Option<String>,
+    /// The dictionary that took the token.
+    pub dictionary: Option<Dictionary>,
+}
+
+/// The word as `unaccent` writes it, or `None` if it has nothing to remove.
+pub fn unaccented(word: &str) -> Option<String> {
+    if !word.chars().any(|c| builtins::unaccent::replacement(c).is_some()) {
+        return None;
+    }
+    let mut out = String::new();
+    for c in word.chars() {
+        match builtins::unaccent::replacement(c) {
+            Some(to) => out.push_str(to),
+            None => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// The dictionary that takes a word, and the lexeme that it gives. A filter only changes the word
+/// for the dictionaries after it, so a word that just filters see is taken by none.
+fn take(chain: Chain, word: &str) -> Option<(Dictionary, Option<String>)> {
+    let mut changed: Option<String> = None;
+    for dictionary in chain.dictionaries() {
+        let current = changed.as_deref().unwrap_or(word);
+        if dictionary == Dictionary::Unaccent {
+            if let Some(next) = unaccented(current) {
+                changed = Some(next);
+            }
+        } else {
+            return Some((dictionary, dictionary.lexize(current)));
+        }
+    }
+    None
 }
 
 /// Runs the parser and the dictionaries over a document. Positions start after `start`.
@@ -130,17 +242,19 @@ pub fn lex(config: Config, document: &str, start: u32, notices: &mut Vec<Notice>
     let mut position = start;
     let mut out = Vec::new();
     for token in parser::parse(document) {
-        let mut entry = Lexed { token, position: None, lexeme: None };
-        if let Some(dictionary) = config.dictionary(entry.token.kind) {
+        let mut entry = Lexed { token, position: None, lexeme: None, dictionary: None };
+        let chain = config.chain(entry.token.kind);
+        if !chain.is_empty() {
             if entry.token.text.len() > MAX_WORD {
                 notices.push(Notice {
                     message: "word is too long to be indexed".to_string(),
                     detail: Some("Words longer than 2047 characters are ignored.".to_string()),
                 });
-            } else {
+            } else if let Some((dictionary, lexeme)) = take(chain, &entry.token.text) {
                 position = position.saturating_add(1);
                 entry.position = Some(position);
-                entry.lexeme = dictionary.lexize(&entry.token.text);
+                entry.lexeme = lexeme;
+                entry.dictionary = Some(dictionary);
             }
         }
         out.push(entry);

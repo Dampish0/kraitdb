@@ -17,6 +17,7 @@ mod expr;
 mod json;
 mod query;
 mod rule;
+mod schema;
 pub use rule::{rule_command, RuleCommand, RuleDef, RuleEvent};
 mod interval;
 mod statistics;
@@ -109,6 +110,9 @@ struct Parser<'a> {
     into: Option<IntoTarget>,
     /// `SELECT`s of the statement's own query so far.
     branches: usize,
+    /// How many of the `query_depth` levels are parentheses around a branch of
+    /// the statement's own query.
+    grouped: usize,
     /// [`TableRef::system_columns`] of the statement being parsed.
     system_columns: u8,
     /// The columns of `PARTITION OF` are written without types.
@@ -459,6 +463,26 @@ impl<'a> Parser<'a> {
         Ok(Statement::Routine(self.src.get(start..self.start()).unwrap_or("").trim().to_string()))
     }
 
+    /// The position of `LANGUAGE` in `CREATE [OR REPLACE] [TRUSTED]
+    /// [PROCEDURAL] LANGUAGE`, if the statement is one.
+    fn language_at(&self) -> Option<usize> {
+        let mut at = if self.is_kw_n(1, "or") && self.is_kw_n(2, "replace") { 3 } else { 1 };
+        if self.is_kw_n(at, "trusted") { at += 1; }
+        if self.is_kw_n(at, "procedural") { at += 1; }
+        self.is_kw_n(at, "language").then_some(at)
+    }
+
+    /// Without a HANDLER, `CREATE LANGUAGE x` is `CREATE EXTENSION x`, and with
+    /// OR REPLACE it is `IF NOT EXISTS`, as in PostgreSQL.
+    fn create_language(&mut self) -> Result<Statement, SqlError> {
+        let at = self.language_at().ok_or_else(|| self.unexpected())?;
+        if self.is_kw_n(at + 2, "handler") { return self.utility(); }
+        let skip = self.is_kw_n(1, "or");
+        for _ in 0..=at { self.bump(); }
+        let name = self.col_id()?.name;
+        Ok(Statement::Extension { create: true, names: vec![name], skip, schema: None, cascade: false, alter: false, version: None })
+    }
+
     // ---- Statements ----
 
     fn setting_value(&mut self, name: &str) -> Result<String,SqlError> {
@@ -640,10 +664,13 @@ impl<'a> Parser<'a> {
                 let name = self.qualified_name()?;
                 Ok(Statement::Refresh(name,concurrent,self.with_data()?))
             }
+            "create" | "alter" | "drop" if self.is_kw_n(1,"text") && self.is_kw_n(2,"search") && self.is_kw_n(3,"configuration") => self.utility(),
             "create" | "alter" | "drop" if self.is_kw_n(1,"text") && self.is_kw_n(2,"search") =>
-                Err(unsupported("changing text search parsers, templates, dictionaries or configurations", position)),
+                Err(unsupported("changing text search parsers, templates or dictionaries", position)),
             "create" | "alter" if matches!(self.keyword_n(1),Some("domain"|"type")) => self.type_ddl(),
             "do" => self.utility(),
+            "create" if self.language_at().is_some() => self.create_language(),
+            "drop" if self.is_kw_n(1, "language") || self.is_kw_n(1, "procedural") && self.is_kw_n(2, "language") => self.utility(),
             "create" if (self.is_kw_n(1,"constraint") && self.is_kw_n(2,"trigger")) ||
                 (self.is_kw_n(1,"or") && self.is_kw_n(3,"constraint") && self.is_kw_n(4,"trigger")) => self.utility(),
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
@@ -860,7 +887,7 @@ pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
 /// Like `parse`, for the source of a stored definition: it may name objects
 /// by OID, which `parse` refuses. Never for text that a user can write.
 pub fn parse_stored(src: &str) -> Result<Vec<Statement>, SqlError> {
-    statements(src, tokenize(src)?, None)
+    Ok(statements(src, tokenize(src)?, None)?.into_iter().map(|(_, s)| s).collect())
 }
 
 /// A query for the value of the variable `name`, or of the field `name` of
@@ -884,14 +911,23 @@ pub fn parse_place(row: Option<&str>, name: &str, path: &str, value: &str) -> Re
 /// Like `parse`, for a session connected to `catalog`: a three-part name
 /// whose first part is that database resolves as `schema.name`.
 pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
+    Ok(located(src, catalog)?.into_iter().map(|(_, s)| s).collect())
+}
+
+/// As `parse`, each statement with the offset of its first word.
+pub fn parse_located(src: &str) -> Result<Vec<(usize, Statement)>, SqlError> {
+    located(src, None)
+}
+
+fn located<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<(usize, Statement)>, SqlError> {
     let tokens = tokenize(src)?;
     check_reserved(&tokens)?;
     statements(src, tokens, catalog)
 }
 
-fn statements<'a>(src: &'a str, tokens: Vec<Token>, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
+fn statements<'a>(src: &'a str, tokens: Vec<Token>, catalog: Option<&'a str>) -> Result<Vec<(usize, Statement)>, SqlError> {
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0, untyped: false };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog, into: None, branches: 0, grouped: 0, system_columns: 0, untyped: false };
     let mut statements = Vec::new();
     loop {
         while parser.eat(&TokenKind::Semicolon) {}
@@ -901,10 +937,11 @@ fn statements<'a>(src: &'a str, tokens: Vec<Token>, catalog: Option<&'a str>) ->
         parser.cte_count = 0;
         parser.branches = 0;
         parser.system_columns = parser.names_system_columns();
+        let start = parser.tokens.get(parser.pos).map_or(src.len(), |t| t.start);
         let statement = parser.statement()?;
         let mut statement = parser.apply_into(statement)?;
         if let Statement::DeclareCursor(c) = &mut statement { c.source = src.to_string(); }
-        statements.push(statement);
+        statements.push((start, statement));
         if !parser.eat(&TokenKind::Semicolon) && !parser.at_eof() {
             return Err(parser.unexpected());
         }
@@ -916,7 +953,7 @@ pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
     let tokens = tokenize(src)?;
     check_reserved(&tokens)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0, untyped: false };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, grouped: 0, system_columns: 0, untyped: false };
     let ty = parser.type_name()?;
     if !parser.at_eof() { return Err(parser.unexpected()); }
     Ok(ty)
@@ -1150,6 +1187,10 @@ mod tests {
         assert!(matches!(parse(&long_chain), Err(ref e) if e.code == "54001"));
         let ok_chain = format!("SELECT 1{}", " + 1".repeat(MAX_HEIGHT / 2));
         assert!(parse(&ok_chain).is_ok());
+        for word in ["AND", "OR"] {
+            let long = format!("SELECT a = 1{}", format!(" {} a = 2", word).repeat(MAX_HEIGHT * 5));
+            assert!(parse(&long).is_ok());
+        }
         let wide = format!("SELECT 1 IN ({}1)", "1, ".repeat(5000));
         assert!(parse(&wide).is_ok());
     }

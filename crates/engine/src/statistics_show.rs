@@ -108,9 +108,9 @@ impl Engine {
     pub(super) fn statistics_text(&self, function: &str, oid: u32) -> Value {
         let Some(s) = self.objects.extended.values().find(|s| s.oid == oid) else { return Value::Null; };
         match function {
-            "pg_get_statisticsobjdef_columns" => Value::Text(s.definition()),
+            "pg_get_statisticsobjdef_columns" => Value::Text(s.definition(self)),
             "pg_get_statisticsobjdef_expressions" => {
-                let all: Vec<String> = s.expressions().into_iter().map(str::to_string).collect();
+                let all: Vec<String> = s.expressions().into_iter().map(|e| self.statistics_shown(e)).collect();
                 if all.is_empty() { Value::Null } else { text_array(&all, Type::Text) }
             }
             _ => {
@@ -118,7 +118,7 @@ impl Engine {
                 let kinds = if asked.is_empty() || asked.len() == all_kinds().len() { String::new() }
                     else { format!(" ({})", asked.join(", ")) };
                 Value::Text(format!("CREATE STATISTICS {}{} ON {} FROM {}", self.statistics_label(s), kinds,
-                    s.definition(), self.reg_name(2205, s.table)))
+                    s.definition(self), self.reg_name(2205, s.table)))
             }
         }
     }
@@ -138,7 +138,7 @@ impl Engine {
             let numbers = s.numbers(table);
             let keys = numbers.iter().filter(|n| **n > 0).map(i64::to_string).collect::<Vec<_>>().join(" ");
             let letters: Vec<String> = s.letters().into_iter().map(str::to_string).collect();
-            let expressions: Vec<String> = s.expressions().into_iter().map(str::to_string).collect();
+            let expressions: Vec<String> = s.expressions().into_iter().map(|e| self.statistics_shown(e)).collect();
             let ndistinct = s.ndistinct(table).map_or(Value::Null, Value::Text);
             match name {
                 "pg_statistic_ext" => rows.push(&[("oid", system::id(s.oid)), ("stxrelid", system::id(s.table)),

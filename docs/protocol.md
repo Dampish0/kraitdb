@@ -32,6 +32,22 @@ change result type). SQL EXECUTE checks the same result contract. Transaction
 control prepared over the wire must be run through Bind and Execute.
 Plan caching and constant folding at Bind remain future work.
 
+## Error and notice fields
+
+Besides severity, SQLSTATE, message, detail, hint, position and context, an
+error carries the object that it is about, as PostgreSQL does: `s` schema, `t`
+table, `c` column, `d` data type and `n` constraint, each only when known.
+Constraint violations (23502, 23503, 23505, 23514, 23P01) and errors of rows
+that a new constraint does not fit have them; so does RAISE with the matching
+USING options.
+
+`pg_prepared_statements` lists the session's named statements, from PREPARE
+and from Parse. Every execution plans anew: `custom_plans` counts executions
+of a statement with parameters and `generic_plans` those of one without.
+
+A parameter compared with a column of `oid`, `name` or a `reg*` type is
+described as that type (`= ANY($1)` as its array).
+
 ## Cursors and portals
 
 SQL cursors (see [queries](query.md#cursors)) and protocol portals share one

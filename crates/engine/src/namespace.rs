@@ -47,6 +47,38 @@ fn check_name(name: &str) -> Result<(),SqlError> {
     Ok(())
 }
 
+/// The statement with its object in `schema`, where CREATE SCHEMA must put it.
+fn placed(element: &Statement,schema: &str) -> Result<Statement,SqlError> {
+    let mut element = element.clone();
+    let mut inner = &mut element;
+    if let Statement::Existing(s) = inner { inner = &mut **s; }
+    let written = match inner {
+        Statement::CreateTable(t) => &mut t.name.schema,
+        Statement::Sequence { name,.. } => &mut name.schema,
+        Statement::View(v) => &mut v.name.schema,
+        Statement::CreateIndex(x) => &mut x.table.schema,
+        Statement::Routine(src) => {
+            // GRANT isn't one of these.
+            if let Ok(plpgsql::Utility::Trigger(t)) = plpgsql::parse_utility(src) {
+                same(functions_user::qualified(&t.table).schema.as_deref(),schema)?;
+            }
+            return Ok(element);
+        }
+        _ => return Ok(element),
+    };
+    same(written.as_deref(),schema)?;
+    *written = Some(schema.to_string());
+    Ok(element)
+}
+
+fn same(written: Option<&str>,schema: &str) -> Result<(),SqlError> {
+    match written {
+        Some(other) if other != schema => Err(SqlError::new("42P15",
+            format!("CREATE specifies a schema ({}) different from the one being created ({})",other,schema))),
+        _ => Ok(()),
+    }
+}
+
 impl Engine {
     pub(super) fn space_id(&self,name: &str) -> Option<u32> {
         if name == "pg_temp" && self.spaces.contains_key(&temporary::TEMP) { return Some(temporary::TEMP); }
@@ -152,23 +184,56 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn create_schema(&mut self,name: &str,skip: bool,owner: Option<&str>) -> Result<QueryResult,SqlError> {
+    pub(super) fn create_schema(&mut self,name: &str,skip: bool,owner: Option<&str>,elements: &[Statement]) -> Result<QueryResult,SqlError> {
+        // CREATE SCHEMA AUTHORIZATION names the schema after the role.
+        let named = match owner { Some(s) if name.is_empty() => self.sec().name(self.role_id(s)?).to_string(),_ => name.to_string() };
+        let name = named.as_str();
         let result = QueryResult::command("CREATE SCHEMA".to_string());
+        self.require(self.sec().database,"database",&self.settings.database,"create")?;
+        let creator=match owner { Some(s)=>self.role_id(s)?,None=>self.uid() };
+        let role=self.sec().name(creator);
+        if !self.sec().has(self.uid(),creator,"set") { return Err(roles::denied(format!("must be able to SET ROLE \"{}\"",role))); }
         check_name(name)?;
         if self.space_id(name).is_some() {
             if skip { return Ok(result.with_notice("NOTICE",SqlError::new("42P06",
                 format!("schema \"{}\" already exists, skipping",name)))); }
             return Err(SqlError::new("42P06",format!("schema \"{}\" already exists",name)));
         }
-        self.require(self.sec().database,"database",&self.settings.database,"create")?;
-        let creator=match owner { Some(s)=>self.role_id(s)?,None=>self.uid() };
-        let role=self.sec().name(creator);
-        if !self.sec().has(self.uid(),creator,"set") { return Err(roles::denied(format!("must be able to SET ROLE \"{}\"",role))); }
         let space = Namespace { name: name.to_string(), owner: role.to_string(), comment: String::new() };
         let oid = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.create_relation()?;
         self.put_schema(oid,space)?;
         self.initial_acl(oid,"schema",0,creator)?;
+        if elements.is_empty() { return Ok(result); }
+        let saved = self.settings.clone();
+        let made = self.schema_elements(name,creator,elements);
+        self.settings = saved;
+        let mut result = result;
+        result.notices = made?;
         Ok(result)
+    }
+
+    /// What CREATE SCHEMA makes in the new schema belongs to the schema's owner,
+    /// who makes it with the schema in front of the `search_path`.
+    fn schema_elements(&mut self,schema: &str,owner: u32,elements: &[Statement]) -> Result<Vec<Notice>,SqlError> {
+        if owner != self.uid() {
+            let [login,session,_] = self.settings.identities;
+            self.settings.identities = [login,session,owner];
+            self.settings.user = self.sec().name(owner).to_string();
+            self.settings.is_superuser = self.sec().admin(owner);
+            self.settings.restricted = true;
+            self.settings.maintaining = false;
+        }
+        let path = format!("\"{}\", {}",schema.replace('"',"\"\""),self.settings.search_path());
+        self.settings.run("set","search_path",Some(&path))?;
+        let mut notices = Vec::new();
+        for element in elements {
+            let element = placed(element,schema)?;
+            self.keep_private(&element)?;
+            self.invalidate();
+            // Event triggers see one CREATE SCHEMA with all it made.
+            notices.extend(self.run_statement(&element)?.notices);
+        }
+        Ok(notices)
     }
 
     pub(super) fn rename_schema(&mut self,old: &str,new: &str) -> Result<QueryResult,SqlError> {
@@ -205,7 +270,10 @@ impl Engine {
             members.sort_by(|a,b| a.oid.cmp(&b.oid));
             let functions: Vec<_> = self.objects.functions.iter().filter(|(_,f)| f.schema == id)
                 .map(|(&oid,_)| oid).collect();
-            let types: Vec<_> = self.objects.types.iter().filter(|(_,t)| t.schema == id).map(|(&oid,_)| oid).collect();
+            // An extension's row types go when it does.
+            let types: Vec<_> = self.objects.types.iter().filter(|(oid,t)| t.schema == id && !crate::extensions::member(**oid))
+                .map(|(&oid,_)| oid).collect();
+            let extensions = self.extensions_in(id);
             let sequences:Vec<_> = self.objects.sequences.values().filter(|s| s.schema==id).cloned().collect();
             // Each member, with what else it brings the dependents of.
             let mut labels: Vec<(u32,String,Vec<u32>)> = members.iter().map(|t| {
@@ -222,6 +290,11 @@ impl Engine {
             let collations: Vec<u32> = self.objects.collations.iter().filter(|(_,c)| c.schema == id)
                 .map(|(&oid,_)| oid).collect();
             for &oid in &collations { labels.push((oid,format!("collation {}",self.collation_label(oid)),Vec::new())); }
+            let configurations: Vec<u32> = self.objects.configurations.iter().filter(|(_,c)| c.schema == id)
+                .map(|(&oid,_)| oid).collect();
+            for &oid in &configurations {
+                labels.push((oid,format!("text search configuration {}",self.configuration_label(oid)),Vec::new()));
+            }
             for &oid in &types {
                 let ids = match self.objects.types.get(&oid).map(|t| &t.kind) {
                     Some(named::Data::Multirange(_)) => continue,
@@ -235,7 +308,11 @@ impl Engine {
                 .filter(|(_,s)| s.schema == id && !members.iter().any(|t| t.oid == s.table))
                 .map(|(k,s)| (k.clone(),s.oid,format!("statistics object {}",self.statistics_label(s)))).collect();
             for (_,oid,label) in &extended { labels.push((*oid,label.clone(),Vec::new())); }
+            for (extension,record) in &extensions { labels.push((*record,format!("extension {}",extension),Vec::new())); }
             labels.sort_by(|a,b| a.0.cmp(&b.0));
+            // Typed tables of other schemas go with their types.
+            let typed: Vec<(u32,u32)> = self.tables_of_types(&types).into_iter()
+                .filter(|(table,_)| !members.iter().any(|m| m.oid == *table)).collect();
             if !labels.is_empty() {
                 let gone = sequence::Gone { objects: labels.iter().map(|l| l.0).collect(),column: None };
                 let on = format!("schema {}",system::quote(name));
@@ -246,6 +323,18 @@ impl Engine {
                     if !under.contains(&oid) { found.add(label,&on); }
                     for f in self.dependents_of(&ids,&gone)? { found.add(f.label,&f.on); }
                 }
+                for &oid in &configurations {
+                    for d in self.configuration_dependents(oid) {
+                        if let Some((object,on)) = d.line.split_once(" depends on ") { found.add(object.to_string(),on); }
+                    }
+                }
+                self.report_typed(&typed,&mut found);
+                // What uses an extension of this schema goes with it.
+                for (extension,_) in &extensions {
+                    for d in self.extension_dependents(extension) {
+                        if let Some((object,on)) = d.line.split_once(" depends on ") { found.add(object.to_string(),on); }
+                    }
+                }
                 for t in &members {
                     for c in self.heirs(t).into_iter().filter(|c| c.schema != id) {
                         found.add(format!("table {}",self.reg_name(2205,c.oid)),&format!("table {}",self.reg_name(2205,t.oid)));
@@ -253,6 +342,10 @@ impl Engine {
                 }
                 let root = format!("schema {}",name);
                 found.finish(cascade,if names.len() == 1 { Some(root.as_str()) } else { None },&mut result)?;
+                if !extensions.is_empty() {
+                    let dropped: Vec<String> = extensions.iter().map(|e| e.0.clone()).collect();
+                    self.extension(false,&dropped,false,None,true)?;
+                }
                 let ids: Vec<u32> = sequences.iter().map(|s| s.id).chain(functions.iter().chain(&types).copied()).collect();
                 let dependents = self.dependents_of(&ids,&gone)?;
                 self.remove_dependents(dependents)?;
@@ -264,9 +357,11 @@ impl Engine {
                     self.drop_relations(&DropTable { names: vec![n],if_exists: false,cascade: true },t.kind())?;
                 }
             }
+            self.drop_tables_of_types(&typed)?;
             for s in sequences.iter().filter(|s| s.owner.is_none()) { s.remove(self)?; }
             for oid in operators { self.delete_operator(oid)?; }
             for oid in collations { self.delete_collation(oid)?; }
+            for oid in configurations { self.discard_configuration(oid)?; }
             for oid in functions { self.delete_function(oid)?; }
             for oid in types { self.delete_type(oid)?; }
             for (key,..) in extended { self.delete_statistics(&key)?; }

@@ -96,6 +96,8 @@ impl Engine {
     /// Check each `SET` clause against the parameter it names, and replace
     /// `FROM CURRENT` by the value of the session.
     pub(super) fn settle_config(&self, o: &mut Options) -> Result<(), SqlError> {
+        // One trial for the whole list: a search_path names what the settings after it name.
+        let mut trial = self.settings.frame();
         for c in &mut o.config {
             let name = canonical(&c.name);
             if c.value == Setting::Current {
@@ -112,7 +114,11 @@ impl Engine {
                     "parameter \"transaction_read_only\" cannot be set locally in functions".to_string())),
                 _ => {}
             }
-            let mut trial = self.settings.frame();
+            // PostgreSQL first looks the name up as the session would.
+            if name == "default_text_search_config" && types::search::config(value).is_err()
+                && self.configuration_setting(&self.settings, value).is_none() {
+                self.remark(SqlError::new("42704", format!("text search configuration \"{value}\" does not exist")));
+            }
             self.assign(&mut trial, "set", &name, Some(value))?;
         }
         Ok(())

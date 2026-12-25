@@ -414,6 +414,54 @@ def objects(root):
     print("object crash passed, private temp ACLs, two refreshed rows and recovered grants")
 
 
+def stored_types(root):
+    """Definitions that name user types, read back by a later server."""
+    root.mkdir()
+    setup = """create type mood as enum ('x','y'); create type pair as (v int);
+        create domain code as text default 'q'::text check (value <> 'y'::mood::text);
+        create table t(id int, m mood default 'x'::mood check (m <> 'y'::mood), c code,
+          p pair default row(1)::pair, a mood[] default array['x']::mood[],
+          g mood generated always as ('x'::mood) stored, s text check (s::mood = 'x'));
+        create index ti on t (id) where m = 'x'::mood;
+        create table parts(m mood) partition by list (m);
+        create table px partition of parts for values in ('x'::mood);
+        create table ruled(s text); create table ruled_log(s text);
+        create rule r1 as on insert to ruled where new.s::mood = 'x'::mood
+          do also insert into ruled_log values (new.s::mood::text);
+        create statistics st on (s = 'x'::mood::text), id from t;
+        create table lk(like t including all);
+        create table inh(n int) inherits (t);
+        alter type mood rename to feeling;"""
+    insert = "insert into t(id,s) values (1,'x')"
+    probe = "select m::text, c::text, p::text, a::text, g::text from t"
+    row = ["x", "q", "(1)", "{x}", "x"]
+    with server(root):
+        with connect() as c:
+            query(c, "create database second_types")
+        for database in ("rattledb", "second_types"):
+            with connect_to(database) as c:
+                query(c, setup)
+                query(c, insert)
+    with server(root):
+        for database in ("rattledb", "second_types"):
+            with connect_to(database) as c:
+                assert query(c, probe).rows == [row]
+                query(c, insert)
+                assert query(c, probe).rows == [row, row]
+                error(c, "insert into t(id,s) values (2,'y')", "23514")
+                error(c, "insert into t(id,m) values (2,'y')", "23514")
+                query(c, "insert into parts values ('x')")
+                query(c, "insert into ruled values ('x')")
+                assert query(c, "select s from ruled_log").rows == [["x"]]
+                for table in ("lk", "inh"):
+                    query(c, f"insert into {table}(id,s) values (1,'x')")
+                    error(c, f"insert into {table}(id,s,m) values (2,'x','y')", "23514")
+                shown = query(c, "select pg_get_ruledef(r.oid), pg_get_statisticsobjdef(s.oid) "
+                                 "from pg_rewrite r, pg_statistic_ext s where r.rulename='r1'").rows
+                assert all("feeling" in text and "#type" not in text for text in shown[0]), shown
+                error(c, "drop type feeling", "2BP01")
+
+
 def restart(root):
     # Refusal must precede even creation of a lock file or base directory.
     other = root / "other"
@@ -439,6 +487,8 @@ def restart(root):
                     begin new.n:=increment(new.n); return new; end $$;
                     create trigger bump before insert on counters for each row execute function bump()""")
         query(c, "begin; drop function bump() cascade; rollback")
+        query(c, "create table keyed(id int primary key, up int references keyed); "
+                 "create table loose(up int references keyed); alter table loose disable trigger all")
         query(c, "create schema old_catalog; create table old_catalog.docs(id int primary key); "
                  "comment on table old_catalog.docs is 'saved'; alter schema old_catalog rename to library")
         probe = ("select 'library.docs'::regclass::oid, 'library.docs_pkey'::regclass::oid, "
@@ -474,6 +524,10 @@ def restart(root):
     with server(root, signal.SIGINT), connect() as c:
         assert snapshot(c) == before
         query(c, "insert into counters values(41)")
+        query(c, "insert into loose values(9); delete from loose")
+        error(c, "insert into keyed values(1,9)", "23503")
+        query(c, "alter table loose enable trigger all")
+        error(c, "insert into loose values(9)", "23503")
         assert query(c, "select n,increment(n) from counters").rows == [["42","43"]]
         assert query(c, typed).rows == persisted
         error(c, "update typed_restart set s='{abcd}'", "22001")
@@ -489,6 +543,7 @@ def restart(root):
         assert query(c, "select * from items where id=3").rows == [["3", "abc", "X  ", "42"]]
         query(c, "insert into emptied values(1)")
         check_big(c)
+    stored_types(root / "types")
     print("restart passed, SIGTERM and SIGINT, 256 rows updated, 128 retained, 2 frames")
 
 
@@ -1327,6 +1382,70 @@ def files(root):
     return sorted(p.name for p in (root / "db" / "base").iterdir())
 
 
+def search_names(root):
+    """A restart with a login setting that names a text search configuration, two databases
+    that number their configurations alike, and a typed table."""
+    root.mkdir()
+    name = "default_text_search_config"
+
+    def login(database, user="r", **params):
+        return pgclient.connect("127.0.0.1", PORT, user=user, database=database, timeout=120, **params)
+
+    def warned(c):
+        return [(n["S"], n["C"], n["M"]) for n in c.startup_notices]
+
+    invalid = [("WARNING", "22023", f'invalid value for parameter "{name}": "cfg.hotel"')]
+    with server(root), connect() as c:
+        query(c, "create database s1")
+        query(c, "create database s2")
+        query(c, "create role r login")
+        with connect_to("s1") as s1:
+            query(s1, "create schema cfg")
+            query(s1, "grant usage on schema cfg to r")
+            query(s1, "create text search configuration cfg.hotel (copy = french)")
+            query(s1, "create table docs(lang regconfig, body text)")
+            query(s1, "grant select on docs to r")
+            query(s1, "insert into docs values('cfg.hotel', 'hotels'), ('english', 'running')")
+            query(s1, f"alter role r set {name} = 'cfg.hotel'")
+            query(s1, "create type lim as (a varchar(3), n numeric(5,2))")
+            query(s1, "create table tl of lim")
+        with connect_to("s2") as s2:
+            query(s2, "create text search configuration first (copy = simple)")
+            query(s2, "create table d2(lang regconfig)")
+            query(s2, "insert into d2 values('first')")
+            stored = query(s2, f"alter database s2 set {name} = 'cfg.hotel'")
+            assert [n["C"] for n in stored.notices] == ["42704"], stored
+    with server(root):
+        with login("s1") as c:
+            assert warned(c) == [], c.startup_notices
+            assert query(c, f"show {name}").rows == [["cfg.hotel"]]
+            assert query(c, "select lang, to_tsvector(body) from docs where lang <> 'english'").rows \
+                == [["cfg.hotel", "'hotel':1"]]
+        for database, user in [("rattledb", "r"), ("s2", "r"), ("s2", "rattledb")]:
+            with login(database, user) as c:
+                assert warned(c) == invalid, (database, user, c.startup_notices)
+                assert query(c, f"show {name}").rows == [["pg_catalog.english"]]
+        with login("s1", "rattledb") as c:
+            assert query(c, "select lang from docs order by 1").rows == [["english"], ["cfg.hotel"]]
+            assert query(c, "select reloftype::regtype::text from pg_class where relname='tl'").rows == [["lim"]]
+            assert query(c, "select atttypmod from pg_attribute where attrelid='tl'::regclass and attnum>0 "
+                            "order by attnum").rows == [["7"], ["327686"]]
+            error(c, "insert into tl(a) values('abcd')", "22001")
+        with login("s2", "rattledb") as c:
+            assert query(c, "select lang from d2").rows == [["first"]]
+        try:
+            login("s2", default_text_search_config="cfg.hotel").close()
+            raise AssertionError("a startup packet may not name a missing configuration")
+        except pgclient.ServerError as e:
+            assert e.fields["S"] == "FATAL" and e.fields["C"] == "22023", e.fields
+        with login("s1", "rattledb") as c:
+            query(c, "drop table docs")
+            query(c, "drop text search configuration cfg.hotel")
+        with login("s1") as c:
+            assert warned(c) == invalid, c.startup_notices
+    print("search names: 2 databases, restart, 4 logins past a setting that names nothing there")
+
+
 def databases(root, n):
     """Same-named tables in three databases written by concurrent sessions,
     with CREATE and DROP DATABASE under SIGKILL. After every restart each
@@ -1572,6 +1691,7 @@ if __name__ == "__main__":
             objects(root)
         elif mode == "restart":
             restart(root)
+            search_names(root / "names")
         elif mode == "dml":
             dml(root, int(sys.argv[2]) if len(sys.argv) > 2 else 30)
         elif mode == "analyze":

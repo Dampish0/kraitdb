@@ -73,7 +73,7 @@ pub(super) fn locking(name: &str) -> bool {
 /// The functions of this module, which must run once for each row.
 pub(super) fn volatile(name: &str) -> bool {
     // Every built-in call asks, for each row.
-    name.starts_with("pg_") && (locking(name) || matches!(name, "pg_advisory_unlock_all" | "pg_notify" | "pg_notification_queue_usage"))
+    name.starts_with("pg_") && (locking(name) || matches!(name, "pg_advisory_unlock_all" | "pg_notify" | "pg_notification_queue_usage" | "pg_blocking_pids"))
 }
 
 /// Whether the function returns PostgreSQL's `void`.
@@ -91,6 +91,7 @@ pub(super) fn signature(name: &str, n: usize) -> Option<(Vec<Type>, Type)> {
         ("pg_advisory_unlock_all", 0) => (vec![], result),
         ("pg_notify", 2) => (vec![Type::Text; 2], result),
         ("pg_notification_queue_usage", 0) => (vec![], Type::Float8),
+        ("pg_blocking_pids", 1) => (vec![Type::Int4], Type::Int4.array()),
         _ => return None,
     })
 }
@@ -262,6 +263,7 @@ impl Engine {
         if args.iter().any(Value::is_null) { return Ok(Value::Null); }
         match name {
             "pg_notification_queue_usage" => Ok(Value::Float8(0.0)),
+            "pg_blocking_pids" => match args { [Value::Int4(pid)] => self.blocking_pids(*pid), _ => Err(crate::scalar::bad()) },
             "pg_advisory_unlock_all" => {
                 let client = self.advisory_client()?;
                 client.manager.unlock_all(client.pid);

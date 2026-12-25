@@ -116,17 +116,19 @@ either.
 
 Private execution covers plain INSERT, UPDATE and DELETE (including
 RETURNING and FROM/USING sources), INSERT ... ON CONFLICT, `nextval`,
-`setval` and serial or identity defaults, [MERGE](dml.md#merge),
-[COPY FROM](#copy-from), SELECT with a locking
-clause, LOCK TABLE, and foreign key and unique checks on those
-statements. The same holds when they write a partitioned table or go
-through an updatable view, which locks the row of the table below, when
-they fire triggers, and for the referential actions (CASCADE, SET NULL,
-SET DEFAULT) they cause. Every other write runs on the serialized path,
-holding exclusive writer admission through transaction end. That includes
-TRUNCATE (except of tables that the transaction made), DO, CALL, effectful functions in a statement of
-their own, row security policies that call them and DDL other than what [New objects](#new-objects) lists. The classifier
-errs toward serializing.
+`setval` and serial or identity defaults, [MERGE](dml.md#merge), [COPY
+FROM](#copy-from), SELECT with a locking clause, LOCK TABLE, and foreign key
+and unique checks on those statements. The same holds when they write a
+partitioned table or go through an updatable view, which locks the row of
+the table below, when they fire triggers, and for the referential actions
+(CASCADE, SET NULL, SET DEFAULT) they cause. Every other write runs on the
+serialized path, holding exclusive writer admission through transaction end.
+It also holds the installer, which all databases of the cluster share: a
+serialized statement or a commit in another database waits for that
+transaction. That includes TRUNCATE (except of tables that the transaction
+made), DO, CALL, effectful functions in a statement of their own, row
+security policies that call them and DDL other than what [New
+objects](#new-objects) lists. The classifier errs toward serializing.
 
 ### COPY FROM
 
@@ -250,7 +252,9 @@ holders show no tuple row. The first waiter for a row holds the `tuple`
 lock (AccessShare, RowShare, Exclusive or AccessExclusive for the four
 strengths) and waits with ShareLock on a holder's `transactionid`; later
 waiters wait on the `tuple` lock. A unique-key waiter waits on the
-inserter's `transactionid`. Relation grants and requests are listed
+inserter's `transactionid`. `pg_blocking_pids(pid)` follows the same picture: the
+first waiter for a row is blocked by its holders, a later one by the waiters
+ahead of it, and a prepared transaction counts as 0. Relation grants and requests are listed
 with their modes; internal schema and writer admission are omitted.
 Tuple page holds the logical slot. Active `SERIALIZABLE` predicate
 locks appear with `mode = 'SIReadLock'` and `granted = true`.

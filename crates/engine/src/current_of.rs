@@ -155,6 +155,7 @@ impl Engine {
 
     /// `UPDATE` with its `CURRENT OF` resolved.
     pub(super) fn update_current(&mut self, s:&sql::Update) -> Result<QueryResult,SqlError> {
+        if let Some(done) = self.update_convalidated(s)? { return Ok(done); }
         match self.current_of(&s.filter,&s.table)? {
             Some(filter) => {
                 let mut s = s.clone();

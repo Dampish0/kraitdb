@@ -131,8 +131,9 @@ pub(crate) enum Kind {
     Or(Box<Bound>, Box<Bound>),
     IsNull { operand: Box<Bound>, negated: bool },
     IsBool { operand: Box<Bound>, value: Option<bool>, negated: bool },
-    /// `x IN (...)` as one bound `x = item` per item.
-    InList { tests: Vec<Bound>, negated: bool },
+    /// `x IN (...)` as one bound `x = item` per item, or `x = ANY (array)` as
+    /// one test. See [`crate::in_list`].
+    InList { tests: Vec<Bound>, negated: bool, known: crate::in_list::Listed },
     Like { operand: Box<Bound>, pattern: Box<Bound>, escape: Option<Box<Bound>>, negated: bool, case_insensitive: bool },
     Case { whens: Vec<(Bound, Bound)>, else_result: Option<Box<Bound>> },
     Coalesce(Vec<Bound>),
@@ -487,7 +488,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
         ExprKind::Function { name, args, .. } if name == "#json format" => args.first().map(figure_name).unwrap_or((None,0)),
         ExprKind::Function { name, .. } if name.starts_with("#json") =>
             crate::json_sql::label(name).map_or((None,0), |n| (Some(n.to_string()),2)),
-        ExprKind::Function { name, .. } => (Some(name.split_once('\0').map_or(name.as_str(),|p| p.1).to_string()), 2),
+        ExprKind::Function { name, .. } => (Some(name.split_once('\0').map_or_else(
+            || name.trim_start_matches(sql::WRITTEN), |p| p.1).to_string()), 2),
         // A bit string literal is a cast only inside the server.
         ExprKind::Cast { operand, type_name } if type_name.name == "bit" && operand.position == expr.position => (None, 0),
         ExprKind::Cast { operand, type_name } => {
@@ -748,46 +750,7 @@ impl<'a> Binder<'a> {
                 if let Some(symbol) = symbol {
                     if let Some(found) = self.user_operator(symbol, None, &b, at)? { return Ok(found); }
                 }
-                match op {
-                    UnaryOp::Not => {
-                        let b = self.require_bool(b, "NOT")?;
-                        Ok(Bound::new(Kind::Not(Box::new(b)), Type::Bool, pos))
-                    }
-                    UnaryOp::Minus | UnaryOp::Plus => {
-                        let symbol = if *op == UnaryOp::Minus { "-" } else { "+" };
-                        if b.ty == Type::Unknown {
-                            return Err(SqlError::at("42725", format!("operator is not unique: {} unknown", symbol), at)
-                                .with_hint("Could not choose a best candidate operator. You might need to add explicit type casts.".to_string()));
-                        }
-                        // The minus of interval takes a time.
-                        let b = if b.ty == Type::Time && *op == UnaryOp::Minus { self.coerce_implicit(b, Type::Interval)? } else { b };
-                        if !b.ty.is_numeric() && b.ty != Type::Interval {
-                            return Err(not_exist_prefix(symbol, b.ty, at));
-                        }
-                        if *op == UnaryOp::Plus {
-                            return Ok(Bound { pos, ..b });
-                        }
-                        let ty = b.ty;
-                        Ok(Bound::new(Kind::Neg(Box::new(b)), ty, pos))
-                    }
-                    UnaryOp::Other(symbol) if symbol == "~" && matches!(b.ty,Type::Int2 | Type::Int4 | Type::Int8 |
-                        Type::Inet | Type::Cidr | Type::Macaddr | Type::Macaddr8 |
-                        Type::Bit | Type::Varbit) => {
-                        let ty = match b.ty { Type::Cidr => Type::Inet, Type::Varbit => Type::Bit, t => t };
-                        let b = if b.ty == Type::Varbit { self.coerce_implicit(b, ty)? } else { b };
-                        crate::scalar::bind(self,"#ext~",vec![b],vec![ty],ty,at)
-                    }
-                    UnaryOp::Other(symbol) if b.ty.geo().is_some() => crate::geometry::prefix(symbol,b,at),
-                    UnaryOp::Other(symbol) if matches!(symbol.as_str(),"%%" | "%#") && matches!(b.ty,Type::Hstore | Type::Unknown) =>
-                        crate::hstore_ext::prefix(self,symbol,b,at),
-                    UnaryOp::Other(symbol) if symbol == "!!" && matches!(b.ty,Type::TsQuery | Type::Unknown) =>
-                        crate::search::negation(self,b,at),
-                    UnaryOp::Other(symbol) if symbol == "@" && b.ty.is_numeric() =>
-                        Ok(Bound::new(Kind::Func(Func::Abs,vec![b.clone()]),b.ty,pos)),
-                    UnaryOp::Other(symbol) if matches!(symbol.as_str(),"|/" | "||/") && (b.ty.is_numeric() || b.ty == Type::Unknown) =>
-                        crate::scalar::bind(self,&format!("#ext{}",symbol),vec![b],vec![Type::Float8],Type::Float8,at),
-                    UnaryOp::Other(symbol) => Err(not_exist_prefix(symbol, b.ty, at)),
-                }
+                self.builtin_unary(op, b, at, pos)
             }
             ExprKind::Binary { op, left, right } => {
                 let l = self.bind(left)?;
@@ -865,7 +828,7 @@ impl<'a> Binder<'a> {
                         e
                     })?);
                 }
-                Ok(crate::held::once(values, Bound::new(Kind::InList { tests, negated: *negated }, Type::Bool, pos)))
+                Ok(crate::held::once(values, crate::in_list::list(tests, *negated, pos)))
             }
             ExprKind::Like { operand, pattern, escape, negated, case_insensitive } => {
                 let a = self.bind(operand)?;
@@ -874,13 +837,15 @@ impl<'a> Binder<'a> {
             }
             ExprKind::Cast { operand, type_name } => {
                 if let (ExprKind::Param(n), Some(engine)) = (&operand.kind, self.engine) {
-                    if let Some(oid) = crate::params::wire_alias(&type_name.name) {
+                    let declared = engine.declared_oid(*n);
+                    if let Some(oid) = crate::params::wire_alias(&type_name.name).filter(|&oid| matches!(declared,0|705) || declared == oid) {
                         let b = engine.parameter(*n, pos)?;
                         if b.ty == Type::Unknown { engine.infer(*n, oid, pos)?; }
                         return self.cast(Bound { ty: engine.parameter(*n, pos)?.ty, ..b },
                             crate::parameter_type(oid)?, None, at, pos);
                     }
                 }
+                if let Some(wire) = crate::vectors::wire_of(&type_name.name) { return self.vector_cast(operand,wire,at,pos); }
                 if let Some((ty,_)) = crate::builtin::cast_alias(&type_name.name) {
                     let mut arg = self.bind(operand)?;
                     if let Some(db)=self.engine {
@@ -895,7 +860,7 @@ impl<'a> Binder<'a> {
                 }
                 let (ty,max_length,domain) = match self.engine {
                     Some(db) => db.cast_type(type_name)?,
-                    None => { let (ty,m) = resolve_type(type_name)?; (ty,m,0) }
+                    None => crate::named::stored_type(type_name)?,
                 };
                 if domain != 0 {
                     let b = self.bind(operand)?;
@@ -941,7 +906,7 @@ impl<'a> Binder<'a> {
             }
             ExprKind::Function { name, .. } if name.starts_with(crate::record_call::READY) => self.ready_part(name),
             ExprKind::Function { name, args, star, distinct, builtin } =>
-                self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()).or_else(|e| {
+                self.function(name, args, *star, *distinct, *builtin, at, pos, &sql::Options::default()).map(crate::in_list::quantified).or_else(|e| {
                     match args.as_slice() {
                         // Not for an error of a call inside the argument.
                         [arg] if e.code == "42883" && e.position == Some(at) && !*star && !*distinct => self.call_field(name,arg,at,e),
@@ -1206,7 +1171,15 @@ impl<'a> Binder<'a> {
                 }
             }
         }
-        let kind = match column.wire { Some(oid) => Kind::WireColumn(index,oid), None => Kind::Column(index) };
+        // A catalog's `oid`, `name` and `reg*` columns compare as a table's do.
+        let wire = column.wire.or_else(|| {
+            let (table,attribute) = column.origin.filter(|o| o.0 < 16384)?;
+            let oid = crate::system::wire(table,attribute)?.0;
+            if crate::vectors::label(oid).is_some() { return Some(oid); }
+            let (id,array) = crate::builtin_domains::of_wire(oid)?;
+            (crate::builtin_domains::base(id,array) == column.ty).then_some(oid)
+        });
+        let kind = match wire { Some(oid) => Kind::WireColumn(index,oid), None => Kind::Column(index) };
         Ok(Bound { kind, ty: column.ty, typmod: column.typmod, pos: at })
     }
 
@@ -1286,6 +1259,15 @@ impl<'a> Binder<'a> {
                             },
                         }
                     }
+                    // A user's configuration is found by the catalog, which a rebound DEFAULT
+                    // has only when it runs.
+                    Value::Text(s) if matches!(to, Type::Regconfig | Type::Regdictionary) => match self.engine {
+                        Some(db) => db.search_object(to, s).map_err(|e| e.or_at(b.pos))?,
+                        None => match parse_text(to, s) {
+                            Ok(value) => value,
+                            Err(_) => return Ok(Some(Bound::new(Kind::Call("#ts:i:regconfig_in".to_string(), vec![Bound { ty: Type::Text, ..b }]), to, pos))),
+                        },
+                    },
                     Value::Text(s) => {
                         let value = parse_text(to, s).map_err(|e| e.or_at(b.pos))?;
                         if let Some(db) = self.engine {
@@ -1318,6 +1300,14 @@ impl<'a> Binder<'a> {
                 return Ok(Some(Bound { kind: Kind::Const(value), ty: to, typmod, pos }));
             }
         }
+        if to == Type::Regconfig && b.ty.is_text() {
+            return Ok(Some(Bound::new(Kind::Call("#ts:i:regconfig_in".to_string(), vec![b]), to, pos)));
+        }
+        // A number is named by the database that runs the cast.
+        if to == Type::Regconfig && matches!(b.ty, Type::Int2 | Type::Int4 | Type::Int8) && cast_allowed(b.ty, to, coercion) {
+            let text = Bound::new(Kind::Cast { operand: Box::new(b), truncate: None }, Type::Text, pos);
+            return Ok(Some(Bound::new(Kind::Call("#ts:i:regconfig_in".to_string(), vec![text]), to, pos)));
+        }
         if b.ty == to && truncate.is_none() {
             return Ok(Some(Bound { typmod: if max_length.is_some() { typmod } else { b.typmod }, pos, ..b }));
         }
@@ -1342,11 +1332,17 @@ impl<'a> Binder<'a> {
 
     /// An explicit cast, `x::type` or `CAST(x AS type)`.
     fn cast(&mut self, b: Bound, to: Type, max_length: Option<usize>, at: usize, pos: usize) -> Result<Bound, SqlError> {
-        let b = if to == Type::Text { named(b) } else { b };
+        let b = match to {
+            Type::Text => named(b),
+            Type::Int4 | Type::Int8 => crate::builtin_domains::numbered(b),
+            _ => b,
+        };
         let from = b.ty;
         // `x::oid::int8`: the value stays, but is no `oid` any more.
-        let relabels = b.ty == to && b.wire().or_else(|| crate::builtin::wire(&b).map(|w| w.0))
-            .map_or(false,crate::builtin_domains::is_wire);
+        let seen = b.wire().or_else(|| crate::builtin::wire(&b).map(|w| w.0));
+        let vector = matches!(seen,Some(22|30));
+        if vector && to == Type::Text { return Ok(Bound::new(Kind::Call("vector_text".to_string(),vec![b]),to,pos)); }
+        let relabels = b.ty == to && (vector || seen.map_or(false,crate::builtin_domains::is_wire));
         if relabels || to == Type::Text && b.wire().is_some() {
             return Ok(Bound::new(Kind::Cast { operand: Box::new(b), truncate: None },to,pos));
         }
@@ -1444,6 +1440,17 @@ impl<'a> Binder<'a> {
 
     pub(super) fn builtin_binary(&mut self, op: &BinaryOp, l: Bound, r: Bound, at: usize, pos: usize)
         -> Result<Bound, SqlError> {
+        // A comparison or pattern written with an extension's schema is bound as
+        // the plain operator. The other extension operators check the schema
+        // where they are bound.
+        let plain;
+        let op = match op {
+            BinaryOp::Other(s) => match crate::extension_schemas::typed_operator(self.engine, s, l.ty, r.ty) {
+                Some(local) => { plain = crate::operator_call::binary_op(local); &plain }
+                None => op,
+            },
+            _ => op,
+        };
         let cmp = |c: CmpOp| Some(c);
         let comparison = match op {
             BinaryOp::Eq => cmp(CmpOp::Eq),
@@ -1670,7 +1677,14 @@ impl<'a> Binder<'a> {
                 let r = self.coerce_implicit(r, target)?;
                 Ok((l, r))
             }
-            (a, b) => Err(not_exist_operator(a, symbol, b, at)),
+            (a, b) => {
+                let mut error = not_exist_operator(a, symbol, b, at);
+                // Only the database knows what a user type is called.
+                if let Some(db) = self.engine.filter(|_| matches!(a, Named(_)) || matches!(b, Named(_))) {
+                    error.message = format!("operator does not exist: {} {} {}", db.type_name(a), symbol, db.type_name(b));
+                }
+                Err(error)
+            }
         }
     }
 
@@ -1684,7 +1698,7 @@ impl<'a> Binder<'a> {
         Ok(Bound::new(Kind::Cmp(op, Box::new(l), Box::new(r)), Type::Bool, pos))
     }
 
-    fn array_expr(&mut self, args: &[Expr], target: Option<Type>, at: usize) -> Result<Bound,SqlError> {
+    pub(crate) fn array_expr(&mut self, args: &[Expr], target: Option<Type>, at: usize) -> Result<Bound,SqlError> {
         if args.is_empty() && target.is_none() {
             return Err(SqlError::at("42P18","cannot determine type of empty array".to_string(),at));
         }
@@ -1756,7 +1770,70 @@ impl<'a> Binder<'a> {
         Ok(())
     }
 
+    /// A prefix operator that isn't a user's, on a bound operand.
+    pub(super) fn builtin_unary(&mut self, op: &UnaryOp, b: Bound, at: usize, pos: usize) -> Result<Bound, SqlError> {
+        match op {
+            UnaryOp::Not => {
+                let b = self.require_bool(b, "NOT")?;
+                Ok(Bound::new(Kind::Not(Box::new(b)), Type::Bool, pos))
+            }
+            UnaryOp::Minus | UnaryOp::Plus => {
+                let symbol = if *op == UnaryOp::Minus { "-" } else { "+" };
+                if b.ty == Type::Unknown {
+                    return Err(SqlError::at("42725", format!("operator is not unique: {} unknown", symbol), at)
+                        .with_hint("Could not choose a best candidate operator. You might need to add explicit type casts.".to_string()));
+                }
+                // The minus of interval takes a time.
+                let b = if b.ty == Type::Time && *op == UnaryOp::Minus { self.coerce_implicit(b, Type::Interval)? } else { b };
+                if !b.ty.is_numeric() && b.ty != Type::Interval {
+                    return Err(not_exist_prefix(symbol, b.ty, at));
+                }
+                if *op == UnaryOp::Plus {
+                    return Ok(Bound { pos, ..b });
+                }
+                let ty = b.ty;
+                Ok(Bound::new(Kind::Neg(Box::new(b)), ty, pos))
+            }
+            UnaryOp::Other(symbol) if symbol == "~" && matches!(b.ty,Type::Int2 | Type::Int4 | Type::Int8 |
+                Type::Inet | Type::Cidr | Type::Macaddr | Type::Macaddr8 |
+                Type::Bit | Type::Varbit) => {
+                let ty = match b.ty { Type::Cidr => Type::Inet, Type::Varbit => Type::Bit, t => t };
+                let b = if b.ty == Type::Varbit { self.coerce_implicit(b, ty)? } else { b };
+                crate::scalar::bind(self,"#ext~",vec![b],vec![ty],ty,at)
+            }
+            UnaryOp::Other(symbol) if b.ty.geo().is_some() => crate::geometry::prefix(symbol,b,at),
+            UnaryOp::Other(symbol) if matches!(symbol.as_str(),"%%" | "%#") && matches!(b.ty,Type::Hstore | Type::Unknown) =>
+                crate::hstore_ext::prefix(self,symbol,b,at),
+            UnaryOp::Other(symbol) if symbol == "!!" && matches!(b.ty,Type::TsQuery | Type::Unknown) =>
+                crate::search::negation(self,b,at),
+            UnaryOp::Other(symbol) if symbol == "@" && b.ty.is_numeric() =>
+                Ok(Bound::new(Kind::Func(Func::Abs,vec![b.clone()]),b.ty,pos)),
+            UnaryOp::Other(symbol) if matches!(symbol.as_str(),"|/" | "||/") && (b.ty.is_numeric() || b.ty == Type::Unknown) =>
+                crate::scalar::bind(self,&format!("#ext{}",symbol),vec![b],vec![Type::Float8],Type::Float8,at),
+            UnaryOp::Other(symbol) => Err(not_exist_prefix(symbol, b.ty, at)),
+        }
+    }
+
     fn function(&mut self, name: &str, args: &[Expr], star: bool, distinct: bool, builtin: bool, at: usize, pos: usize, opts: &sql::Options) -> Result<Bound, SqlError> {
+        if let Some(written) = name.strip_prefix(sql::WRITTEN) {
+            // Only a user's own function answers to such a name.
+            let called = written.rsplit('\0').next().unwrap_or(written);
+            if self.engine.map_or(false, |db| db.has_user_function(called)) {
+                return self.function(written,args,star,distinct,builtin,at,pos,opts);
+            }
+            let mut types = Vec::new();
+            for a in args { types.push(self.bind(a)?.ty.name().to_string()); }
+            let shown = if builtin { format!("pg_catalog.{}", written) } else { written.replace('\0', ".") };
+            return Err(crate::call_names::no_match(&shown,args,&types,at));
+        }
+        if let (Some(&(_, symbol, ty)), [arg], false) = (crate::operators::PREFIX.iter().find(|p| p.0 == name), args,
+            star || self.engine.map_or(false, |db| db.has_user_function(name))) {
+            // The function behind a prefix operator, called by its name.
+            let b = self.bind(arg)?;
+            let given = b.ty.name().to_string();
+            let b = self.coerce_implicit(b, ty).map_err(|_| crate::call_names::no_match(name,args,&[given],at))?;
+            return self.builtin_unary(&crate::operators::unary_op(symbol), b, at, pos);
+        }
         if let Some(pin) = self.engine.map_or_else(||crate::literals::Pin::read(name).filter(|p|p.operator != 0 && p.oid < 16384),|db|db.fitting_operator(name)) {
             let args = args.iter().map(|e| self.bind(e)).collect::<Result<Vec<_>,_>>()?;
             return self.pinned_operator(&pin,args,at);
@@ -1942,6 +2019,7 @@ impl<'a> Binder<'a> {
             return Err(SqlError::at("42804",format!("cannot subscript type {} because it does not support subscripting",self.engine.map_or_else(|| b.ty.name().to_string(),|db| db.type_name(b.ty))),b.pos));
         }
         if let Some(symbol) = name.strip_prefix("#any").or_else(|| name.strip_prefix("#all")) {
+            self.beside_any(&mut bound)?;
             if let [left, array] = bound.as_slice() {
                 if let Some(element) = array.ty.element().filter(|_| !crate::operator_call::is_comparison(symbol) || self.has_operator(symbol)) {
                     let all = name.starts_with("#all");
@@ -2135,8 +2213,17 @@ impl<'a> Binder<'a> {
             let b = bound.pop().ok_or_else(crate::scalar::bad)?;
             return Ok(Bound::new(Kind::TypeOf(Box::new(b)),Type::Text,pos));
         }
+        let (space,local) = crate::extension_schemas::split(name);
+        if !star && !aggregate && !over && crate::tablefunc::is_name(local)
+            && self.engine.map_or(true,|db| db.extension_reached(crate::tablefunc::NAME,space)) {
+            if let Some(found) = crate::tablefunc::find(local,&bound) {
+                let (f,ty) = crate::tablefunc::in_list(self,found,bound,at)?;
+                return self.set_target(f,ty,pos);
+            }
+        }
         let outputs = crate::srf::has_outputs(name);
-        if crate::srf::supported(name) || outputs {
+        if crate::srf::supported(name) || outputs || space.is_some() && crate::hstore_ext::SETS.contains(&local)
+            && self.engine.map_or(false,|db| db.extension_reached("hstore",space)) {
             let (mut f,cols) = crate::srf::resolve(self,name,bound,name,at)?;
             let ty = match cols.as_slice() {
                 [one] if !outputs => one.ty,

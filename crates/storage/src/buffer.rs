@@ -118,6 +118,11 @@ impl BufferPool {
         &self.files
     }
 
+    /// Sync what was written to the files that `chosen` accepts.
+    pub fn sync_files(&self, chosen: &dyn Fn(u32) -> bool) -> Result<(), SqlError> {
+        DataFiles::sync_all(&self.files, chosen)
+    }
+
     // Rattle aborts on panic, so the dialect's poison branch is unreachable.
     fn lock(&self) -> MutexGuard<'_, Table> {
         self.table.lock().unwrap_or_else(|e| e.into_inner())

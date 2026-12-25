@@ -41,13 +41,23 @@ impl PartialEq for Fixed {
     fn eq(&self, _: &Fixed) -> bool { true }
 }
 
-/// The values of a subquery that `IN` tests.
+/// The values of a subquery or a list that `IN` tests.
+#[derive(Default)]
 pub(crate) struct Members {
     keys: BTreeSet<Vec<u8>>,
     null: bool,
 }
 
 impl Members {
+    pub fn add(&mut self, engine: &Execution, v: &Value) -> Result<(), SqlError> {
+        if v.is_null() { self.null = true; return Ok(()); }
+        let mut key = Vec::new();
+        catalog::encode_key_part(v, &mut key);
+        engine.engine.memory.keep(key.len().saturating_add(KEY))?;
+        self.keys.insert(key);
+        Ok(())
+    }
+
     /// Whether `v` is one of them; `None` if NULLs leave it open.
     pub fn contains(&self, v: &Value) -> Option<bool> {
         if self.keys.is_empty() && !self.null { return Some(false); }
@@ -64,6 +74,8 @@ impl Members {
 pub(crate) struct Memo {
     rows: BTreeMap<u64, Arc<Vec<Row>>>,
     members: BTreeMap<u64, Arc<Members>>,
+    /// Of the lists in [`crate::in_list`]; `None` for one to compare with.
+    pub(super) lists: BTreeMap<u64, Arc<Option<Members>>>,
     /// The rows of a query as keys; `None` if one holds a NULL.
     tuples: BTreeMap<u64, Arc<Option<BTreeSet<Vec<u8>>>>>,
     pub(super) matches: BTreeMap<u64, correlated::Seen>,
@@ -577,7 +589,10 @@ impl Plan {
             if !plain { depth = explain::computed(lines,depth,table,&path); }
             explain::scan(engine, lines, depth, table, &path, self.filter.as_ref(), only);
         } else if self.inputs.is_empty() {
-            explain::node(lines, depth, if self.set.is_some() { "SetOp" } else { "Result" });
+            match &self.set {
+                Some(set) => set.explain(engine, lines, depth)?,
+                None => explain::node(lines, depth, "Result"),
+            }
         } else {
             if self.inputs.len() > 1 { explain::node(lines, depth, "Nested Loop"); depth += 6; }
             for input in &self.inputs { input.explain(engine, lines, depth)?; }
@@ -609,17 +624,13 @@ impl Plan {
     pub fn members(&self, engine: &Execution, from: Type, ty: Type) -> Result<Option<Arc<Members>>, SqlError> {
         let Some(id) = self.fixed.0 else { return Ok(None); };
         if let Some(found) = engine.memo()?.members.get(&id) { return Ok(Some(found.clone())); }
-        let mut members = Members { keys: BTreeSet::new(), null: false };
+        let mut members = Members::default();
         let mark = engine.engine.memory.mark();
         let rows = self.execute(engine,&[])?;
         engine.engine.memory.release(mark);
         for r in rows {
             let v = types::cast_in(r.first().unwrap_or(&Value::Null), from, ty, engine.engine.clock()?)?;
-            if v.is_null() { members.null = true; continue; }
-            let mut key = Vec::new();
-            catalog::encode_key_part(&v, &mut key);
-            engine.engine.memory.keep(key.len().saturating_add(KEY))?;
-            members.keys.insert(key);
+            members.add(engine, &v)?;
         }
         let members = Arc::new(members);
         engine.memo()?.members.insert(id, members.clone());
@@ -815,6 +826,8 @@ impl Plan {
         }
         if !self.sort.is_empty() { ordered.sort_by(|a,b|compare_keys(&a.2,&b.2,&self.sort)); }
         let mut output = Vec::new();
+        // The sort keys of the last row returned, for WITH TIES.
+        let mut last: Vec<Value> = Vec::new();
         'candidate: for (mut parts,mut row,_) in ordered {
             db.check_cancel()?;
             let mut changed = false;
@@ -843,10 +856,17 @@ impl Plan {
                 row = fresh;
             }
             if offset != 0 { offset -= 1; continue; }
+            if self.with_ties {
+                let mut keys = Vec::new();
+                for k in &self.sort { keys.push(eval(e,&k.bound,&row,&[])?); }
+                // As in PostgreSQL, the row that ends the ties is locked too.
+                if output.len() >= limit && compare_keys(&last,&keys,&self.sort) != Ordering::Equal { break; }
+                last = keys;
+            }
             let mut values = Vec::new();
             for t in &self.targets { values.push(eval(e,&t.bound,&row,&[])?); }
             output.push(values);
-            if output.len() >= limit { break; }
+            if !self.with_ties && output.len() >= limit { break; }
         }
         Ok(output)
     }
@@ -1298,7 +1318,7 @@ impl Engine {
                         if schema.is_none() && scope.map_or(Ok(None), |s| s.entry(None, name, *position))?.is_none() {
                             let fields = self.local_star(name)?;
                             if !fields.is_empty() {
-                                targets.extend(fields.into_iter().map(|(name, bound)| Target { bound, name, origin:None, wire:None }));
+                                targets.extend(fields.into_iter().map(|(name, bound)| Target { bound, name, origin:None, wire:None, collation: 100 }));
                                 continue;
                             }
                         }
@@ -1334,7 +1354,8 @@ impl Engine {
                             if column.name == join::UNSEEN { continue; }
                             let bound = binder.column_at(i, *position)?;
                             let wire = column.origin.and_then(|(id,n)| system::wire(id,n)).or_else(|| column_wire(&bound));
-                            targets.push(Target { bound, name: column.name.clone(), origin: column.origin,wire });
+                            let collation = self.derived_collation(None,&bound,&collations::Read { columns: &namespace.columns, aggregates: &binder.aggregates, windows: &binder.windows });
+                            targets.push(Target { bound, name: column.name.clone(), origin: column.origin,wire,collation });
                         }
                     }
                 }
@@ -1343,7 +1364,7 @@ impl Engine {
                         if name == "#field*" {
                             let row = binder.bind(args.first().ok_or_else(no_transaction)?)?;
                             for (name, bound) in binder.fields(&row)? {
-                                targets.push(Target { bound, name, origin:None, wire:None });
+                                targets.push(Target { bound, name, origin:None, wire:None, collation: 100 });
                             }
                             continue;
                         }
@@ -1370,7 +1391,8 @@ impl Engine {
                         _ => origin.and_then(|(id,n)| system::wire(id,n)).or_else(|| builtin::wire(&bound))
                             .or_else(|| column_wire(&bound)),
                     };
-                    targets.push(Target { bound, name, origin,wire });
+                    let collation = self.derived_collation(Some(expr),&bound,&collations::Read { columns: &namespace.columns, aggregates: &binder.aggregates, windows: &binder.windows });
+                    targets.push(Target { bound, name, origin,wire,collation });
                 }
             }
         }
@@ -1472,7 +1494,6 @@ impl Engine {
                 else if !aggregates.is_empty() { "aggregate functions" } else if !windows.is_empty() { "window functions" }
                 else if !srfs.is_empty() { "set-returning functions in the target list" } else { "" };
             if !reason.is_empty() { return Err(SqlError::new("0A000",format!("{} is not allowed with {}",first,reason))); }
-            if s.with_ties { return Err(SqlError::new("0A000","row locking with WITH TIES is not supported".to_string())); }
             for c in &s.locks {
                 for id in &c.targets {
                     if !namespace.names.contains_key(&id.name) {
@@ -1607,6 +1628,8 @@ impl Engine {
                 .filter_map(|arm| arm.targets.get_mut(i)).collect();
             let bounds: Vec<Bound> = column.iter().map(|t| t.bound.clone()).collect();
             let wire = arms_wire(&column,name)?;
+            // The arms' collation, unless they name two that differ.
+            let collation = column.iter().map(|t| t.collation).reduce(collations::merged).unwrap_or(0);
             let ty = bind::common_type(&bounds, name)?;
             let (mut typmod, mut pos, mut called) = (-1, 0, String::new());
             for (n,t) in column.iter_mut().enumerate() {
@@ -1624,7 +1647,7 @@ impl Engine {
             if !(s.all && s.op == sql::SetOp::Union) { crate::geometry::equality(ty,pos)?; }
             types.push(ty);
             let bound = Bound { kind: Kind::Column(i), ty, typmod, pos };
-            targets.push(Target { bound, name: called, origin: None,wire });
+            targets.push(Target { bound, name: called, origin: None,wire,collation });
         }
         Ok((SetPlan { op: s.op, all: s.all, left, right, rows, types }, targets))
     }
@@ -1636,9 +1659,65 @@ fn row_key(row: &[Value]) -> Vec<u8> {
     key
 }
 
+/// Which arm of a set operation `plan` is: where it starts, and how many set
+/// operations nest in it. It is the same however often the query is planned.
+fn arm_key(plan: &Plan) -> (usize,usize) {
+    fn height(plan: &Plan) -> usize {
+        plan.set.as_ref().map_or(0,|s| [&s.left,&s.right].into_iter().chain(&s.rows).map(height).max().unwrap_or(0).saturating_add(1))
+    }
+    (plan.targets.first().map_or(0,|t| t.bound.pos), height(plan))
+}
+
 impl SetPlan {
+    /// The operation, with the plan of every arm below it.
+    fn explain(&self, engine: &Engine, lines: &mut Vec<String>, mut depth: usize) -> Result<(), SqlError> {
+        let all = if self.all { " All" } else { "" };
+        let above = match self.op {
+            sql::SetOp::Union => (!self.all).then(|| "HashAggregate".to_string()),
+            sql::SetOp::Intersect => Some(format!("HashSetOp Intersect{}",all)),
+            sql::SetOp::Except => Some(format!("HashSetOp Except{}",all)),
+        };
+        if let Some(label) = above { explain::node(lines, depth, &label); depth = depth.saturating_add(6); }
+        explain::node(lines, depth, "Append");
+        let depth = depth.saturating_add(6);
+        for arm in [&self.left,&self.right].into_iter().chain(&self.rows) { self.member(arm, engine, lines, depth)?; }
+        Ok(())
+    }
+
+    /// One arm. A union within a union adds its arms to the same list.
+    fn member(&self, arm: &Plan, engine: &Engine, lines: &mut Vec<String>, depth: usize) -> Result<(), SqlError> {
+        if let Some(set) = &arm.set {
+            if self.op == sql::SetOp::Union && set.op == sql::SetOp::Union && (set.all || !self.all)
+                && arm.sort.is_empty() && arm.limit.is_none() && arm.offset.is_none() {
+                for inner in [&set.left,&set.right].into_iter().chain(&set.rows) { self.member(inner, engine, lines, depth)?; }
+                return Ok(());
+            }
+        }
+        let at = lines.len();
+        arm.explain(engine, lines)?;
+        let mut own: Vec<String> = lines.drain(at..).collect();
+        if let Ok(tallies) = engine.tallies.try_borrow() {
+            if let (Some(counts),Some(top)) = (tallies.as_ref(),own.first_mut()) {
+                let rows = counts.get(&arm_key(arm)).copied().unwrap_or(0);
+                top.push_str(&format!(" (actual rows={} loops=1)",rows));
+            }
+        }
+        // The arm's lines were drawn as a plan of their own.
+        for (n,line) in own.into_iter().enumerate() {
+            let lead = if n == 0 { "->  " } else { "    " };
+            lines.push(format!("{}{}{}"," ".repeat(depth.saturating_sub(4)),lead,line));
+        }
+        Ok(())
+    }
+
     fn rows(&self, engine: &Execution, plan: &Plan, outer: &[Value]) -> Result<Vec<Row>, SqlError> {
         let mut rows = plan.execute(engine, outer)?;
+        if let Ok(mut tallies) = engine.engine.tallies.try_borrow_mut() {
+            if let Some(counts) = tallies.as_mut() {
+                let n = counts.entry(arm_key(plan)).or_insert(0);
+                *n = n.saturating_add(rows.len());
+            }
+        }
         for row in &mut rows {
             for ((v, target), &ty) in row.iter_mut().zip(plan.targets.iter()).zip(self.types.iter()) {
                 if target.bound.ty != ty { *v = types::cast_in(v, target.bound.ty, ty, engine.engine.clock()?)?; }

@@ -121,6 +121,14 @@ impl<'a> Batch<'a> {
         }
     }
 
+    /// The session's list of prepared statements, as `cursors` finds them.
+    pub fn statements(&self) -> engine::PreparedList {
+        match &self.db {
+            Some(db) if self.attached => db.statements(),
+            _ => self.local.statements(),
+        }
+    }
+
     /// The session's notifications and channels, as `cursors` finds them.
     fn signals(&self) -> engine::Signals {
         match &self.db {
@@ -528,6 +536,8 @@ impl<'a> Batch<'a> {
             | Statement::CreateIndex(_) | Statement::DropIndex(..) | Statement::Reindex(_) | Statement::Cluster(_) | Statement::CreateSchema(..) | Statement::Extension { .. }
             | Statement::DropSchema(..) | Statement::RenameSchema(..) | Statement::Comment(..) | Statement::Routine(_) | Statement::Call(_))
             || matches!(stmt, Statement::Discard(sql::Discard::All | sql::Discard::Temp)) && self.has_temporary()
+            // A catalog write is a change of definitions.
+            || matches!(stmt, Statement::Update(s) if engine::sets_convalidated(s))
             // It moves the rows that others have read.
             || matches!(stmt, Statement::Maintenance { vacuum: true, spec, .. }
                 if spec.full || spec.options.iter().any(|o| o.name.eq_ignore_ascii_case("full")));
@@ -860,7 +870,7 @@ fn beside_readers(stmt: &Statement) -> bool {
     match stmt {
         Statement::CreateTable(_) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateIndex(_) |
         Statement::CreateSchema(..) | Statement::Comment(..) | Statement::Call(_) |
-        Statement::Sequence { alter: false, .. } | Statement::Extension { create: true, .. } => true,
+        Statement::Sequence { alter: false, .. } | Statement::Extension { create: true, .. } | Statement::Extension { alter: true, .. } => true,
         Statement::View(v) => !v.replace,
         Statement::Routine(src) => !matches!(sql::rule_command(src),
             Ok(Some(sql::RuleCommand::Create(_) | sql::RuleCommand::Drop { .. } | sql::RuleCommand::Rename { .. }))),

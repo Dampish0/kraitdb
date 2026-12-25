@@ -1,0 +1,981 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+DROP EXTENSION IF EXISTS hstore, citext, pg_trgm, tablefunc CASCADE;
+--
+notice: NOTICE 00000 extension "hstore" does not exist, skipping
+notice: NOTICE 00000 extension "citext" does not exist, skipping
+notice: NOTICE 00000 extension "pg_trgm" does not exist, skipping
+notice: NOTICE 00000 extension "tablefunc" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #2 (line 3)
+DROP SCHEMA IF EXISTS xs, ys CASCADE;
+--
+notice: NOTICE 00000 schema "xs" does not exist, skipping
+notice: NOTICE 00000 schema "ys" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #3 (line 4)
+CREATE EXTENSION citext SCHEMA nosuch;
+--
+ERROR 3F000 schema "nosuch" does not exist
+
+=== #4 (line 5)
+SET search_path = '';
+--
+tag: SET
+
+=== #5 (line 6)
+CREATE EXTENSION citext;
+--
+ERROR 3F000 no schema has been selected to create in
+
+=== #6 (line 7)
+SET search_path = nosuch;
+--
+tag: SET
+
+=== #7 (line 8)
+CREATE EXTENSION citext;
+--
+ERROR 3F000 no schema has been selected to create in
+
+=== #8 (line 9)
+RESET search_path;
+--
+tag: RESET
+
+=== #9 (line 10)
+CREATE SCHEMA xs;
+--
+tag: CREATE SCHEMA
+
+=== #10 (line 11)
+CREATE SCHEMA ys;
+--
+tag: CREATE SCHEMA
+
+=== #11 (line 12)
+CREATE EXTENSION IF NOT EXISTS "citext" WITH SCHEMA "xs";
+--
+tag: CREATE EXTENSION
+
+=== #12 (line 13)
+CREATE EXTENSION IF NOT EXISTS citext SCHEMA public;
+--
+notice: NOTICE 42710 extension "citext" already exists, skipping
+tag: CREATE EXTENSION
+
+=== #13 (line 14)
+CREATE EXTENSION citext;
+--
+ERROR 42710 extension "citext" already exists
+
+=== #14 (line 15)
+SET search_path = xs, public;
+--
+tag: SET
+
+=== #15 (line 16)
+CREATE EXTENSION hstore;
+--
+tag: CREATE EXTENSION
+
+=== #16 (line 17)
+RESET search_path;
+--
+tag: RESET
+
+=== #17 (line 18)
+CREATE EXTENSION pg_trgm SCHEMA xs;
+--
+tag: CREATE EXTENSION
+
+=== #18 (line 19)
+SELECT e.extname, n.nspname, e.extrelocatable FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace ORDER BY 1;
+--
+columns: extname (name 19) | nspname (name 19) | extrelocatable (bool 16)
+row: citext | xs | t
+row: hstore | xs | t
+row: pg_trgm | xs | t
+row: plpgsql | pg_catalog | f
+tag: SELECT 4
+
+=== #19 (line 20)
+SELECT DISTINCT n.nspname, t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE t.typname IN ('citext','hstore') ORDER BY 2;
+--
+columns: nspname (name 19) | typname (name 19)
+row: xs | citext
+row: xs | hstore
+tag: SELECT 2
+
+=== #20 (line 21)
+SELECT n.nspname, count(*) > 0 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.proname IN ('similarity','akeys') GROUP BY 1;
+--
+columns: nspname (name 19) | ?column? (bool 16)
+row: xs | t
+tag: SELECT 1
+
+=== #21 (line 22)
+SELECT similarity('a','a');
+--
+ERROR 42883 function similarity(unknown, unknown) does not exist [position 8]
+
+=== #22 (line 23)
+SELECT xs.similarity('a','a');
+--
+columns: similarity (float4 700)
+row: 1
+tag: SELECT 1
+
+=== #23 (line 24)
+SELECT public.similarity('a','a');
+--
+ERROR 42883 function public.similarity(unknown, unknown) does not exist [position 8]
+
+=== #24 (line 25)
+SELECT 'a'::citext;
+--
+ERROR 42704 type "citext" does not exist [position 13]
+
+=== #25 (line 26)
+SELECT pg_typeof('a'::xs.citext);
+--
+columns: pg_typeof (? 2206)
+row: xs.citext
+tag: SELECT 1
+
+=== #26 (line 27)
+SELECT xs.akeys(xs.hstore('a','b'));
+--
+columns: akeys (? 1009)
+row: {a}
+tag: SELECT 1
+
+=== #27 (line 28)
+SELECT avals('a=>1');
+--
+ERROR 42883 function avals(unknown) does not exist [position 8]
+
+=== #28 (line 29)
+SELECT * FROM xs.each('a=>1');
+--
+columns: key (text 25) | value (text 25)
+row: a | 1
+tag: SELECT 1
+
+=== #29 (line 30)
+SELECT xs.skeys('a=>1'::xs.hstore);
+--
+columns: skeys (text 25)
+row: a
+tag: SELECT 1
+
+=== #30 (line 31)
+SELECT 'a=>1'::xs.hstore OPERATOR(xs.->) 'a';
+--
+columns: ?column? (text 25)
+row: 1
+tag: SELECT 1
+
+=== #31 (line 32)
+SELECT 'abc' OPERATOR(xs.%) 'abc';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #32 (line 33)
+SELECT 'xs.citext'::regtype;
+--
+columns: regtype (? 2206)
+row: xs.citext
+tag: SELECT 1
+
+=== #33 (line 34)
+SELECT oid::regprocedure::text FROM pg_proc WHERE proname = 'similarity';
+--
+columns: oid (text 25)
+row: xs.similarity(text,text)
+tag: SELECT 1
+
+=== #34 (line 35)
+SELECT pg_get_functiondef('xs.similarity(text,text)'::regprocedure);
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION xs.similarity(text, text)\n RETURNS real\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pg_trgm', $function$similarity$function$\n"
+tag: SELECT 1
+
+=== #35 (line 36)
+SET search_path = public, xs;
+--
+tag: SET
+
+=== #36 (line 37)
+SELECT similarity('a','a'), akeys('a=>1'), 'A'::citext = 'a'::citext;
+--
+columns: similarity (float4 700) | akeys (? 1009) | ?column? (bool 16)
+row: 1 | {a} | t
+tag: SELECT 1
+
+=== #37 (line 38)
+SELECT 'xs.citext'::regtype, 'abc' % 'abc';
+--
+columns: regtype (? 2206) | ?column? (bool 16)
+row: citext | t
+tag: SELECT 1
+
+=== #38 (line 39)
+SELECT oid::regprocedure::text FROM pg_proc WHERE proname = 'similarity';
+--
+columns: oid (text 25)
+row: similarity(text,text)
+tag: SELECT 1
+
+=== #39 (line 40)
+CREATE TABLE public.xs_t (a citext DEFAULT 'q' PRIMARY KEY, h hstore DEFAULT hstore('k','v'), t text CHECK (similarity(t, t) > 0.5));
+--
+tag: CREATE TABLE
+
+=== #40 (line 41)
+CREATE INDEX xs_t_t ON public.xs_t USING gin (t gin_trgm_ops);
+--
+tag: CREATE INDEX
+
+=== #41 (line 42)
+CREATE VIEW public.xs_v AS SELECT a, similarity(t, 'x') AS s, akeys(h) AS k FROM public.xs_t;
+--
+tag: CREATE VIEW
+
+=== #42 (line 43)
+RESET search_path;
+--
+tag: RESET
+
+=== #43 (line 44)
+INSERT INTO xs_t (t) VALUES ('hello');
+--
+tag: INSERT 0 1
+
+=== #44 (line 45)
+SELECT a::text, s, k FROM xs_v;
+--
+columns: a (text 25) | s (float4 700) | k (? 1009)
+row: q | 0 | {k}
+tag: SELECT 1
+
+=== #45 (line 46)
+SELECT a::text, h::text FROM xs_t;
+--
+columns: a (text 25) | h (text 25)
+row: q | "\"k\"=>\"v\""
+tag: SELECT 1
+
+=== #46 (line 47)
+CREATE INDEX xs_t_u ON xs_t USING gin (t gin_trgm_ops);
+--
+ERROR 42704 operator class "gin_trgm_ops" does not exist for access method "gin"
+
+=== #47 (line 48)
+CREATE INDEX xs_t_u ON xs_t USING gin (t xs.gin_trgm_ops);
+--
+tag: CREATE INDEX
+
+=== #48 (line 49)
+DROP INDEX xs_t_u;
+--
+tag: DROP INDEX
+
+=== #49 (line 50)
+SET search_path = '';
+--
+tag: SET
+
+=== #50 (line 51)
+INSERT INTO public.xs_t (a, t) VALUES ('r', 'there');
+--
+tag: INSERT 0 1
+
+=== #51 (line 52)
+SELECT a::text, k FROM public.xs_v ORDER BY 1;
+--
+columns: a (text 25) | k (? 1009)
+row: q | {k}
+row: r | {k}
+tag: SELECT 2
+
+=== #52 (line 53)
+RESET search_path;
+--
+tag: RESET
+
+=== #53 (line 54)
+DROP SCHEMA xs;
+--
+ERROR 2BP01 cannot drop schema xs because other objects depend on it
+
+=== #54 (line 55)
+ALTER EXTENSION nosuch SET SCHEMA ys;
+--
+ERROR 42704 extension "nosuch" does not exist
+
+=== #55 (line 56)
+ALTER EXTENSION citext SET SCHEMA nosuch;
+--
+ERROR 3F000 schema "nosuch" does not exist
+
+=== #56 (line 57)
+ALTER EXTENSION citext SET SCHEMA xs;
+--
+tag: ALTER EXTENSION
+
+=== #57 (line 58)
+ALTER EXTENSION plpgsql SET SCHEMA ys;
+--
+ERROR 0A000 extension "plpgsql" does not support SET SCHEMA
+
+=== #58 (line 59)
+ALTER EXTENSION citext SET SCHEMA ys;
+--
+tag: ALTER EXTENSION
+
+=== #59 (line 60)
+ALTER EXTENSION hstore SET SCHEMA public;
+--
+tag: ALTER EXTENSION
+
+=== #60 (line 61)
+SELECT e.extname, n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE extname <> 'plpgsql' ORDER BY 1;
+--
+columns: extname (name 19) | nspname (name 19)
+row: citext | ys
+row: hstore | public
+row: pg_trgm | xs
+tag: SELECT 3
+
+=== #61 (line 62)
+SELECT ys.strpos('ab'::ys.citext, 'B');
+--
+columns: strpos (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #62 (line 63)
+SELECT pg_typeof(a) FROM xs_t LIMIT 1;
+--
+columns: pg_typeof (? 2206)
+row: ys.citext
+tag: SELECT 1
+
+=== #63 (line 64)
+SELECT akeys('a=>1'::hstore);
+--
+columns: akeys (? 1009)
+row: {a}
+tag: SELECT 1
+
+=== #64 (line 65)
+INSERT INTO xs_t (t) VALUES ('again') ON CONFLICT DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #65 (line 66)
+SELECT a::text, k FROM xs_v ORDER BY 1;
+--
+columns: a (text 25) | k (? 1009)
+row: q | {k}
+row: r | {k}
+tag: SELECT 2
+
+=== #66 (line 67)
+ALTER EXTENSION citext UPDATE;
+--
+notice: NOTICE 00000 version "1.6" of extension "citext" is already installed
+tag: ALTER EXTENSION
+
+=== #67 (line 68)
+ALTER EXTENSION citext UPDATE TO '1.6';
+--
+notice: NOTICE 00000 version "1.6" of extension "citext" is already installed
+tag: ALTER EXTENSION
+
+=== #68 (line 69)
+ALTER EXTENSION citext UPDATE TO '9.9';
+--
+ERROR 22023 extension "citext" has no update path from version "1.6" to version "9.9"
+
+=== #69 (line 70)
+ALTER EXTENSION nosuch UPDATE;
+--
+ERROR 42704 extension "nosuch" does not exist
+
+=== #70 (line 72)
+CREATE ROLE xs_user;
+--
+tag: CREATE ROLE
+
+=== #71 (line 73)
+DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO xs_user', current_database()); END $$;
+--
+tag: DO
+
+=== #72 (line 74)
+SET ROLE xs_user;
+--
+tag: SET
+
+=== #73 (line 75)
+SELECT xs.similarity('a','a');
+--
+ERROR 42501 permission denied for schema xs [position 8]
+
+=== #74 (line 76)
+CREATE EXTENSION unaccent SCHEMA xs;
+--
+tag: CREATE EXTENSION
+
+=== #75 (line 77)
+ALTER EXTENSION citext SET SCHEMA public;
+--
+ERROR 42501 permission denied for schema public
+
+=== #76 (line 78)
+ALTER EXTENSION citext SET SCHEMA xs;
+--
+ERROR 42501 permission denied for schema xs
+
+=== #77 (line 79)
+ALTER EXTENSION citext UPDATE;
+--
+ERROR 42501 must be owner of extension citext
+
+=== #78 (line 80)
+RESET ROLE;
+--
+tag: RESET
+
+=== #79 (line 82)
+CREATE EXTENSION tablefunc SCHEMA xs;
+--
+tag: CREATE EXTENSION
+
+=== #80 (line 83)
+SELECT crosstab2('select 1::text,2,3::text');
+--
+ERROR 42883 function crosstab2(unknown) does not exist [position 8]
+
+=== #81 (line 84)
+SELECT * FROM crosstab2('select 1::text,2,3::text');
+--
+ERROR 42883 function crosstab2(unknown) does not exist [position 15]
+
+=== #82 (line 85)
+SELECT * FROM xs.crosstab2('select 1::text,2,3::text');
+--
+columns: row_name (text 25) | category_1 (text 25) | category_2 (text 25)
+row: 1 | 3 | NULL
+tag: SELECT 1
+
+=== #83 (line 86)
+SELECT pg_typeof(x) FROM xs.crosstab2('select 1::text,2,3::text') x;
+--
+columns: pg_typeof (? 2206)
+row: xs.tablefunc_crosstab_2
+tag: SELECT 1
+
+=== #84 (line 87)
+SELECT xs.normal_rand(1, 5, 0);
+--
+columns: normal_rand (float8 701)
+row: 5
+tag: SELECT 1
+
+=== #85 (line 88)
+SELECT * FROM xs.crosstab('select 1::text,2,3::text') AS t(r text, a text);
+--
+columns: r (text 25) | a (text 25)
+row: 1 | 3
+tag: SELECT 1
+
+=== #86 (line 89)
+CREATE VIEW xs_cv AS SELECT * FROM xs.crosstab2('select 1::text,2,3::text');
+--
+tag: CREATE VIEW
+
+=== #87 (line 90)
+SELECT pg_get_viewdef('xs_cv');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT row_name,\n    category_1,\n    category_2\n   FROM xs.crosstab2('select 1::text,2,3::text'::text) crosstab2(row_name, category_1, category_2);"
+tag: SELECT 1
+
+=== #88 (line 91)
+CREATE TABLE ys.tablefunc_crosstab_2 (a int);
+--
+tag: CREATE TABLE
+
+=== #89 (line 92)
+ALTER EXTENSION tablefunc SET SCHEMA ys;
+--
+ERROR 42710 type "tablefunc_crosstab_2" already exists in schema "ys"
+
+=== #90 (line 93)
+DROP TABLE ys.tablefunc_crosstab_2;
+--
+tag: DROP TABLE
+
+=== #91 (line 94)
+ALTER EXTENSION tablefunc SET SCHEMA ys;
+--
+tag: ALTER EXTENSION
+
+=== #92 (line 95)
+SELECT * FROM xs_cv;
+--
+columns: row_name (text 25) | category_1 (text 25) | category_2 (text 25)
+row: 1 | 3 | NULL
+tag: SELECT 1
+
+=== #93 (line 96)
+SELECT * FROM ys.crosstab2('select 1::text,2,3::text');
+--
+columns: row_name (text 25) | category_1 (text 25) | category_2 (text 25)
+row: 1 | 3 | NULL
+tag: SELECT 1
+
+=== #94 (line 97)
+DROP VIEW xs_cv;
+--
+tag: DROP VIEW
+
+=== #95 (line 98)
+DROP SCHEMA ys;
+--
+ERROR 2BP01 cannot drop schema ys because other objects depend on it
+
+=== #96 (line 99)
+DROP SCHEMA ys CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA
+
+=== #97 (line 100)
+SELECT e.extname, n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace ORDER BY 1;
+--
+columns: extname (name 19) | nspname (name 19)
+row: hstore | public
+row: pg_trgm | xs
+row: plpgsql | pg_catalog
+row: unaccent | xs
+tag: SELECT 4
+
+=== #98 (line 101)
+SELECT column_name FROM information_schema.columns WHERE table_name = 'xs_t' ORDER BY 1;
+--
+columns: column_name (name 19)
+row: h
+row: t
+tag: SELECT 2
+
+=== #99 (line 102)
+DROP VIEW IF EXISTS xs_v;
+--
+notice: NOTICE 00000 view "xs_v" does not exist, skipping
+tag: DROP VIEW
+
+=== #100 (line 103)
+DROP TABLE xs_t;
+--
+tag: DROP TABLE
+
+=== #101 (line 104)
+DROP EXTENSION IF EXISTS hstore, pg_trgm CASCADE;
+--
+tag: DROP EXTENSION
+
+=== #102 (line 105)
+DROP SCHEMA xs CASCADE;
+--
+notice: NOTICE 00000 drop cascades to extension unaccent
+tag: DROP SCHEMA
+
+=== #103 (line 106)
+DO $$ BEGIN EXECUTE format('REVOKE CREATE ON DATABASE %I FROM xs_user', current_database()); END $$;
+--
+tag: DO
+
+=== #104 (line 107)
+DROP ROLE xs_user;
+--
+tag: DROP ROLE
+
+=== #105 (line 109)
+CREATE SCHEMA xs;
+--
+tag: CREATE SCHEMA
+
+=== #106 (line 110)
+CREATE SCHEMA ys;
+--
+tag: CREATE SCHEMA
+
+=== #107 (line 111)
+CREATE EXTENSION hstore SCHEMA xs;
+--
+tag: CREATE EXTENSION
+
+=== #108 (line 112)
+CREATE EXTENSION citext SCHEMA xs;
+--
+tag: CREATE EXTENSION
+
+=== #109 (line 113)
+CREATE EXTENSION pg_trgm SCHEMA xs;
+--
+tag: CREATE EXTENSION
+
+=== #110 (line 114)
+CREATE EXTENSION tablefunc SCHEMA xs;
+--
+tag: CREATE EXTENSION
+
+=== #111 (line 115)
+SELECT n.nspname, count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE proname ~ '^(crosstab|connectby|normal_rand)' GROUP BY 1;
+--
+columns: nspname (name 19) | count (int8 20)
+row: xs | 11
+tag: SELECT 1
+
+=== #112 (line 116)
+CREATE TABLE xs_w (id int, h xs.hstore DEFAULT xs.hstore('a','d'), c xs.citext DEFAULT 'q'::xs.citext, t text,
+  CHECK (h OPERATOR(xs.?) 'a'), CHECK (c OPERATOR(xs.<>) 'zz'::xs.citext), CHECK (xs.similarity(t, t) >= 0));
+--
+tag: CREATE TABLE
+
+=== #113 (line 118)
+CREATE INDEX xs_w_e ON xs_w ((h OPERATOR(xs.->) 'a'));
+--
+tag: CREATE INDEX
+
+=== #114 (line 119)
+CREATE INDEX xs_w_g ON xs_w USING gin (t xs.gin_trgm_ops);
+--
+tag: CREATE INDEX
+
+=== #115 (line 120)
+CREATE FUNCTION xs_tg() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE 'fired %', NEW.id; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #116 (line 121)
+CREATE TRIGGER tg BEFORE INSERT ON xs_w FOR EACH ROW WHEN (NEW.c OPERATOR(xs.=) 'abc'::xs.citext) EXECUTE FUNCTION xs_tg();
+--
+tag: CREATE TRIGGER
+
+=== #117 (line 122)
+CREATE FUNCTION xs_f(h xs.hstore) RETURNS text LANGUAGE sql BEGIN ATOMIC SELECT (h OPERATOR(xs.->) 'a') || xs.akeys(h)::text; END;
+--
+tag: CREATE FUNCTION
+
+=== #118 (line 123)
+ALTER TABLE xs_w ENABLE ROW LEVEL SECURITY;
+--
+tag: ALTER TABLE
+
+=== #119 (line 124)
+CREATE POLICY xs_p ON xs_w USING (c OPERATOR(xs.<>) 'hidden'::xs.citext AND h OPERATOR(xs.?) 'a');
+--
+tag: CREATE POLICY
+
+=== #120 (line 125)
+INSERT INTO xs_w (id, h, c, t) VALUES (1, 'a=>1', 'AbC', 'hello');
+--
+notice: NOTICE 00000 fired 1
+tag: INSERT 0 1
+
+=== #121 (line 126)
+CREATE VIEW xs_w2 AS SELECT h OPERATOR(xs.->) 'a' AS x, c OPERATOR(xs.=) 'abc' AS y, c OPERATOR(xs.~) 'a' AS z, xs.akeys(h) AS k, 'N'::xs.citext AS n FROM xs_w;
+--
+tag: CREATE VIEW
+
+=== #122 (line 127)
+SELECT c OPERATOR(xs.=) 'abc', c OPERATOR(xs.<>) 'abc', c OPERATOR(xs.<) 'b', c OPERATOR(xs.<=) 'abc', c OPERATOR(xs.>) 'a', c OPERATOR(xs.>=) 'abd' FROM xs_w;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | t | t | f
+tag: SELECT 1
+
+=== #123 (line 128)
+SELECT c OPERATOR(xs.~) '^a', c OPERATOR(xs.~*) '^a', c OPERATOR(xs.!~) '^a', c OPERATOR(xs.!~*) '^a' FROM xs_w;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f | f
+tag: SELECT 1
+
+=== #124 (line 129)
+SELECT c OPERATOR(xs.~~) 'a%', c OPERATOR(xs.~~*) 'a%', c OPERATOR(xs.!~~) 'a%', c OPERATOR(xs.!~~*) 'a%' FROM xs_w;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f | f
+tag: SELECT 1
+
+=== #125 (line 130)
+SELECT c OPERATOR(xs.=) ANY (ARRAY['abc','d']::xs.citext[]), h OPERATOR(xs.=) h, h OPERATOR(xs.<>) h FROM xs_w;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f
+tag: SELECT 1
+
+=== #126 (line 131)
+SELECT c OPERATOR(xs.=) 'abc'::text FROM xs_w;
+--
+ERROR 42883 operator does not exist: xs.citext xs.= text [position 10]
+
+=== #127 (line 132)
+SELECT 'a'::text OPERATOR(xs.=) 'a'::text;
+--
+ERROR 42883 operator does not exist: text xs.= text [position 18]
+
+=== #128 (line 133)
+SELECT pg_get_viewdef('xs_w2');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT (h OPERATOR(xs.->) 'a'::text) AS x,\n    (c OPERATOR(xs.=) 'abc'::xs.citext) AS y,\n    (c OPERATOR(xs.~) 'a'::xs.citext) AS z,\n    xs.akeys(h) AS k,\n    'N'::xs.citext AS n\n   FROM xs_w;"
+tag: SELECT 1
+
+=== #129 (line 134)
+ALTER EXTENSION hstore SET SCHEMA ys;
+--
+tag: ALTER EXTENSION
+
+=== #130 (line 135)
+ALTER EXTENSION citext SET SCHEMA ys;
+--
+tag: ALTER EXTENSION
+
+=== #131 (line 136)
+ALTER EXTENSION pg_trgm SET SCHEMA ys;
+--
+tag: ALTER EXTENSION
+
+=== #132 (line 137)
+ALTER EXTENSION tablefunc SET SCHEMA ys;
+--
+tag: ALTER EXTENSION
+
+=== #133 (line 138)
+SELECT n.nspname, count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE proname ~ '^(crosstab|connectby|normal_rand)' GROUP BY 1;
+--
+columns: nspname (name 19) | count (int8 20)
+row: ys | 11
+tag: SELECT 1
+
+=== #134 (line 139)
+SELECT x, y, z, k, n::text FROM xs_w2;
+--
+columns: x (text 25) | y (bool 16) | z (bool 16) | k (? 1009) | n (text 25)
+row: 1 | t | t | {a} | N
+tag: SELECT 1
+
+=== #135 (line 140)
+SELECT pg_get_viewdef('xs_w2');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT (h OPERATOR(ys.->) 'a'::text) AS x,\n    (c OPERATOR(ys.=) 'abc'::ys.citext) AS y,\n    (c OPERATOR(ys.~) 'a'::ys.citext) AS z,\n    ys.akeys(h) AS k,\n    'N'::ys.citext AS n\n   FROM xs_w;"
+tag: SELECT 1
+
+=== #136 (line 141)
+SET search_path = public, ys;
+--
+tag: SET
+
+=== #137 (line 142)
+SELECT pg_get_viewdef('xs_w2');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT (h -> 'a'::text) AS x,\n    (c = 'abc'::citext) AS y,\n    (c ~ 'a'::citext) AS z,\n    akeys(h) AS k,\n    'N'::citext AS n\n   FROM xs_w;"
+tag: SELECT 1
+
+=== #138 (line 143)
+SET search_path = '';
+--
+tag: SET
+
+=== #139 (line 144)
+SELECT pg_get_viewdef('public.xs_w2');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT (h OPERATOR(ys.->) 'a'::text) AS x,\n    (c OPERATOR(ys.=) 'abc'::ys.citext) AS y,\n    (c OPERATOR(ys.~) 'a'::ys.citext) AS z,\n    ys.akeys(h) AS k,\n    'N'::ys.citext AS n\n   FROM public.xs_w;"
+tag: SELECT 1
+
+=== #140 (line 145)
+RESET search_path;
+--
+tag: RESET
+
+=== #141 (line 146)
+INSERT INTO xs_w (id) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #142 (line 147)
+INSERT INTO xs_w (id, h, c, t) VALUES (3, 'b=>1', 'x', 'y');
+--
+ERROR 23514 new row for relation "xs_w" violates check constraint "xs_w_h_check"
+
+=== #143 (line 148)
+INSERT INTO xs_w (id, h, c, t) VALUES (4, 'a=>4', 'ABC', 'y');
+--
+notice: NOTICE 00000 fired 4
+tag: INSERT 0 1
+
+=== #144 (line 149)
+INSERT INTO xs_w (id, c) VALUES (5, 'zz');
+--
+ERROR 23514 new row for relation "xs_w" violates check constraint "xs_w_c_check"
+
+=== #145 (line 150)
+UPDATE xs_w SET t = 'z' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #146 (line 151)
+REINDEX TABLE xs_w;
+--
+tag: REINDEX
+
+=== #147 (line 152)
+SELECT id, h::text, c::text FROM xs_w ORDER BY 1;
+--
+columns: id (int4 23) | h (text 25) | c (text 25)
+row: 1 | "\"a\"=>\"1\"" | AbC
+row: 2 | "\"a\"=>\"d\"" | q
+row: 4 | "\"a\"=>\"4\"" | ABC
+tag: SELECT 3
+
+=== #148 (line 153)
+SELECT xs_f('a=>1'::ys.hstore);
+--
+columns: xs_f (text 25)
+row: 1{a}
+tag: SELECT 1
+
+=== #149 (line 154)
+CREATE ROLE xs_reader;
+--
+tag: CREATE ROLE
+
+=== #150 (line 155)
+GRANT SELECT ON xs_w TO xs_reader;
+--
+tag: GRANT
+
+=== #151 (line 156)
+GRANT USAGE ON SCHEMA ys TO xs_reader;
+--
+tag: GRANT
+
+=== #152 (line 157)
+SET ROLE xs_reader;
+--
+tag: SET
+
+=== #153 (line 158)
+SELECT id FROM xs_w ORDER BY 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 4
+tag: SELECT 3
+
+=== #154 (line 159)
+RESET ROLE;
+--
+tag: RESET
+
+=== #155 (line 160)
+DROP SCHEMA ys CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 12 other objects
+tag: DROP SCHEMA
+
+=== #156 (line 161)
+SELECT column_name FROM information_schema.columns WHERE table_name = 'xs_w' ORDER BY 1;
+--
+columns: column_name (name 19)
+row: id
+row: t
+tag: SELECT 2
+
+=== #157 (line 162)
+SELECT to_regclass('xs_w2');
+--
+columns: to_regclass (? 2205)
+row: NULL
+tag: SELECT 1
+
+=== #158 (line 163)
+DROP TABLE xs_w CASCADE;
+--
+tag: DROP TABLE
+
+=== #159 (line 164)
+DROP FUNCTION IF EXISTS xs_tg();
+--
+tag: DROP FUNCTION
+
+=== #160 (line 165)
+DROP SCHEMA xs CASCADE;
+--
+tag: DROP SCHEMA
+
+=== #161 (line 166)
+DROP ROLE xs_reader;
+--
+tag: DROP ROLE
+
+=== #162 (line 168)
+CREATE SCHEMA xs;
+--
+tag: CREATE SCHEMA
+
+=== #163 (line 169)
+CREATE EXTENSION hstore SCHEMA xs;
+--
+tag: CREATE EXTENSION
+
+=== #164 (line 170)
+CREATE TABLE xs_o (id int, h xs.hstore);
+--
+tag: CREATE TABLE
+
+=== #165 (line 171)
+CREATE VIEW xs_ov AS SELECT h OPERATOR(xs.->) 'a' AS x FROM xs_o;
+--
+tag: CREATE VIEW
+
+=== #166 (line 172)
+DROP SCHEMA xs;
+--
+ERROR 2BP01 cannot drop schema xs because other objects depend on it
+
+=== #167 (line 173)
+DROP SCHEMA xs CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA
+
+=== #168 (line 174)
+SELECT to_regclass('xs_ov');
+--
+columns: to_regclass (? 2205)
+row: NULL
+tag: SELECT 1
+
+=== #169 (line 175)
+DROP TABLE xs_o;
+--
+tag: DROP TABLE

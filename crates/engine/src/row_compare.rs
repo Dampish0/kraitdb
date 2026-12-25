@@ -162,6 +162,17 @@ impl Binder<'_> {
         Ok(Bound::new(Kind::Call(format!("#attr{}", n), vec![row]), ty, at))
     }
 
+    /// One subscript of a jsonb value: an integer or a text.
+    pub(super) fn json_key(&mut self, b: Bound) -> Res<Bound> {
+        let (from, pos) = (b.ty, b.pos);
+        let to = if from == Type::Int4 || bind::implicit_cast(from, Type::Int4) { Type::Int4 } else { Type::Text };
+        if from != Type::Unknown && from != to && !bind::implicit_cast(from, to) {
+            return Err(SqlError::at(codes::DATATYPE_MISMATCH, format!("subscript type {} is not supported", from.name()), pos)
+                .with_hint("jsonb subscript must be coercible to either integer or text.".to_string()));
+        }
+        self.coerce_implicit(b, to)
+    }
+
     /// A subscript of a jsonb value, `#get...`, or an assignment through one,
     /// `#set...`. Integers index arrays and text names keys.
     pub(super) fn json_subscript(&mut self, name: &str, args: Vec<Bound>, at: usize) -> Res<Bound> {
@@ -196,15 +207,7 @@ impl Binder<'_> {
                     }
                 }
             } else {
-                let to = if from != Type::Int4 && bind::implicit_cast(from, Type::Int4) { Type::Int4 }
-                    else if from == Type::Int4 { Type::Int4 } else { Type::Text };
-                let known = from == Type::Unknown || from == to || bind::implicit_cast(from, to);
-                if !known {
-                    let mut e = mismatch(format!("subscript type {} is not supported", from.name()), pos);
-                    e = e.with_hint("jsonb subscript must be coercible to either integer or text.".to_string());
-                    return Err(e);
-                }
-                out.push(self.coerce_implicit(b, to)?);
+                out.push(self.json_key(b)?);
             }
         }
         Ok(Bound::new(Kind::Call(format!("#ext{}j{}", name.get(..4).unwrap_or(""), name.get(4..).unwrap_or("")), out), Type::Jsonb, at))

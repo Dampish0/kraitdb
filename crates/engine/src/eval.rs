@@ -12,7 +12,7 @@ fn overflow() -> SqlError {
     SqlError::new(codes::NUMERIC_VALUE_OUT_OF_RANGE, String::from("value out of range: overflow"))
 }
 
-fn as_bool(value: &Value) -> Option<bool> {
+pub(crate) fn as_bool(value: &Value) -> Option<bool> {
     match value {
         Value::Bool(b) => Some(*b),
         _ => None,
@@ -49,7 +49,10 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         }
         Kind::TypeOf(arg) => {
             eval(engine,arg,row,aggregates)?;
-            Ok(Value::Text(match arg.wire().or_else(|| crate::builtin::wire(arg).map(|w| w.0).filter(|&o| crate::builtin_domains::is_wire(o))) {
+            let seen = arg.wire().or_else(|| crate::builtin::wire(arg).map(|w| w.0)
+                .filter(|&o| crate::builtin_domains::is_wire(o) || crate::vectors::label(o).is_some()));
+            if let Some(name) = seen.and_then(crate::vectors::label) { return Ok(Value::Text(name.to_string())); }
+            Ok(Value::Text(match seen {
                 Some(2206) => "regtype".to_string(), Some(2249) => "record".to_string(),
                 Some(2287) => "record[]".to_string(),
                 Some(oid) if crate::builtin_domains::of_wire(oid).is_some() => crate::builtin_domains::of_wire(oid)
@@ -98,7 +101,8 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 // without a position.
                 let runtime = matches!(name.as_str(), "pg_database_size" | "has_database_privilege" | "set_config" | "current_setting")
                     || name.strip_prefix("cast_").map_or(false,|n| crate::builtin_domains::lookup(n).is_some())
-                    || name.starts_with("pg_event_trigger_") || name.starts_with("brin_");
+                    || name.starts_with("pg_event_trigger_") || name.starts_with("brin_")
+                    || matches!(name.as_str(), "to_regtype" | "to_regtypemod" | "cast_int2vector" | "cast_oidvector");
                 return crate::builtin::apply(engine.engine,name,&values).map_err(|e| if runtime { e } else { e.or_at(b.pos) }).and_then(types::sized);
             }
             crate::scalar::apply(engine.engine,name,&values,b.ty).and_then(types::sized)
@@ -271,21 +275,8 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
             let v = as_bool(&eval(engine, operand, row, aggregates)?);
             Ok(Value::Bool((v == *value) != *negated))
         }
-        Kind::InList { tests, negated } => {
-            let mut saw_null = false;
-            for test in tests {
-                match as_bool(&eval(engine, test, row, aggregates)?) {
-                    Some(true) => return Ok(Value::Bool(!*negated)),
-                    Some(false) => {}
-                    None => saw_null = true,
-                }
-            }
-            if saw_null {
-                Ok(Value::Null)
-            } else {
-                Ok(Value::Bool(*negated))
-            }
-        }
+        Kind::InList { tests, negated, known } =>
+            Ok(crate::in_list::evaluate(engine, tests, *known, row, aggregates)?.map_or(Value::Null, |found| Value::Bool(found != *negated))),
         Kind::Like { operand, pattern, escape, negated, case_insensitive } => {
             let v = eval(engine, operand, row, aggregates)?;
             let p = eval(engine, pattern, row, aggregates)?;

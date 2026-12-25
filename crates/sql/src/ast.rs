@@ -36,7 +36,9 @@ pub enum Statement {
     /// The tables, each with whether it was written with `ONLY`; mode; `NOWAIT`.
     LockTable(Vec<(QualifiedName,bool)>,u8,bool),
     Owner(QualifiedName, bool, String),
-    CreateSchema(String, bool, Option<String>),
+    /// The name, or nothing for that of the owner; `IF NOT EXISTS`; the owner;
+    /// what to make in it, in the order in which it is made.
+    CreateSchema(String, bool, Option<String>, Vec<Statement>),
     DropSchema(Vec<String>, bool, bool),
     RenameSchema(String, String),
     /// `COMMENT ON`, as written.
@@ -66,7 +68,9 @@ pub enum Statement {
     Sequence { name: QualifiedName, alter: bool, missing_ok: bool, options: SequenceOptions },
     DropSequence(DropTable),
     /// `CREATE EXTENSION` (`create`) or `DROP EXTENSION`; schema is the SCHEMA clause.
-    Extension { create: bool, names: Vec<String>, skip: bool, schema: Option<String>, cascade: bool },
+    Extension { create: bool, names: Vec<String>, skip: bool, schema: Option<String>, cascade: bool,
+        /// ALTER EXTENSION: with `schema`, SET SCHEMA; without it, UPDATE, to `version` if given.
+        alter: bool, version: Option<String> },
     Maintenance { vacuum: bool, table: Option<QualifiedName>, spec: Box<Maintain> },
     Prepare(String, Vec<TypeName>, Box<Statement>),
     Execute(String, Vec<Expr>),
@@ -226,6 +230,8 @@ pub enum Alter {
     Inherit(QualifiedName),
     /// `NO INHERIT p`.
     NoInherit(QualifiedName),
+    /// `OF type`, or `NOT OF` as `None`.
+    Of(Option<QualifiedName>),
 }
 
 /// `REPLICA IDENTITY`.
@@ -288,10 +294,15 @@ pub enum TypeAction {
     /// `RENAME TO`, and whether it's said of a domain.
     Rename(String,bool),
     SetSchema(String,bool),
-    AddAttribute(String,TypeName),
-    DropAttribute(String,bool),
-    AlterAttribute(String,TypeName),
-    RenameAttribute(String,String),
+    /// Each attribute action ends with whether it says CASCADE.
+    AddAttribute(String,TypeName,bool),
+    /// The flags are IF EXISTS and CASCADE.
+    DropAttribute(String,bool,bool),
+    AlterAttribute(String,TypeName,bool),
+    RenameAttribute(String,String,bool),
+    /// Several of ADD, DROP and ALTER ATTRIBUTE in one statement, in the order that PostgreSQL
+    /// does them.
+    Attributes(Vec<TypeAction>),
 }
 
 /// The attributes of `CREATE TYPE ... AS RANGE`, as written.
@@ -466,6 +477,8 @@ pub struct CreateTable {
     pub partition: Option<Box<PartitionBy>>,
     /// `INHERITS (...)`, in written order.
     pub inherits: Vec<QualifiedName>,
+    /// `OF type`: the columns then have no types.
+    pub of_type: Option<QualifiedName>,
     /// `PARTITION OF`: the columns then have no types.
     pub parent: Option<Box<(QualifiedName, PartitionBound)>>,
 }
@@ -493,6 +506,8 @@ pub struct Access {
     pub method: String,
     /// Operator class per key column, if written.
     pub opclasses: Vec<Option<String>>,
+    /// The schema each was written with, which only an extension's needs.
+    pub class_schemas: Vec<Option<String>>,
     /// The `(name = value, ...)` after each written operator class.
     pub parameters: Vec<Vec<(String, String)>>,
     /// Exclusion operator per key column (empty for CREATE INDEX).

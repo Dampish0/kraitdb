@@ -11,6 +11,8 @@ pub(super) struct Settings {
     /// `WITH (...)`, in the order PostgreSQL keeps.
     pub options: Vec<(String,String)>,
     pub replica: Replica,
+    /// Foreign keys that `DISABLE TRIGGER ALL` turned off here.
+    pub silent: key_triggers::Silent,
 }
 
 /// The index of `Index` is the one marked in its `Extra`, if it still exists.

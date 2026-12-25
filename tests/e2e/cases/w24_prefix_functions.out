@@ -1,0 +1,142 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA w24_pre;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+SET search_path TO w24_pre;
+--
+tag: SET
+
+=== #3 (line 3)
+SELECT int4not(5), int8not(5), int2not(5::int2);
+--
+columns: int4not (int4 23) | int8not (int8 20) | int2not (int2 21)
+row: -6 | -6 | -6
+tag: SELECT 1
+
+=== #4 (line 4)
+SELECT int4abs(-5), int8abs(-6), int2abs((-7)::int2), float8abs(-1.5), numeric_abs(-2.50);
+--
+columns: int4abs (int4 23) | int8abs (int8 20) | int2abs (int2 21) | float8abs (float8 701) | numeric_abs (numeric 1700)
+row: 5 | 6 | 7 | 1.5 | 2.50
+tag: SELECT 1
+
+=== #5 (line 5)
+SELECT int4um(5), int8um(5), numeric_uminus(1.5), float4um(2.5), interval_um('1 day');
+--
+columns: int4um (int4 23) | int8um (int8 20) | numeric_uminus (numeric 1700) | float4um (float4 700) | interval_um (? 1186)
+row: -5 | -5 | -1.5 | -2.5 | -1 days
+tag: SELECT 1
+
+=== #6 (line 6)
+SELECT int4up(5), int8up(5), numeric_uplus(1.5), int4up(5::int2);
+--
+columns: int4up (int4 23) | int8up (int8 20) | numeric_uplus (numeric 1700) | int4up (int4 23)
+row: 5 | 5 | 1.5 | 5
+tag: SELECT 1
+
+=== #7 (line 7)
+SELECT dsqrt(16), dcbrt(27), dsqrt(4::int4);
+--
+columns: dsqrt (float8 701) | dcbrt (float8 701) | dsqrt (float8 701)
+row: 4 | 3 | 2
+tag: SELECT 1
+
+=== #8 (line 8)
+SELECT int4not('5'), int8not(3::int4);
+--
+columns: int4not (int4 23) | int8not (int8 20)
+row: -6 | -4
+tag: SELECT 1
+
+=== #9 (line 9)
+SELECT inetnot('1.2.3.4'), macaddr_not('08:00:2b:01:02:03'), bitnot(B'101'), macaddr8_not('08:00:2b:01:02:03:04:05');
+--
+columns: inetnot (? 869) | macaddr_not (? 829) | bitnot (? 1560) | macaddr8_not (? 774)
+row: 254.253.252.251 | f7:ff:d4:fe:fd:fc | 010 | f7:ff:d4:fe:fd:fc:fb:fa
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT tsquery_not('a & b'::tsquery)::text;
+--
+columns: tsquery_not (text 25)
+row: !( 'a' & 'b' )
+tag: SELECT 1
+
+=== #11 (line 11)
+SELECT pg_catalog.int4abs(-1);
+--
+columns: int4abs (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #12 (line 12)
+SELECT int4not(true);
+--
+ERROR 42883 function int4not(boolean) does not exist [position 8]
+
+=== #13 (line 13)
+SELECT int4not(5::int8);
+--
+ERROR 42883 function int4not(bigint) does not exist [position 8]
+
+=== #14 (line 14)
+SELECT int4not(1, 2);
+--
+ERROR 42883 function int4not(integer, integer) does not exist [position 8]
+
+=== #15 (line 15)
+CREATE OPERATOR !!! (FUNCTION = int4not, RIGHTARG = int4);
+--
+tag: CREATE OPERATOR
+
+=== #16 (line 16)
+CREATE OPERATOR @+@ (FUNCTION = int4abs, RIGHTARG = int4);
+--
+tag: CREATE OPERATOR
+
+=== #17 (line 17)
+CREATE OPERATOR ~~! (FUNCTION = dsqrt, RIGHTARG = float8);
+--
+tag: CREATE OPERATOR
+
+=== #18 (line 18)
+SELECT !!! 5, @+@ (-9), ~~! 25;
+--
+columns: ?column? (int4 23) | ?column? (int4 23) | ?column? (float8 701)
+row: -6 | 9 | 5
+tag: SELECT 1
+
+=== #19 (line 19)
+CREATE VIEW v AS SELECT !!! 5 AS a, int4abs(-3) AS b;
+--
+tag: CREATE VIEW
+
+=== #20 (line 20)
+SELECT * FROM v;
+--
+columns: a (int4 23) | b (int4 23)
+row: -6 | 3
+tag: SELECT 1
+
+=== #21 (line 21)
+CREATE FUNCTION int4not(text) RETURNS text LANGUAGE sql AS 'SELECT ''mine''';
+--
+tag: CREATE FUNCTION
+
+=== #22 (line 22)
+SELECT int4not('x'::text);
+--
+columns: int4not (text 25)
+row: mine
+tag: SELECT 1
+
+=== #23 (line 23)
+DROP SCHEMA w24_pre CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP SCHEMA

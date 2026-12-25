@@ -254,6 +254,26 @@ impl Manager {
             .map_or(false,|q| q.held.iter().any(|&(p,h)| p == pid && conflicts(h,*mode))))
     }
 
+    /// Whom `pid` waits for, as pg_blocking_pids says it. Only the first in
+    /// line for a row waits for those that hold it.
+    pub fn blocking(&self,pid:u32) -> Vec<u32> {
+        let state = self.lock();
+        let Some((r,mode,_)) = state.waiting.get(&pid) else { return Vec::new(); };
+        let Some(q) = state.queues.get(r) else { return Vec::new(); };
+        let mut all = q.blockers(pid,*mode);
+        if matches!(r,Resource::Row(..)) {
+            let mut ahead = Vec::new();
+            for &(owner,_) in &q.line {
+                if owner == pid { break; }
+                if all.contains(&owner) { ahead.push(owner); }
+            }
+            if !ahead.is_empty() { all = ahead; }
+        }
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     pub fn mark(&self,pid:u32) -> usize {
         self.lock().history.get(&pid).map_or(0,Vec::len)
     }

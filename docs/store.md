@@ -197,7 +197,8 @@ An active checkpoint retains the last quiescent writeback boundary.
 The dirty table includes first changes since that boundary, even after
 eviction. The active xid and last link allow undo across checkpoints.
 A quiescent checkpoint flushes the pool under the writer lock and syncs
-all live relation files before advancing the boundary. Both set the
+every live relation file written since its last sync before advancing the
+boundary. Both set the
 full-image horizon and release the writer lock for WAL publication.
 Retry on concurrent append. Checkpoint flag bit 0 means the redo boundary
 also covers every undo and CLR reference. After durable control publication

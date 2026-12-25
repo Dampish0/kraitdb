@@ -37,7 +37,7 @@ rattleDB speaks the PostgreSQL wire protocol and SQL dialect, so you can connect
 Download the server and the client from the [latest release](https://github.com/Dampish0/rattledb/releases). Both are static binaries for x86-64 Linux and also run in WSL 2.
 
 ```sh
-base=https://github.com/Dampish0/rattledb/releases/download/v0.1.0-alpha
+base=https://github.com/Dampish0/rattledb/releases/download/v0.2.0-alpha
 curl -fLO "$base/rattled" -fLO "$base/rdb" -fLO "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS
 chmod +x rattled rdb
@@ -112,7 +112,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | **Replication** | [Streaming replication, hot standby, synchronous commit and promotion](docs/replication.md) |
 | **Security** | [SCRAM-SHA-256 and access rules](docs/auth.md), [roles, privileges and row-level security](docs/roles.md), [experimental TLS 1.3](docs/tls.md) |
 | **Full-text search** | [`tsvector` and `tsquery`, the `simple`, `english` and `french` configurations, ranking, headlines and GIN](docs/search.md) |
-| **Extensions** | [`CREATE EXTENSION` for `uuid-ossp`, `pgcrypto`, `citext`, `unaccent`, `fuzzystrmatch`, `pg_trgm`, `btree_gin`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
+| **Extensions** | [`CREATE EXTENSION` for `citext`, `hstore`, `pg_trgm`, `pgcrypto`, `uuid-ossp`, `tablefunc`, `unaccent`, `fuzzystrmatch`, `bloom`, `btree_gin`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
 | **Observability** | [`ANALYZE`, automatic too, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
 
 This table describes `main`. The [release notes](https://github.com/Dampish0/rattledb/releases) list what each release contains.
@@ -124,9 +124,13 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 | Suite | Result on `main` |
 |---|---|
 | [Compatibility corpus](docs/compat.md) | 3,911 of 3,919 statements match |
-| [End-to-end SQL](tests/e2e) | 21,144 of 21,144 statements pass, including documented deviations |
-| Wire protocol | 219 of 219 transcripts pass |
+| [End-to-end SQL](tests/e2e) | 22,866 of 22,866 statements pass, including documented deviations |
+| Wire protocol | 242 of 242 transcripts pass |
 | [Isolation](tests/isolation) | 771 of 771 concurrent schedules match |
+| [SQLAlchemy 2.1.10](docs/compat.md#orm-test-suites) PostgreSQL dialect, SQL, ORM and engine tests | 33,107 of the 33,110 that PostgreSQL passes |
+| [Django 6.1.4](docs/compat.md#orm-test-suites) full test suite | 14,280 of the 14,293 that PostgreSQL passes |
+| [Prisma 7.10.1](docs/compat.md#orm-test-suites) PostgreSQL tests | 1,237 of the 1,338 that PostgreSQL passes |
+| [Rails 8.1.4.1 Active Record](docs/compat.md#orm-test-suites) PostgreSQL tests | 10,137 of the 10,158 that PostgreSQL passes |
 
 The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
 

@@ -16,7 +16,7 @@ Share one pool per directory and one `Arc<Heap>` per live relation.
 | `BufferPool::new(Arc<DataFiles>, frames: usize, Arc<dyn WalFlush>)` | BufferPool |
 | `pool.pin_read(rel, n)`, `pool.pin_write(rel, n)` | ReadGuard, WriteGuard |
 | `guard.page()`, `write_guard.page_mut()` | &Page, &mut Page |
-| `pool.flush_all()`, `pool.discard_relation(rel)` | () |
+| `pool.flush_all()`, `pool.sync_files(&chosen)`, `pool.discard_relation(rel)` | () |
 
 `rel` and `n` are u32. Opening creates missing directories and takes the
 nonblocking exclusive lock on `krait.pid` until the last DataFiles owner drops.
@@ -96,7 +96,10 @@ The image's own LSN and checksum are superseded by redo and write-out.
 `pool.dirty_pages() -> Vec<((u32, u32), u64)>` reports the latest published
 LSN of each dirty frame. Track the earliest required redo position separately.
 `flush_all()` visits each frame once. Call it with no pins held, then
-`sync(rel)` for every changed relation, including ones evicted earlier.
+`pool.sync_files(chosen)`. It syncs every relation that was written since its last
+sync, including pages evicted earlier, eight files at a time. A relation
+opened at startup counts as written, since a killed server may have left
+writes in the system's cache.
 Concurrent edits can redirty a visited page. Dropping the pool does no I/O.
 
 For offline redo, extend through the target block as needed. Decode exactly

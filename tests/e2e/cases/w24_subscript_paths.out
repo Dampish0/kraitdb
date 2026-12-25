@@ -1,0 +1,223 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w24_sub CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA w24_sub;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path TO w24_sub, public;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TYPE c1 AS (j jsonb, h int[], n int);
+--
+tag: CREATE TYPE
+
+=== #5 (line 7)
+CREATE TABLE t(id int, c c1, j jsonb, a c1[]);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+INSERT INTO t VALUES (1, row('{"a":1}', null, 1), '{}', null);
+--
+tag: INSERT 0 1
+
+=== #7 (line 9)
+UPDATE t SET c.j['k'] = '5' WHERE id = 1 RETURNING c::text;
+--
+columns: c (text 25)
+row: "(\"{\"\"a\"\": 1, \"\"k\"\": 5}\",,1)"
+tag: UPDATE 1
+
+=== #8 (line 10)
+UPDATE t SET c.j['k']['z'] = '"s"', c.j['m'] = '2' RETURNING c::text;
+--
+ERROR 22023 cannot replace existing key
+
+=== #9 (line 11)
+UPDATE t SET c.j['n'] = '{}', c.j['n']['z'] = '"s"' RETURNING c::text;
+--
+columns: c (text 25)
+row: "(\"{\"\"a\"\": 1, \"\"k\"\": 5, \"\"n\"\": {\"\"z\"\": \"\"s\"\"}}\",,1)"
+tag: UPDATE 1
+
+=== #10 (line 12)
+UPDATE t SET c.j['k'] = null RETURNING c::text;
+--
+columns: c (text 25)
+row: "(\"{\"\"a\"\": 1, \"\"k\"\": null, \"\"n\"\": {\"\"z\"\": \"\"s\"\"}}\",,1)"
+tag: UPDATE 1
+
+=== #11 (line 13)
+UPDATE t SET a[2].j['x'] = '1' RETURNING a::text;
+--
+columns: a (text 25)
+row: "[2:2]={\"(\\\"{\\\"\\\"x\\\"\\\": 1}\\\",,)\"}"
+tag: UPDATE 1
+
+=== #12 (line 14)
+UPDATE t SET c.j['k'].x = '1';
+--
+ERROR 42804 cannot assign to field "x" of column "j" because its type jsonb is not a composite type [position 14]
+
+=== #13 (line 15)
+UPDATE t SET c.j[1:2] = '1';
+--
+ERROR 42804 jsonb subscript does not support slices [position 20]
+
+=== #14 (line 16)
+UPDATE t SET c.j['k'] = 5;
+--
+ERROR 42804 subscripted assignment to "j" requires type jsonb but expression is of type integer [position 14]
+
+=== #15 (line 17)
+UPDATE t SET c.j['k'] = DEFAULT;
+--
+ERROR 0A000 cannot set a subfield to DEFAULT [position 14]
+
+=== #16 (line 18)
+UPDATE t SET c.j[1.5] = '1';
+--
+ERROR 42804 subscript type numeric is not supported [position 18]
+
+=== #17 (line 19)
+UPDATE t SET c.j[null] = '1';
+--
+ERROR 22004 jsonb subscript in assignment must not be null
+
+=== #18 (line 20)
+INSERT INTO t(id, j['a'], j['b']) VALUES (2,'1','2'), (3,'3','4') RETURNING j;
+--
+columns: j (? 3802)
+row: "{\"a\": 1, \"b\": 2}"
+row: "{\"a\": 3, \"b\": 4}"
+tag: INSERT 0 2
+
+=== #19 (line 21)
+INSERT INTO t(id, j['a'], j['b']) SELECT 4,'1','"x"' RETURNING j;
+--
+columns: j (? 3802)
+row: "{\"a\": 1, \"b\": \"x\"}"
+tag: INSERT 0 1
+
+=== #20 (line 22)
+INSERT INTO t(id, j['a']) SELECT g, to_jsonb(g) FROM generate_series(5,6) g RETURNING j;
+--
+columns: j (? 3802)
+row: "{\"a\": 5}"
+row: "{\"a\": 6}"
+tag: INSERT 0 2
+
+=== #21 (line 23)
+INSERT INTO t(id, c.j['a']) VALUES (7,'1'), (8,'2') RETURNING c::text;
+--
+columns: c (text 25)
+row: "(\"{\"\"a\"\": 1}\",,)"
+row: "(\"{\"\"a\"\": 2}\",,)"
+tag: INSERT 0 2
+
+=== #22 (line 24)
+INSERT INTO t(id, c.j['a'], c.n) SELECT 9, '1', 2 RETURNING c::text;
+--
+columns: c (text 25)
+row: "(\"{\"\"a\"\": 1}\",,2)"
+tag: INSERT 0 1
+
+=== #23 (line 25)
+INSERT INTO t(id, j['a']['b']) VALUES (10,'1'), (11,'2') RETURNING j;
+--
+columns: j (? 3802)
+row: "{\"a\": {\"b\": 1}}"
+row: "{\"a\": {\"b\": 2}}"
+tag: INSERT 0 2
+
+=== #24 (line 26)
+INSERT INTO t(id, j['a']) SELECT 12, 1;
+--
+ERROR 42804 subscripted assignment to "j" requires type jsonb but expression is of type integer [position 19]
+
+=== #25 (line 27)
+DROP EXTENSION IF EXISTS hstore CASCADE;
+--
+notice: NOTICE 00000 extension "hstore" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #26 (line 28)
+CREATE EXTENSION hstore WITH SCHEMA public;
+--
+tag: CREATE EXTENSION
+
+=== #27 (line 29)
+CREATE TABLE th(h hstore, i int);
+--
+tag: CREATE TABLE
+
+=== #28 (line 30)
+INSERT INTO th(h['a'], h['b']) VALUES ('1','2'), ('3',null) RETURNING h::text;
+--
+columns: h (text 25)
+row: "\"a\"=>\"1\", \"b\"=>\"2\""
+row: "\"a\"=>\"3\", \"b\"=>NULL"
+tag: INSERT 0 2
+
+=== #29 (line 31)
+INSERT INTO th(h['a']) SELECT 'z' RETURNING h::text;
+--
+columns: h (text 25)
+row: "\"a\"=>\"z\""
+tag: INSERT 0 1
+
+=== #30 (line 32)
+CREATE TYPE c2 AS (h hstore);
+--
+tag: CREATE TYPE
+
+=== #31 (line 33)
+CREATE TABLE th2(c c2);
+--
+tag: CREATE TABLE
+
+=== #32 (line 34)
+INSERT INTO th2 VALUES (null);
+--
+tag: INSERT 0 1
+
+=== #33 (line 35)
+UPDATE th2 SET c.h['q'] = 'v' RETURNING c::text;
+--
+columns: c (text 25)
+row: "(\"\"\"q\"\"=>\"\"v\"\"\")"
+tag: UPDATE 1
+
+=== #34 (line 36)
+UPDATE th2 SET c.h['r'] = 'w', c.h['s'] = null RETURNING c::text;
+--
+columns: c (text 25)
+row: "(\"\"\"q\"\"=>\"\"v\"\", \"\"r\"\"=>\"\"w\"\", \"\"s\"\"=>NULL\")"
+tag: UPDATE 1
+
+=== #35 (line 37)
+UPDATE th2 SET c.h['q']['r'] = 'v';
+--
+ERROR 0A000 hstore allows only one subscript
+
+=== #36 (line 39)
+DROP SCHEMA w24_sub CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP SCHEMA
+
+=== #37 (line 40)
+DROP EXTENSION hstore;
+--
+tag: DROP EXTENSION

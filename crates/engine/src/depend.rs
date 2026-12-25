@@ -70,6 +70,7 @@ impl Edges<'_> {
     fn expression(&mut self, from: Object, e: &sql::Expr) -> Result<(), SqlError> {
         self.calls(from, &literals::calls(e));
         for relation in sequence::named(e)? { self.add(from, (RELATION, relation, 0), NORMAL); }
+        for ty in stored_types::cast_types(e) { self.add(from, (TYPE, ty, 0), NORMAL); }
         Ok(())
     }
 
@@ -270,6 +271,10 @@ impl Edges<'_> {
             }
         }
         for (&oid, c) in &db.objects.collations { self.add((COLLATION, oid, 0), (NAMESPACE, c.schema, 0), NORMAL); }
+        for (&table, &(_, of)) in &db.objects.typed { self.add((RELATION, table, 0), (TYPE, of, 0), NORMAL); }
+        for (&oid, c) in &db.objects.configurations {
+            self.add((search_configs::CLASS, oid, 0), (NAMESPACE, c.schema, 0), NORMAL);
+        }
         Ok(())
     }
 

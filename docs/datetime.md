@@ -57,6 +57,10 @@ UTC. For an explicit east-positive displacement use `Zone::east(seconds)`;
 `Zone::parse_iso(name)` adds east-positive numeric offsets for
 make_timestamptz.
 
+As in PostgreSQL, quotes, brackets, commas and other punctuation in a literal
+only end a field: `'2012-01-02'` with its quotes, `(2012-01-02)` and `1 day; 2
+hours` are read. Signs, dots, and colons or slashes inside a field still count.
+
 ### Named zones
 
 Zones are read at run time from compiled TZif files (RFC 8536, versions 1-3)

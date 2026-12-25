@@ -1,0 +1,677 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create schema sc;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+create schema sc2;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+set search_path = sc;
+--
+tag: SET
+
+=== #4 (line 5)
+create type mood as enum ('x', 'y');
+--
+tag: CREATE TYPE
+
+=== #5 (line 6)
+create domain code as text;
+--
+tag: CREATE DOMAIN
+
+=== #6 (line 7)
+create table t(id int, s text default 'x'::mood::text, m mood default 'x'::mood, c text default 'q'::code, check (s <> 'y'::mood::text));
+--
+tag: CREATE TABLE
+
+=== #7 (line 8)
+create table u(s text check (s::mood <> 'y'::mood));
+--
+tag: CREATE TABLE
+
+=== #8 (line 9)
+create index ti on t (id) where m = 'x'::mood;
+--
+tag: CREATE INDEX
+
+=== #9 (line 10)
+create domain dm as text default 'x'::mood::text check (value::mood is not null);
+--
+tag: CREATE DOMAIN
+
+=== #10 (line 11)
+alter type mood rename to feeling;
+--
+tag: ALTER TYPE
+
+=== #11 (line 12)
+alter domain code rename to label;
+--
+tag: ALTER DOMAIN
+
+=== #12 (line 13)
+insert into t(id) values (1);
+--
+tag: INSERT 0 1
+
+=== #13 (line 14)
+select id, s, m::text, c from t;
+--
+columns: id (int4 23) | s (text 25) | m (text 25) | c (text 25)
+row: 1 | x | x | q
+tag: SELECT 1
+
+=== #14 (line 15)
+insert into u values ('y');
+--
+ERROR 23514 new row for relation "u" violates check constraint "u_s_check"
+
+=== #15 (line 16)
+insert into u values ('x');
+--
+tag: INSERT 0 1
+
+=== #16 (line 17)
+select column_name, column_default from information_schema.columns where table_schema = 'sc' and column_default is not null order by table_name, ordinal_position;
+--
+columns: column_name (name 19) | column_default (varchar 1043)
+row: s | "('x'::feeling)::text"
+row: m | 'x'::feeling
+row: c | "('q'::text)::label"
+tag: SELECT 3
+
+=== #17 (line 18)
+alter type feeling set schema sc2;
+--
+tag: ALTER TYPE
+
+=== #18 (line 19)
+insert into t(id) values (2);
+--
+tag: INSERT 0 1
+
+=== #19 (line 20)
+insert into u values ('y');
+--
+ERROR 23514 new row for relation "u" violates check constraint "u_s_check"
+
+=== #20 (line 21)
+select column_name, column_default from information_schema.columns where table_schema = 'sc' and column_default is not null order by table_name, ordinal_position;
+--
+columns: column_name (name 19) | column_default (varchar 1043)
+row: s | "('x'::sc2.feeling)::text"
+row: m | 'x'::sc2.feeling
+row: c | "('q'::text)::label"
+tag: SELECT 3
+
+=== #21 (line 22)
+select conname, pg_get_constraintdef(oid) from pg_constraint where connamespace = 'sc'::regnamespace and contype = 'c' order by 1;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: dm_check | CHECK (((VALUE)::sc2.feeling IS NOT NULL))
+row: t_s_check | CHECK ((s <> ('y'::sc2.feeling)::text))
+row: u_s_check | CHECK (((s)::sc2.feeling <> 'y'::sc2.feeling))
+tag: SELECT 3
+
+=== #22 (line 23)
+select indexdef from pg_indexes where schemaname = 'sc';
+--
+columns: indexdef (text 25)
+row: CREATE INDEX ti ON sc.t USING btree (id) WHERE (m = 'x'::sc2.feeling)
+tag: SELECT 1
+
+=== #23 (line 24)
+drop type sc2.feeling;
+--
+ERROR 2BP01 cannot drop type sc2.feeling because other objects depend on it
+
+=== #24 (line 25)
+drop type label;
+--
+ERROR 2BP01 cannot drop type label because other objects depend on it
+
+=== #25 (line 26)
+alter type sc2.feeling set schema sc;
+--
+tag: ALTER TYPE
+
+=== #26 (line 27)
+alter type feeling rename to mood;
+--
+tag: ALTER TYPE
+
+=== #27 (line 28)
+drop type mood;
+--
+ERROR 2BP01 cannot drop type mood because other objects depend on it
+
+=== #28 (line 29)
+drop domain label cascade;
+--
+notice: NOTICE 00000 drop cascades to default value for column c of table t
+tag: DROP DOMAIN
+
+=== #29 (line 30)
+select column_name, column_default from information_schema.columns where table_schema = 'sc' and column_default is not null order by table_name, ordinal_position;
+--
+columns: column_name (name 19) | column_default (varchar 1043)
+row: s | "('x'::mood)::text"
+row: m | 'x'::mood
+tag: SELECT 2
+
+=== #30 (line 31)
+drop domain dm;
+--
+tag: DROP DOMAIN
+
+=== #31 (line 33)
+create type e1 as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #32 (line 34)
+create table d1(s text default 'a'::e1::text);
+--
+tag: CREATE TABLE
+
+=== #33 (line 35)
+drop type e1;
+--
+ERROR 2BP01 cannot drop type e1 because other objects depend on it
+
+=== #34 (line 36)
+drop type e1 cascade;
+--
+notice: NOTICE 00000 drop cascades to default value for column s of table d1
+tag: DROP TYPE
+
+=== #35 (line 37)
+insert into d1 default values;
+--
+tag: INSERT 0 1
+
+=== #36 (line 38)
+select s from d1;
+--
+columns: s (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #37 (line 39)
+create type e2 as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #38 (line 40)
+create table d2(s text constraint d2c check (s::e2 is not null), n int);
+--
+tag: CREATE TABLE
+
+=== #39 (line 41)
+drop type e2;
+--
+ERROR 2BP01 cannot drop type e2 because other objects depend on it
+
+=== #40 (line 42)
+drop type e2 cascade;
+--
+notice: NOTICE 00000 drop cascades to constraint d2c on table d2
+tag: DROP TYPE
+
+=== #41 (line 43)
+insert into d2 values ('zz', 1);
+--
+tag: INSERT 0 1
+
+=== #42 (line 44)
+create type e3 as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #43 (line 45)
+create table d3(n int);
+--
+tag: CREATE TABLE
+
+=== #44 (line 46)
+create index d3i on d3 (n) where 'a'::e3 is not null;
+--
+tag: CREATE INDEX
+
+=== #45 (line 47)
+drop type e3;
+--
+ERROR 2BP01 cannot drop type e3 because other objects depend on it
+
+=== #46 (line 48)
+drop type e3 cascade;
+--
+notice: NOTICE 00000 drop cascades to index d3i
+tag: DROP TYPE
+
+=== #47 (line 49)
+select indexname from pg_indexes where tablename = 'd3';
+--
+columns: indexname (name 19)
+tag: SELECT 0
+
+=== #48 (line 50)
+create type e4 as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #49 (line 51)
+create domain d4 as text constraint d4c check (value::e4 is not null);
+--
+tag: CREATE DOMAIN
+
+=== #50 (line 52)
+drop type e4;
+--
+ERROR 2BP01 cannot drop type e4 because other objects depend on it
+
+=== #51 (line 53)
+drop type e4 cascade;
+--
+notice: NOTICE 00000 drop cascades to constraint d4c
+tag: DROP TYPE
+
+=== #52 (line 54)
+select 'zz'::d4;
+--
+columns: d4 (text 25)
+row: zz
+tag: SELECT 1
+
+=== #53 (line 55)
+create type e5 as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #54 (line 56)
+create table d5(s text, g text generated always as (case when s = 'a' then ('a'::e5 is null)::int::text end) stored);
+--
+tag: CREATE TABLE
+
+=== #55 (line 57)
+drop type e5;
+--
+ERROR 2BP01 cannot drop type e5 because other objects depend on it
+
+=== #56 (line 58)
+create type rr as range (subtype = int);
+--
+tag: CREATE TYPE
+
+=== #57 (line 59)
+create table d6(s text default '[1,2)'::rr::text, m text default '{}'::rr_multirange::text);
+--
+tag: CREATE TABLE
+
+=== #58 (line 60)
+drop type rr;
+--
+ERROR 2BP01 cannot drop type rr because other objects depend on it
+
+=== #59 (line 61)
+drop schema sc cascade;
+--
+notice: NOTICE 00000 drop cascades to 11 other objects
+tag: DROP SCHEMA
+
+=== #60 (line 62)
+drop schema sc2 cascade;
+--
+tag: DROP SCHEMA
+
+=== #61 (line 64)
+create schema sch;
+--
+tag: CREATE SCHEMA
+
+=== #62 (line 65)
+set search_path = sch;
+--
+tag: SET
+
+=== #63 (line 66)
+create type "S" as enum ('a', 'b');
+--
+tag: CREATE TYPE
+
+=== #64 (line 67)
+create table t(id int, s "S" not null default 'a'::"S", constraint ts check (s <> 'b'::"S"));
+--
+tag: CREATE TABLE
+
+=== #65 (line 68)
+insert into t(id) values (1);
+--
+tag: INSERT 0 1
+
+=== #66 (line 69)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #67 (line 70)
+alter table t drop constraint ts;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #68 (line 71)
+alter table t alter column s drop default;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #69 (line 72)
+create type "S_new" as enum ('a', 'b', 'c');
+--
+tag: CREATE TYPE
+transaction status: T
+
+=== #70 (line 73)
+alter table t alter column s type "S_new" using s::text::"S_new";
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #71 (line 74)
+drop type "S";
+--
+tag: DROP TYPE
+transaction status: T
+
+=== #72 (line 75)
+alter type "S_new" rename to "S";
+--
+tag: ALTER TYPE
+transaction status: T
+
+=== #73 (line 76)
+alter table t alter column s set default 'a'::"S";
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #74 (line 77)
+commit;
+--
+tag: COMMIT
+
+=== #75 (line 78)
+insert into t(id) values (2);
+--
+tag: INSERT 0 1
+
+=== #76 (line 79)
+select id, s::text from t order by id;
+--
+columns: id (int4 23) | s (text 25)
+row: 1 | a
+row: 2 | a
+tag: SELECT 2
+
+=== #77 (line 81)
+-- multi
+begin;
+alter table t alter column s drop default;
+create type "S_new" as enum ('a', 'c', 'd');
+alter table t alter column s type "S_new" using s::text::"S_new";
+drop type "S";
+alter type "S_new" rename to "S";
+alter table t alter column s set default 'c'::"S";
+commit;
+-- end
+--
+tag: BEGIN
+tag: ALTER TABLE
+tag: CREATE TYPE
+tag: ALTER TABLE
+tag: DROP TYPE
+tag: ALTER TYPE
+tag: ALTER TABLE
+tag: COMMIT
+
+=== #78 (line 90)
+insert into t(id) values (3);
+--
+tag: INSERT 0 1
+
+=== #79 (line 91)
+select id, s::text from t order by id;
+--
+columns: id (int4 23) | s (text 25)
+row: 1 | a
+row: 2 | a
+row: 3 | c
+tag: SELECT 3
+
+=== #80 (line 92)
+select column_default from information_schema.columns where table_schema = 'sch' and column_name = 's';
+--
+columns: column_default (varchar 1043)
+row: "'c'::\"S\""
+tag: SELECT 1
+
+=== #81 (line 93)
+create type "T" as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #82 (line 94)
+alter table t alter column s drop default, alter column s type "T" using s::text::"T";
+--
+ERROR 22P02 invalid input value for enum "T": "c"
+
+=== #83 (line 95)
+select id, s::text from t order by id;
+--
+columns: id (int4 23) | s (text 25)
+row: 1 | a
+row: 2 | a
+row: 3 | c
+tag: SELECT 3
+
+=== #84 (line 96)
+drop schema sch cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA
+
+=== #85 (line 98)
+create schema sk;
+--
+tag: CREATE SCHEMA
+
+=== #86 (line 99)
+set search_path = sk;
+--
+tag: SET
+
+=== #87 (line 100)
+create type e as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #88 (line 101)
+create domain dm as text;
+--
+tag: CREATE DOMAIN
+
+=== #89 (line 102)
+create table s1(t text, n int);
+--
+tag: CREATE TABLE
+
+=== #90 (line 103)
+create statistics st1 on (t = 'a'::e::text), n from s1;
+--
+tag: CREATE STATISTICS
+
+=== #91 (line 104)
+create table pp(s text) partition by list ((s::dm));
+--
+tag: CREATE TABLE
+
+=== #92 (line 105)
+alter type e rename to f;
+--
+tag: ALTER TYPE
+
+=== #93 (line 106)
+alter domain dm rename to dn;
+--
+tag: ALTER DOMAIN
+
+=== #94 (line 107)
+insert into s1 values ('a', 1);
+--
+tag: INSERT 0 1
+
+=== #95 (line 108)
+analyze s1;
+--
+tag: ANALYZE
+
+=== #96 (line 109)
+select pg_get_statisticsobjdef(oid) from pg_statistic_ext where stxname = 'st1';
+--
+columns: pg_get_statisticsobjdef (text 25)
+row: CREATE STATISTICS sk.st1 ON n, (t = 'a'::f::text) FROM s1
+tag: SELECT 1
+
+=== #97 (line 110)
+drop type f;
+--
+ERROR 2BP01 cannot drop type f because other objects depend on it
+
+=== #98 (line 111)
+drop domain dn;
+--
+ERROR 2BP01 cannot drop type dn because other objects depend on it
+
+=== #99 (line 112)
+drop type f cascade;
+--
+notice: NOTICE 00000 drop cascades to statistics object st1
+tag: DROP TYPE
+
+=== #100 (line 113)
+drop domain dn cascade;
+--
+notice: NOTICE 00000 drop cascades to table pp
+tag: DROP DOMAIN
+
+=== #101 (line 114)
+select count(*) from pg_statistic_ext where stxname = 'st1';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #102 (line 115)
+select to_regclass('pp') is null;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #103 (line 116)
+drop schema sk cascade;
+--
+notice: NOTICE 00000 drop cascades to table s1
+tag: DROP SCHEMA
+
+=== #104 (line 118)
+create schema sr;
+--
+tag: CREATE SCHEMA
+
+=== #105 (line 119)
+set search_path = sr;
+--
+tag: SET
+
+=== #106 (line 120)
+create type e as enum ('x', 'y');
+--
+tag: CREATE TYPE
+
+=== #107 (line 121)
+create table r(s text);
+--
+tag: CREATE TABLE
+
+=== #108 (line 122)
+create table rlog(s text);
+--
+tag: CREATE TABLE
+
+=== #109 (line 123)
+create rule r1 as on insert to r where new.s::e = 'x'::e do also insert into rlog values (new.s::e::text || 'y'::e::text);
+--
+tag: CREATE RULE
+
+=== #110 (line 124)
+alter type e rename to f;
+--
+tag: ALTER TYPE
+
+=== #111 (line 125)
+insert into r values ('x');
+--
+tag: INSERT 0 1
+
+=== #112 (line 126)
+select s from rlog;
+--
+columns: s (text 25)
+row: xy
+tag: SELECT 1
+
+=== #113 (line 127)
+select pg_get_ruledef(oid) from pg_rewrite where rulename = 'r1';
+--
+columns: pg_get_ruledef (text 25)
+row: "CREATE RULE r1 AS\n    ON INSERT TO sr.r\n   WHERE ((new.s)::f = 'x'::f) DO  INSERT INTO rlog (s)\n  VALUES ((((new.s)::f)::text || ('y'::f)::text));"
+tag: SELECT 1
+
+=== #114 (line 128)
+drop type f;
+--
+ERROR 2BP01 cannot drop type f because other objects depend on it
+
+=== #115 (line 129)
+drop type f cascade;
+--
+notice: NOTICE 00000 drop cascades to rule r1 on table r
+tag: DROP TYPE
+
+=== #116 (line 130)
+insert into r values ('x');
+--
+tag: INSERT 0 1
+
+=== #117 (line 131)
+select count(*) from rlog;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #118 (line 132)
+drop schema sr cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA

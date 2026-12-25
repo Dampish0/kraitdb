@@ -402,7 +402,7 @@ fn fatal(stream: &mut TcpStream, code: &str, message: &str) -> io::Result<()> {
 
 fn fatal_detail(stream: &mut TcpStream, code: &str, message: &str, detail: &str) -> io::Result<()> {
     let mut out = Vec::new();
-    wire::put_error(&mut out, &wire::Notice { severity: "FATAL", code, message, detail: Some(detail), hint: None, position: None });
+    wire::put_error(&mut out, &wire::Notice { severity: "FATAL", code, message, detail: Some(detail), hint: None, position: None, object: Default::default() });
     stream.write_all(&out)
 }
 
@@ -576,9 +576,27 @@ fn serve(socket: &mut Arc<TcpStream>, login: Login, control: std::net::TcpStream
     settings.connection(tls,&security.ciphers,stream.encrypted,tls::cipher(stream.suite),
         peer.ip().to_string(),peer.port());
     for (name, value) in server { settings.describe_server(name,value); }
-    if let Err(e)=role.configure(&mut settings,user) { return fatal(stream,e.code,&e.message); }
+    let mut warnings = match role.configure(&mut settings,user) {
+        Ok(warnings) => warnings,
+        Err(e) => return fatal(stream,e.code,&e.message),
+    };
+    // What a stored setting names is looked up in the database: a role or database keeps its
+    // login when it isn't there, a startup packet doesn't.
+    if let Some(space) = &space {
+        if let Err(e) = space.lock().schema.login_configuration(&mut settings) {
+            if let Err(e) = settings.set_default("default_text_search_config","pg_catalog.english",true) {
+                return fatal(stream,e.code,&e.message);
+            }
+            warnings.push(e);
+        }
+    }
     if let Err((code, message)) = session::startup_settings(&mut settings, &params) {
         return fatal(stream,code,&message);
+    }
+    if let Some(space) = &space {
+        if let Err(e) = space.lock().schema.login_configuration(&mut settings) {
+            return fatal(stream,e.code,&e.message);
+        }
     }
     let application = settings.application_name().to_string();
     let application = application.as_str();
@@ -596,7 +614,7 @@ fn serve(socket: &mut Arc<TcpStream>, login: Login, control: std::net::TcpStream
     let standby = engine.node.standby();
     settings.begin(standby);
     settings.leave();
-    let result = welcome(stream, pid, secret, user, standby,admin,&settings)
+    let result = welcome(stream, pid, secret, user, standby,admin,&settings,&warnings)
         .and_then(|_| {
             if replicate {
                 let stream = Arc::get_mut(socket).ok_or_else(||io::Error::from(io::ErrorKind::Other))?;
@@ -618,7 +636,8 @@ fn serve(socket: &mut Arc<TcpStream>, login: Login, control: std::net::TcpStream
     result
 }
 
-fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, standby: bool, admin: bool, settings: &engine::Settings) -> io::Result<()> {
+fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, standby: bool, admin: bool, settings: &engine::Settings,
+    warnings: &[SqlError]) -> io::Result<()> {
     let mut out = Vec::new();
     wire::put_authentication_ok(&mut out);
     for (name, value) in session::parameter_status(user) {
@@ -631,6 +650,9 @@ fn welcome(stream: &mut TcpStream, pid: u32, secret: u32, user: &str, standby: b
         wire::put_parameter_status(&mut out, name, setting);
     }
     wire::put_backend_key_data(&mut out, pid, secret);
+    for warning in warnings {
+        wire::put_notice(&mut out, &diagnostic("WARNING", warning, ""));
+    }
     wire::put_ready_for_query(&mut out, b'I');
     stream.write_all(&out)
 }
@@ -648,6 +670,9 @@ fn diagnostic<'a>(severity: &'a str, error: &'a SqlError, text: &str) -> wire::N
             Some("You might be able to move the set-returning function into a LATERAL FROM item.")
         } else { None },
         position: error.position.map(|offset| session::character_position(text, offset)),
+        object: error.object.as_deref().map_or_else(Default::default, |o| wire::Objects {
+            schema: &o.schema, table: &o.table, column: &o.column, datatype: &o.datatype, constraint: &o.constraint, routine: &o.routine,
+        }),
     }
 }
 

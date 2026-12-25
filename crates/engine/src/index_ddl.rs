@@ -223,7 +223,7 @@ impl Engine {
                     return Err(SqlError::new("42701", format!("column \"{}\" appears twice in primary key constraint", column)));
                 }
                 if t.scan(&self.tx()?, self.cancel.as_deref())?.iter().any(|(_, row)| row.get(slot).map_or(true, Value::is_null)) {
-                    return Err(t.contains_null(&column));
+                    return Err(self.contains_null(&t,&column));
                 }
                 t.columns.get_mut(slot).ok_or_else(no_transaction)?.not_null = true;
             }

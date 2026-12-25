@@ -26,13 +26,30 @@ impl Engine {
     /// tuple lock (tuple). A unique-key waiter waits on the inserter's ID.
     /// Lists every database's lock table (each database has its own).
     pub(crate) fn pg_locks(&self) -> Result<Vec<LockRow>, SqlError> {
-        let tables = match &self.replication {
+        let mut out = Vec::new();
+        for (database,manager) in self.lock_tables()? { Self::lock_rows(database,&manager,&mut out); }
+        Ok(out)
+    }
+
+    fn lock_tables(&self) -> Result<Vec<(u32,std::sync::Arc<locks::Manager>)>, SqlError> {
+        Ok(match &self.replication {
             Some(node) => node.sessions.lock_tables(),
             None => self.tx()?.locks.as_ref().map_or_else(Vec::new,|c| vec![(self.sec().database,c.manager.clone())]),
-        };
+        })
+    }
+
+    /// The sessions that the one with this process ID waits for, and 0 for a
+    /// prepared transaction.
+    pub(crate) fn blocking_pids(&self, pid: i32) -> Result<Value, SqlError> {
         let mut out = Vec::new();
-        for (database,manager) in tables { Self::lock_rows(database,&manager,&mut out); }
-        Ok(out)
+        if let Ok(pid) = u32::try_from(pid) {
+            for (_,manager) in self.lock_tables()? {
+                for by in manager.blocking(pid) {
+                    out.push(Value::Int4(if locks::stands_in(by) { 0 } else { by as i32 }));
+                }
+            }
+        }
+        types::arrays::vector(Type::Int4,out)
     }
 
     pub(crate) fn lock_rows(database: u32, manager: &locks::Manager, out: &mut Vec<LockRow>) {

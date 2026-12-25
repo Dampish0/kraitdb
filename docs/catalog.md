@@ -20,6 +20,14 @@ JOIN pg_attribute a ON a.attrelid=c.oid
 WHERE c.oid='inventory.part'::regclass ORDER BY a.attnum;
 ```
 
+`CREATE SCHEMA` takes the objects to make in it: tables, sequences, views,
+indexes, triggers and grants, in any order. They belong to the schema's owner,
+are found there first, and are made in PostgreSQL's order (sequences, tables,
+views, indexes, triggers, grants). One that names another schema is refused
+(42P15), and `IF NOT EXISTS` takes none (0A000). `CREATE SCHEMA AUTHORIZATION
+role` names the schema after the role. `CREATE RECURSIVE VIEW` isn't accepted
+as an element (42601); PostgreSQL accepts it.
+
 ## Persistence and visibility
 
 The opaque catalog heap and WAL carry all changes. The first byte identifies the record.
@@ -43,6 +51,7 @@ nothing of it is stored.
 | 122 | Security invoker view envelope followed by the relation definition |
 | 123 | Column type extension followed by the base table version |
 | 158 | The same, when a column has a built-in domain (`oid`, `name`, `reg*`) |
+| 159 | Schema of an extension outside `public` (name, schema OID), version 1. Written only then: a server without it refuses the directory. See [extensions](extensions.md#schemas) |
 | 124 | Enum definition and changes |
 | 125 | Domain definition and changes |
 | 126 | Composite definition |
@@ -211,6 +220,14 @@ this order. It is written only when a flag is set.
 
 | 128 | Index details: a u16 count of (u32 index OID, u16 key position, u32 operator class OID) triples for written btree classes, then a u16 count of u32 OIDs of invalid indexes. Key position 0x4000, which no class has, holds `deduplicate_items` in the same triples; the value codes its spelling. Older servers ignore it |
 
+The version byte is 2 when a second flags byte follows the first. It is written
+only when a flag in it is set, so older servers read every other record. The
+data comes after that of the first byte:
+
+| Flag | Data |
+|---:|---|
+| 1 | Foreign keys that `DISABLE TRIGGER ALL` turned off on this table: a u16 count of (u32 constraint OID, u8 1 on the referenced table, 0 on the referencing one). `ENABLE TRIGGER ALL` removes them |
+
 Older servers refuse such a record with `XX001`.
 
 The `bloom` extension's objects have fixed OIDs: access method 15520, its
@@ -264,6 +281,17 @@ have no operator OID and open as before.
 These names, and `#type:OID` for types, go past a schema's USAGE, so SQL
 that a user writes can't hold them (42939): `sql::parse` refuses them, and
 only `sql::parse_stored`, for the source of a definition, reads them.
+A cast to a user type in a column default, a CHECK (of a table or a domain),
+a generated column, an index expression or predicate or a partition key is
+stored with the type's pin in place of its name, in the expression tree and
+in a domain's history: `#type:OID`, `#type:OID:BASE:MODIFIER` for a domain,
+with `[]` after it for an array. It is read without a search path, so it
+survives a rename or `SET SCHEMA`, and `DROP TYPE` finds it. Definitions
+without pins load as before. A server from before this form can't open a
+table or domain that holds one (it refuses the name), and there is no
+downgrade. A policy without subqueries stores pins in its source too.
+Triggers, views, rules and policies with subqueries record the types that
+they bind instead.
 Quoted bodies use runtime resolution. Recreate legacy conditional triggers
 to record the intended bindings. They use the bootstrap namespace until then.
 Record size limits still apply. There is no downgrade.
@@ -363,6 +391,11 @@ The text search catalogs hold the built-in objects only, and `regconfig` and
   executor supports. pg_range lists the six supported range families.
   int2vector and oidvector use zero-based arrays and space-separated output.
   OID elements use the engine's widened integer representation.
+  Both are also cast targets, from text and from `ARRAY[...]`; there are no
+  columns of these types.
+- A catalog cannot be written, with one exception: a superuser may `UPDATE
+  pg_constraint SET convalidated = true|false` on foreign keys and checks, as
+  Rails does before VALIDATE CONSTRAINT. Any other write is 42501.
 - Role and membership metadata comes from the current transaction. The
   committed snapshot is published to login at commit and replay boundaries.
   pg_roles and pg_user mask passwords. Only superusers can read pg_authid
@@ -443,6 +476,21 @@ Tag 151 is a user collation: version byte 1, u32 schema OID, i32 encoding,
 then the provider, name, `collcollate`, `collctype` and `colllocale`, each a
 u32 length and UTF-8 bytes. Its owner is in the ownership records. Older
 servers do not open a database that holds one.
+
+## Text search configurations
+
+Tag 190 is a configuration made by `CREATE TEXT SEARCH CONFIGURATION`: version
+byte 1, u32 schema OID, the name (u32 length and UTF-8 bytes), a byte counting
+the mapped token types, then for each a token type byte, a byte counting its
+dictionaries (at most 4) and their u32 OIDs. Integers are little-endian. Its
+owner is in the ownership records. The `unaccent` dictionary is OID 16300 and
+its template 16301. Older servers do not open a database that holds one.
+
+## Typed tables
+
+Tag 191 names the composite type of a typed table: version byte 1, the table's
+OID and the type's OID (u32 little-endian each). Older servers do not open a
+database that holds one.
 
 ## Access methods (tag 157)
 

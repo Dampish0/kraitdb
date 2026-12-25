@@ -244,9 +244,9 @@ impl Node {
             for b in tests {
                 match &b.kind {
                     Kind::IsNull { operand, negated: false } if self.is_key(n,operand) => only = Some(vec![Value::Null]),
-                    Kind::InList { tests, negated: false } => {
+                    Kind::InList { tests, negated: false, .. } => {
                         let mut list = Vec::new();
-                        for t in tests {
+                        for t in crate::in_list::tests(engine,tests).iter().flat_map(|t| t.iter()) {
                             match self.compared(engine,n,p.ty,t) {
                                 Some((CmpOp::Eq,v)) => list.push(v),
                                 _ => { list.clear(); break; }
@@ -717,6 +717,8 @@ impl Engine {
         let c = ColumnDef { collation:0,physical:Default::default(),domain:0,dimensions:0,generated:None,identity:None,small:like.map_or(false,|c| c.small),
             name:like.map_or("expr".to_string(),|c| c.name.clone()),ty:p.ty,max_length:like.and_then(|c| c.max_length),
             not_null:false,default:Some(e.clone()) };
+        let mut c = c;
+        if let Some(e) = &mut c.default { self.pin_casts(e); }
         let named = |mut e: SqlError| {
             e.message = e.message.replace("DEFAULT expression","partition bound expression");
             if e.code == codes::DATATYPE_MISMATCH && e.message.starts_with("column ") {

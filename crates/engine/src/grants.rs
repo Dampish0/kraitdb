@@ -511,6 +511,7 @@ impl Engine {
             if p.roles.contains(&owner) { v.push((id,format!("target of policy {} on table {}",p.name,self.object_name(p.table)))); }
         }
         v.extend(self.large_dependencies(owner));
+        v.extend(self.event_trigger_dependencies(owner));
         v.sort_by(|a,b|a.0.cmp(&b.0));
         v.into_iter().map(|(_,label)|label).collect()
     }
@@ -597,11 +598,14 @@ impl Engine {
             let mut owned=self.owned_objects(old);
             if drop { self.drop_owned_dependents(&owned,cascade,&mut result)?; }
             self.large_owned(old,new)?;
+            self.event_triggers_owned(old,new)?;
             // Drop views before their inputs, including chains whose OID
             // order changed after CREATE OR REPLACE.
             while !owned.is_empty() {
                 let pos=owned.iter().position(|(id,_)| !owned.iter().any(|(other,_)|
-                    self.tables.values().any(|t|t.oid==*other && t.view.as_ref().map_or(false,|v|v.dependencies.contains(id)))))
+                    self.tables.values().any(|t|t.oid==*other && t.view.as_ref().map_or(false,|v|v.dependencies.contains(id)))
+                    // A type goes after its own typed tables.
+                    || self.tables_of_types(&[*id]).iter().any(|(table,_)| table==other)))
                     .ok_or_else(no_transaction)?;
                 let (id,kind)=owned.remove(pos);
                 if !drop { self.transfer(id,&kind,new)?; continue; }

@@ -671,3 +671,10 @@ select pg_advisory_unlock(hashtext('order:42')), pg_try_advisory_xact_lock(hasht
 columns: pg_advisory_unlock (bool 16) | pg_try_advisory_xact_lock (bool 16)
 row: t | t
 tag: SELECT 1
+
+=== #91 (line 106)
+SELECT pg_blocking_pids(0), pg_blocking_pids(-1), pg_blocking_pids(pg_backend_pid()), pg_blocking_pids(NULL), pg_typeof(pg_blocking_pids(1));
+--
+columns: pg_blocking_pids (? 1007) | pg_blocking_pids (? 1007) | pg_blocking_pids (? 1007) | pg_blocking_pids (? 1007) | pg_typeof (? 2206)
+row: {} | {} | {} | NULL | integer[]
+tag: SELECT 1

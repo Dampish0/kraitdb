@@ -4,16 +4,24 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
 use types::SqlError;
 use crate::{internal, ops, page, Page, PAGE_SIZE};
 
 const EXTENT: u64 = 1024 * 1024;
 
+/// How many files `sync_all` syncs at a time. Each waits for the disk, and
+/// the file system can serve several of them with one write of its journal.
+const SYNCS: usize = 8;
+
 struct Relation {
     file: File,
     pages: u32,
     allocated: u64,
+    /// Whether the file may hold changes that no sync has covered. A file
+    /// that was found at startup may: a killed server left them behind.
+    unsynced: bool,
 }
 
 /// Own the directory lock for as long as any relation can be accessed.
@@ -79,7 +87,7 @@ impl DataFiles {
         let path = format!("{}/{}", self.base, rel);
         let file = OpenOptions::new().read(true).write(true).create_new(true)
             .open(path.as_str()).map_err(io_error)?;
-        files.insert(rel, Relation { file, pages: 0, allocated: 0 });
+        files.insert(rel, Relation { file, pages: 0, allocated: 0, unsynced: true });
         Ok(())
     }
 
@@ -113,7 +121,7 @@ impl DataFiles {
         if pages > u32::MAX as u64 {
             return Err(too_large());
         }
-        files.insert(rel, Relation { file, pages: pages as u32, allocated });
+        files.insert(rel, Relation { file, pages: pages as u32, allocated, unsynced: true });
         Ok(())
     }
 
@@ -139,6 +147,7 @@ impl DataFiles {
         let next = n.checked_add(1).ok_or_else(too_large)?;
         if offset(next) > r.allocated {
             let size = ((offset(next) - 1) / EXTENT + 1) * EXTENT;
+            r.unsynced = true;
             r.file.set_len(size).map_err(io_error)?;
             r.allocated = size;
         }
@@ -170,13 +179,83 @@ impl DataFiles {
         if n >= r.pages {
             return Err(invalid(rel, n));
         }
+        r.unsynced = true;
         r.file.seek(SeekFrom::Start(offset(n))).map_err(io_error)?;
         r.file.write_all(&image).map_err(io_error)
     }
 
     pub fn sync(&self, rel: u32) -> Result<(), SqlError> {
-        let files = self.files()?;
-        files.get(&rel).ok_or_else(|| missing(rel))?.file.sync_data().map_err(io_error)
+        self.sync_file(rel, false)
+    }
+
+    /// Make every write that finished before this call durable, in the
+    /// files that `chosen` accepts. Files without new writes cost nothing.
+    pub fn sync_all(files: &Arc<DataFiles>, chosen: &dyn Fn(u32) -> bool) -> Result<(), SqlError> {
+        let mut parts: Vec<Vec<u32>> = Vec::new();
+        for (n, rel) in files.unsynced()?.into_iter().filter(|rel| chosen(*rel)).enumerate() {
+            match parts.get_mut(n % SYNCS) {
+                Some(part) => part.push(rel),
+                None => parts.push(vec![rel]),
+            }
+        }
+        let own = parts.pop().unwrap_or_default();
+        let mut workers = Vec::new();
+        let mut result = Ok(());
+        for part in parts {
+            let shared = files.clone();
+            let list = part.clone();
+            match thread::Builder::new().spawn(move || shared.sync_list(&list)) {
+                Ok(worker) => workers.push(worker),
+                // Without a thread to spare this one does the work.
+                Err(_) => result = result.and(files.sync_list(&part)),
+            }
+        }
+        result = result.and(files.sync_list(&own));
+        for worker in workers {
+            result = result.and(worker.join().unwrap_or_else(|_| Err(internal())));
+        }
+        result
+    }
+
+    /// The relations whose files have writes that no sync has covered.
+    fn unsynced(&self) -> Result<Vec<u32>, SqlError> {
+        Ok(self.files()?.iter().filter(|(_, r)| r.unsynced).map(|(&rel, _)| rel).collect())
+    }
+
+    fn sync_list(&self, list: &[u32]) -> Result<(), SqlError> {
+        for &rel in list { self.sync_file(rel, true)?; }
+        Ok(())
+    }
+
+    /// Sync one file while others are read and written. `listed` allows it to
+    /// have been dropped since. A failure leaves the file marked.
+    fn sync_file(&self, rel: u32, listed: bool) -> Result<(), SqlError> {
+        let file = {
+            let mut files = self.files()?;
+            let r = match files.get_mut(&rel) {
+                Some(r) => r,
+                None if listed => return Ok(()),
+                None => return Err(missing(rel)),
+            };
+            match r.file.try_clone() {
+                Ok(file) => {
+                    // A write from here on marks it again.
+                    r.unsynced = false;
+                    file
+                }
+                // No descriptor to spare: the others wait meanwhile.
+                Err(_) => {
+                    r.file.sync_data().map_err(io_error)?;
+                    r.unsynced = false;
+                    return Ok(());
+                }
+            }
+        };
+        if let Err(e) = file.sync_data() {
+            if let Some(r) = self.files()?.get_mut(&rel) { r.unsynced = true; }
+            return Err(io_error(e));
+        }
+        Ok(())
     }
 }
 
@@ -196,12 +275,16 @@ mod tests {
         heap_page::init(&mut p);
         page::set_lsn(&mut p, 12);
         files.write_page(42, 0, &p).unwrap();
+        assert!(files.unsynced() == Ok(vec![42]));
         files.sync(42).unwrap();
+        assert!(files.unsynced() == Ok(vec![]));
         drop(files);
 
         let files = DataFiles::open(&path).unwrap();
         files.open_relation(42).unwrap();
         assert!(files.num_pages(42) == Ok(1));
+        // A killed server may have left writes that only the cache holds.
+        assert!(files.unsynced() == Ok(vec![42]));
         page::set_checksum(&mut p);
         assert!(*files.read_page(42, 0).unwrap() == p);
         let name = format!("{}/base/42", path);
@@ -212,5 +295,29 @@ mod tests {
         assert!(files.read_page(42, 0).err() == Some(invalid(42, 0)));
         files.drop_relation(42).unwrap();
         assert!(files.open_relation(42).is_err());
+    }
+
+    #[test]
+    fn sync_covers_the_files_that_changed() {
+        let files = Arc::new(DataFiles::open(&crate::scratch("sync_all")).unwrap());
+        let mut p = [0; PAGE_SIZE];
+        heap_page::init(&mut p);
+        for rel in 1..=20 {
+            files.create(rel).unwrap();
+            files.extend(rel).unwrap();
+            files.write_page(rel, 0, &p).unwrap();
+        }
+        DataFiles::sync_all(&files, &|rel| rel != 3).unwrap();
+        assert!(files.unsynced() == Ok(vec![3]));
+        files.write_page(7, 0, &p).unwrap();
+        // The extent is there already, so only the end of the pages moves.
+        assert!(files.extend(9) == Ok(1));
+        assert!(files.unsynced() == Ok(vec![3, 7]));
+        files.write_page(9, 1, &p).unwrap();
+        files.drop_relation(7).unwrap();
+        assert!(files.unsynced() == Ok(vec![3, 9]));
+        DataFiles::sync_all(&files, &|_| true).unwrap();
+        assert!(files.unsynced() == Ok(vec![]));
+        assert!(files.sync(7).err().map(|e| e.code) == Some("42P01"));
     }
 }

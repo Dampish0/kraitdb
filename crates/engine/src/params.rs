@@ -34,6 +34,8 @@ pub fn parameter_type(oid: u32) -> Result<Type, SqlError> {
     Ok(match oid {
         0 | 705 => Type::Unknown,
         16 => Type::Bool,
+        // The vectors are read from their text.
+        22 | 30 => Type::Text,
         oid if crate::builtin_domains::is_wire(oid) => match crate::builtin_domains::of_wire(oid) {
             Some((id,array)) => crate::builtin_domains::base(id,array),
             None => Type::Int8,
@@ -75,6 +77,11 @@ impl Parameters {
 pub struct Schema(pub(super) Engine);
 
 impl Schema {
+    /// Check the configuration that a login's settings name, against this database.
+    pub fn login_configuration(&self, settings: &mut Settings) -> Result<(), SqlError> {
+        self.0.login_configuration(settings)
+    }
+
     /// A connection owns all mutable execution state. Only committed
     /// definitions and the handles to shared services cross this boundary.
     pub fn session(&self, store: Store, node: Arc<repl::Node>) -> Engine {
@@ -102,7 +109,7 @@ impl Schema {
 impl Engine {
     /// Publish at DDL commit. No row or index contents enter this snapshot.
     pub fn schema(&self) -> Schema {
-        Schema(Engine { temporary: Temporary::default(),returned: RefCell::default(),edits: 0,reading: Default::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),cleared: std::cell::Cell::new(false),path: RefCell::default(),
+        Schema(Engine { temporary: Temporary::default(),returned: RefCell::default(),engine_checks: RefCell::default(),edits: 0,reading: Default::default(),view_depth: std::cell::Cell::new(0),tallies: Default::default(),view_role: std::cell::Cell::new(None),cleared: std::cell::Cell::new(false),path: RefCell::default(),
             defining_view: std::cell::Cell::new(false),failed_build: None,bindings: RefCell::new(None),literals:RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),
             settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: Mutex::new(regex::Cache::new(32)), zone_memo: Mutex::new(None),
@@ -192,6 +199,11 @@ impl Engine {
     /// Whether parameter `n` has no value: EXPLAIN (GENERIC_PLAN) plans without.
     pub(super) fn valueless(&self, n: usize) -> bool {
         self.params.as_ref().map_or(false, |p| p.values.get(n.saturating_sub(1)).is_none())
+    }
+
+    /// The type that the client or the context has given `$n`, or 0.
+    pub(super) fn declared_oid(&self, n: usize) -> u32 {
+        self.params.as_ref().and_then(|p| p.oids.lock().unwrap_or_else(|e| e.into_inner()).get(n.saturating_sub(1)).copied()).unwrap_or(0)
     }
 
     pub(super) fn parameter_value(&self, n: usize, pos: usize) -> Result<Value, SqlError> {
@@ -297,6 +309,10 @@ impl Engine {
                 if current_of::named(&s.filter).is_some() { self.bind_delete(&sql::Delete { filter:None,..s.clone() })?; }
                 else { self.bind_delete(s)?; }
                 return Ok(self.returning(&s.table, &s.from, &s.returning)?.map(|p| self.result_columns(&p)));
+            }
+            Statement::Update(s) if crate::sets_convalidated(s) => {
+                self.bind_convalidated(self.lookup(&s.table.name)?,s)?;
+                return Ok(None);
             }
             Statement::Update(s) => {
                 if let Some(rel) = self.ruled(&s.table.name,crate::rules::UPDATE)? {

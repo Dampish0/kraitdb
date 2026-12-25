@@ -850,12 +850,15 @@ def waits():
     events = "select wait_event_type,wait_event from pg_stat_activity where wait_event_type='Lock' order by wait_event"
     table = ("select locktype,mode,granted,count(*) from pg_locks where locktype in ('tuple','transactionid') "
              "group by 1,2,3 order by 1,2,3")
+    by = ("select wait_event,cardinality(pg_blocking_pids(a.pid)),exists(select 1 from pg_stat_activity b "
+          "where b.pid=any(pg_blocking_pids(a.pid)) and b.wait_event_type='Lock') "
+          "from pg_stat_activity a where wait_event_type='Lock' order by 1")
     yield "wait/row", [("r", "begin"), ("r", change), ("s", "begin"), ("s", "@wait " + change),
-        ("w", "begin"), ("w", "@wait " + change), ("m", events), ("m", table),
+        ("w", "begin"), ("w", "@wait " + change), ("m", events), ("m", by), ("m", table),
         ("r", "rollback"), ("s", "@drain"), ("m", events), ("m", table), ("s", "commit"), ("w", "@drain"),
         ("w", "commit"), ("m", table)]
     ins = "insert into iso_pair values(5,1,'x')"
-    yield "wait/key", [("r", "begin"), ("r", ins), ("s", "@wait " + ins), ("m", events), ("m", table),
+    yield "wait/key", [("r", "begin"), ("r", ins), ("s", "@wait " + ins), ("m", events), ("m", by), ("m", table),
         ("r", "commit"), ("s", "@drain")]
     yield "wait/share", [("r", "begin"), ("r", "select k from iso_pair where k=1 for share"),
         ("s", "begin"), ("s", "@wait " + change), ("m", events), ("m", table),

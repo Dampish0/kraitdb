@@ -30,7 +30,10 @@ pub(crate) fn expression(db: &Engine, name: &str, args: &[sql::Expr]) -> Option<
         let ExprKind::Cast { type_name, .. } = &args.next()?.kind else { return None; };
         let (ty, modifier, domain) = db.expression_type(type_name).ok()?;
         Some(match modifier.filter(|_| matches!(ty, Type::Varchar | Type::Bpchar)) {
-            _ if domain != 0 => type_name.name.clone(),
+            _ if domain != 0 => match crate::stored_types::pin_of(&type_name.name) {
+                Some(pin) => format!("{}{}",db.reg_name(2206,pin.oid),if type_name.name.ends_with("[]") { "[]" } else { "" }),
+                None => type_name.name.clone(),
+            },
             Some(n) => format!("{}({})", db.type_name(ty), n),
             None => db.type_name(ty),
         })

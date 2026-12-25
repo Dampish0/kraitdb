@@ -212,11 +212,6 @@ fn default_in(all: Vec<Class>, am: u32, ty: Type) -> Option<Class> {
 fn resolve_class(method: &str, am: u32, name: Option<&str>, ty: Type, declared: Option<(u32,&str)>, installed: Installed)
     -> Result<Class,SqlError> {
     let label = declared.map_or_else(|| ty.name(),|d| d.1);
-    // PostgreSQL has a GiST class for queries, but not rattleDB.
-    if method == "gist" && ty == Type::TsQuery {
-        let message = "GiST indexes on type tsquery are not supported".to_string();
-        return Err(SqlError::new("0A000",message));
-    }
     let Some(name) = name else {
         let found = match declared {
             Some((oid,_)) => available(installed).into_iter().find(|c| c.method == am && c.default && c.intype == oid),
@@ -433,6 +428,7 @@ pub fn entry_class(oid: u32) -> Option<am::gin::Class> {
     let c = class(oid)?;
     Some(match (c.method,oid) {
         (783,10072) => G::TsVector,
+        (783,10075) => G::TsQuery,
         (783,16101) => G::TrgmOps,
         (783,_) if register_btree_gist().iter().any(|g| g.oid == oid) => G::Scalar,
         (4000,10086) => G::Scalar,
@@ -445,7 +441,7 @@ pub fn entry_class(oid: u32) -> Option<am::gin::Class> {
 
 /// GiST's classes that are kept in GIN's layout: tsvector, pg_trgm and the
 /// geometric types.
-fn unranged(oid: u32) -> bool { matches!(oid,10060..=10063 | 10072 | 16101) }
+fn unranged(oid: u32) -> bool { matches!(oid,10060..=10063 | 10072 | 10075 | 16101) }
 
 fn corrupt() -> SqlError { SqlError::new("XX001","index does not match its access method".to_string()) }
 

@@ -48,6 +48,11 @@ pub(super) struct Sequence {
     pub owner: Option<(String,String)>,
 }
 
+/// Whether a written column is a `serial` one, whose default is its own sequence.
+pub(super) fn serial(c: &sql::ColumnDef) -> bool {
+    matches!(c.type_name.name.as_str(),"serial" | "serial4" | "bigserial" | "serial8" | "smallserial" | "serial2")
+}
+
 fn invalid() -> SqlError { SqlError::new("XX001", "invalid sequence".to_string()) }
 fn option(message: String) -> SqlError { SqlError::new("22023",message) }
 
@@ -479,7 +484,8 @@ impl Engine {
                 if kind == "regclass" && raw.parse::<u32>().ok().map_or(false,wanted) { hit = true; }
                 Ok(())
             })?;
-            Ok(hit || literals::uses(e).into_iter().any(|(f,op)| wanted(if op == 0 { f } else { op })))
+            Ok(hit || literals::uses(e).into_iter().any(|(f,op)| wanted(if op == 0 { f } else { op }))
+                || stored_types::cast_types(e).into_iter().any(wanted))
         };
         let operators = self.operators_wanted(wanted);
         let typed = |ty: &Type| matches!(ty.element().unwrap_or(*ty),Type::Named(id) if wanted(id));
@@ -492,6 +498,9 @@ impl Engine {
         for t in self.tables.values() {
             if gone.objects.contains(&t.oid) { continue; }
             let table = self.reg_name(2205,t.oid);
+            let mut keyed = false;
+            for (e,_) in t.part.key.iter().flat_map(|k| &k.parts).filter_map(|p| p.expr.as_ref()) { keyed |= names(e)?; }
+            if keyed { add(t.oid,Dependent::Partitioned { table: t.oid },format!("table {}",table),on); }
             let mut reads = false;
             for c in &t.columns {
                 if gone.column.as_ref().map_or(false,|(oid,name)| *oid == t.oid && *name == c.name) { continue; }
@@ -546,6 +555,16 @@ impl Engine {
                     add(t.oid,Dependent::View { oid },label,&parent);
                 }
                 for (id,label,parent) in self.policy_dependents(&relations) { add(t.oid,Dependent::Policy { id },label,&parent); }
+            }
+        }
+        for (key,s) in &self.objects.extended {
+            if gone.objects.contains(&s.table) { continue; }
+            let mut hit = false;
+            for source in s.expressions() { hit |= names(&policies::stored_expression(source)?)?; }
+            if hit {
+                let shown = self.path_ids(true).contains(&s.schema);
+                let name = if shown { system::quote(&s.name) } else { self.statistics_label(s) };
+                add(s.oid,Dependent::Statistics { key: key.clone() },format!("statistics object {}",name),on);
             }
         }
         for (&id,p) in &self.sec().policies {
@@ -633,12 +652,10 @@ impl Engine {
             add(id,Dependent::Trigger { table: t.table_oid,name: t.name.clone() },
                 format!("trigger {} on table {}",t.name,self.reg_name(2205,t.table_oid)),on);
         }
-        if operators {
-            for (&id,rule) in &self.objects.rules.list {
-                if gone.objects.contains(&rule.rel) || !self.rule_uses(rule,wanted) { continue; }
-                let Ok(t) = self.rule_table(rule.rel) else { continue; };
-                add(id,Dependent::Rule { id },format!("rule {} on {} {}",rule.name,t.kind(),self.reg_name(2205,t.oid)),on);
-            }
+        for (&id,rule) in &self.objects.rules.list {
+            if gone.objects.contains(&rule.rel) || !(self.rule_casts(rule,wanted) || operators && self.rule_uses(rule,wanted)) { continue; }
+            let Ok(t) = self.rule_table(rule.rel) else { continue; };
+            add(id,Dependent::Rule { id },format!("rule {} on {} {}",rule.name,t.kind(),self.reg_name(2205,t.oid)),on);
         }
         for (name,t) in &self.objects.events {
             if wanted(t.function) {
@@ -740,7 +757,7 @@ impl Engine {
                 Dependent::Type { id } => types.push(id),
                 Dependent::Attribute { id,name } => {
                     let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };
-                    let change = sql::TypeAction::DropAttribute(name.clone(),true);
+                    let change = sql::TypeAction::DropAttribute(name.clone(),true,true);
                     ty.alter(&change,&named::stored_type)?;
                     ty.history.push(format!("ALTER TYPE {}.{} DROP ATTRIBUTE {}",
                         system::quote(self.space_name(ty.schema)),system::quote(&ty.name),system::quote(&name)));
@@ -771,6 +788,12 @@ impl Engine {
                 Dependent::Trigger { table,name } => self.remove_triggers(table,Some(&name))?,
                 Dependent::Operator { id } => operators.push(id),
                 Dependent::Rule { id } => self.remove_rule(id)?,
+                Dependent::Statistics { key } => self.delete_statistics(&key)?,
+                Dependent::Partitioned { table } => {
+                    let Some(t) = self.tables.of(table) else { continue; };
+                    let name = QualifiedName { name: t.name.clone(),schema: Some(self.space_name(t.schema).to_string()),position: 0 };
+                    self.drop_table(&sql::DropTable { names: vec![name],if_exists: false,cascade: true })?;
+                }
                 Dependent::Cast { id } => self.delete_cast(id)?,
                 Dependent::EventTrigger { name } => self.delete_event_trigger(&name)?,
             }
@@ -882,6 +905,8 @@ impl Engine {
             if let Some(text)=edits.remove(&token.start) {
                 out.push_str(src.get(at..token.start).ok_or_else(invalid)?);
                 match token.kind {
+                    // The pin of a type takes the place of its whole name.
+                    _ if text.starts_with("\"#type:") => { out.push_str(&text); at=plpgsql::type_end(src,token.start)?; }
                     sql::lexer::TokenKind::String(_) => { out.push_str(&format!("'{}'",text)); at=token.end; }
                     // The pin of a function takes the place of its whole name.
                     sql::lexer::TokenKind::Word { .. } => { out.push_str(&format!("\"{}\"",text)); at=token.end; name=true; }
@@ -912,7 +937,7 @@ impl Engine {
 
     pub(super) fn make_column(&mut self, schema:u32, table: &str, src: &sql::ColumnDef) -> Result<ColumnDef,SqlError> {
         let name = src.type_name.name.as_str();
-        let serial = matches!(name,"serial" | "serial4" | "bigserial" | "serial8" | "smallserial" | "serial2");
+        let serial = serial(src);
         let small = matches!(name,"smallserial" | "serial2") || src.identity.is_some() && matches!(name,"int2" | "smallint");
         let (ty,max_length,domain) = if small || serial {
             (if small { Type::Int2 } else if matches!(name,"bigserial" | "serial8") { Type::Int8 } else { Type::Int4 },None,0)
@@ -1034,6 +1059,10 @@ pub(super) enum Dependent {
     Cast { id: u32 },
     EventTrigger { name: String },
     Rule { id: u32 },
+    /// Extended statistics, by their key.
+    Statistics { key: String },
+    /// A partitioned table whose key uses a type.
+    Partitioned { table: u32 },
 }
 
 /// One dependent, with the two halves of its detail line.

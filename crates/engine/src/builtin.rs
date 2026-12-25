@@ -27,7 +27,9 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
     // An element of an array of `oid` or the like is one.
     if let Kind::Call(name,args) = &b.kind {
         if name.starts_with("#ext#get") && b.ty.element().is_none() {
-            let (id,array) = builtin_domains::of_wire(args.first()?.wire()?)?;
+            let outer = args.first()?.wire()?;
+            if outer == 30 { return Some((26,4)); }
+            let (id,array) = builtin_domains::of_wire(outer)?;
             return array.then(|| (id,builtin_domains::size(id)));
         }
     }
@@ -39,6 +41,12 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
             let (id,_) = builtin_domains::of_wire(agreed(items.iter())?.0)?;
             let oid = builtin_domains::wire_oid(id,true);
             return Some((oid,builtin_domains::size(oid)));
+        }
+        // A sub-query shows what its column does, and `ARRAY(...)` an array of it.
+        Kind::Scalar(plan) => return plan.targets.first().and_then(|t| t.seen()).map(|oid| (oid,builtin_domains::size(oid))),
+        Kind::ArrayQuery(plan) => {
+            let (id,array) = builtin_domains::of_wire(plan.targets.first().and_then(|t| t.seen())?)?;
+            return (!array).then(|| builtin_domains::wire_oid(id,true)).map(|oid| (oid,builtin_domains::size(oid)));
         }
         Kind::Once { test,.. } => return wire(test),
         Kind::Held(_,seen) => return *seen,
@@ -55,6 +63,8 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
         "pg_event_trigger_table_rewrite_oid" => (26,4),
         "pg_get_statisticsobjdef_expressions" => (1009,-1),
         "pg_partition_root" => (2205,4),
+        "cast_int2vector" => (22,-1),
+        "cast_oidvector" => (30,-1),
         _ => {
             let oid = cast_alias(name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_"))?)?.1;
             (oid,if oid == 2204 { 4 } else { builtin_domains::size(oid) })
@@ -84,6 +94,7 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("pg_stat_reset"|"pg_stat_clear_snapshot"|"pg_stat_force_next_flush",0) | ("pg_stat_reset_single_table_counters"|"pg_stat_reset_shared",1) => Text,
         ("pg_stat_statements_reset",0..=4) => Timestamptz,
         ("pg_my_temp_schema",0) => Int8,
+        ("to_regtypemod",1) => Int4,
         ("pg_event_trigger_table_rewrite_oid",0) => Int8,
         ("pg_event_trigger_table_rewrite_reason",0) => Int4,
         ("pg_get_statisticsobjdef"|"pg_get_statisticsobjdef_columns"|"pg_get_statisticsobjdef_expressions",1) => Text,
@@ -141,7 +152,7 @@ pub(crate) fn object(s: &str) -> Option<QualifiedName> {
     Some(QualifiedName { schema,name: name.clone(),position: 0 })
 }
 
-fn type_oid(s: &str) -> Option<u32> {
+pub(super) fn type_oid(s: &str) -> Option<u32> {
     let lower = s.trim().to_ascii_lowercase();
     let name = lower.strip_prefix("pg_catalog.").unwrap_or(&lower);
     let name = match name { "char" if !lower.starts_with("pg_catalog.") => "bpchar", "int" => "int4", "int[]" => "_int4", "decimal" => "numeric", "float" => "float8", _ => name };
@@ -217,11 +228,9 @@ impl Engine {
     /// to_regclass expressions retain PostgreSQL's runtime lookup.
     pub(super) fn literal_oid(&self,kind:&str,raw:&str,pos:usize) -> Result<u32,SqlError> {
         self.reg_oid(kind,raw).ok_or_else(|| {
-            let (code,label)=match kind {
-                "regprocedure"=>("42883","function"),"regrole"=>("42704","role"),"regtype"=>("42704","type"),"regnamespace"=>("3F000","schema"),
-                "regproc"=>("42883","function"),_=>("42P01","relation"),
-            };
-            SqlError::at(code,format!("{} \"{}\" does not exist",label,raw),pos)
+            let mut e = self.unfound(cast_alias(kind).map_or(2205,|t| t.1),raw);
+            e.position = Some(pos);
+            e
         })
     }
 
@@ -246,30 +255,7 @@ impl Engine {
             let name = match n.schema { Some(schema) => format!("{}\0{}",schema,n.name), None => n.name };
             return self.collation_oid(&name).ok();
         }
-        if kind == "regtype" && self.extension_installed("hstore") {
-            let lower = s.trim().to_ascii_lowercase();
-            match lower.strip_prefix("public.").unwrap_or(&lower) {
-                "hstore" => return Some(Type::Hstore.oid()),
-                "hstore[]" | "_hstore" => return Some(Type::Hstore.array().oid()),
-                _ => {}
-            }
-        }
-        if kind == "regtype" && self.extension_installed("citext") {
-            let lower = s.trim().to_ascii_lowercase();
-            match lower.strip_prefix("public.").unwrap_or(&lower) {
-                "citext" => return Some(Type::Citext.oid()),
-                "citext[]" | "_citext" => return Some(Type::Citext.array().oid()),
-                _ => {}
-            }
-        }
-        // A quoted name keeps its case, and its dots are part of it.
-        if kind == "regtype" && s.contains('"') {
-            let (inner,array) = s.trim().strip_suffix("[]").map_or((s,false),|t| (t,true));
-            let n = object(inner)?;
-            let name = match &n.schema { Some(s) => format!("{}.{}",s,n.name), None => n.name };
-            return type_oid(&name).or_else(|| self.named(&name).map(|(id,_)| id.saturating_add(u32::from(array))));
-        }
-        if kind == "regtype" { return type_oid(s).or_else(|| self.named(s).map(|(id,_)| id.saturating_add(u32::from(s.ends_with("[]"))))); }
+        if kind == "regtype" { return self.type_expression(s).ok().flatten().map(|t| t.0); }
         if kind == "regprocedure" { return self.procedure_oid(s); }
         let n = object(s)?;
         match kind {
@@ -322,7 +308,7 @@ impl Engine {
     pub(super) fn type_name(&self,ty: Type) -> String {
         let id = ty.element().unwrap_or(ty).oid();
         let suffix = if ty.element().is_some() { "[]" } else { "" };
-        match self.type_label(id).filter(|_| matches!(ty.element().unwrap_or(ty),Type::Named(_))) {
+        match self.type_label(id).filter(|_| matches!(ty.element().unwrap_or(ty),Type::Named(_) | Type::Citext | Type::Hstore)) {
             Some(name) => format!("{}{}",name,suffix),
             None => ty.name().to_string(),
         }
@@ -330,6 +316,7 @@ impl Engine {
 
     pub(super) fn type_label(&self,oid: u32) -> Option<String> {
         if let Some(name) = builtin_domains::label(oid) { return Some(name.to_string()); }
+        if let Some(name) = self.extension_type_label(oid) { return Some(name); }
         if oid >= 16384 {
             if let Some(t) = self.tables.of(oid) {
                 return Some(if self.visible(oid) { quote(&t.name) }
@@ -359,6 +346,7 @@ impl Engine {
             4191 => Some(self.collation_label(oid)).filter(|s| !s.is_empty()),
             24 => system::proc_line(oid).and_then(|l| l.split('|').nth(1)).or_else(|| methods::handler_name(oid)).or_else(|| crate::search_triggers::name(oid))
                 .or_else(|| system::text_search_function(oid)).map(quote)
+                .or_else(|| self.extension_routine(oid).map(|f| self.extension_shown(f.0,f.1)))
                 .or_else(|| self.objects.functions.get(&oid).map(|f|
                     if self.function_visible(oid) { quote(&f.name) }
                     else { format!("{}.{}",quote(self.space_name(f.schema)),quote(&f.name)) })),
@@ -371,6 +359,10 @@ impl Engine {
     fn procedure_name(&self,oid: u32) -> Option<String> {
         if let Some(f) = self.objects.functions.get(&oid) {
             return Some(self.signature(&self.reg_name(24,oid),&f.args));
+        }
+        if let Some((ext,name,args)) = self.extension_routine(oid) {
+            let types: Vec<String> = args.iter().map(|&t| self.reg_name(2206,t)).collect();
+            return Some(format!("{}({})",self.extension_shown(ext,name),types.join(",")));
         }
         let (name,args,..) = aggregates::builtin_line(oid)?;
         let types: Vec<String> = args.iter().map(|&t| self.reg_name(2206,t)).collect();
@@ -413,8 +405,18 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
     if let Some(kind) = name.strip_prefix("regout_") {
         return db.builtin_names(kind.parse().unwrap_or(0),v);
     }
+    if let Some(wire) = name.strip_prefix("cast_").and_then(vectors::wire_of) { return db.vector_value(wire,v); }
     if let Some((id,array)) = name.strip_prefix("cast_").and_then(builtin_domains::lookup) {
         return db.builtin_value(id,array,v);
+    }
+    if matches!(name,"to_regtype"|"to_regtypemod") {
+        if s.trim().is_empty() { return Ok(N); }
+        let found = db.type_expression(&s).map_err(|mut e| {
+            // A syntax error points into the text of the type.
+            if let Err(syntax) = sql::parse_type(&s) { e.position = syntax.position; }
+            e
+        })?;
+        return Ok(found.map_or(N,|(id,modifier)| if name == "to_regtype" { L(i64::from(id)) } else { I(modifier) }));
     }
     if let Some(kind) = name.strip_prefix("cast_").or_else(|| name.strip_prefix("to_").filter(|k| k.starts_with("reg"))) {
         if let Some(id) = db.reg_oid(kind,&s) { return Ok(L(i64::from(id))); }
@@ -460,7 +462,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_get_functiondef" if db.objects.aggregates.contains_key(&oid) => return Err(SqlError::new("42809",
             format!("\"{}\" is an aggregate function",db.objects.functions.get(&oid).map_or("",|f| f.name.as_str())))),
         "pg_get_functiondef"|"pg_get_function_identity_arguments"|"pg_get_function_result"|"pg_get_function_arguments"
-            if db.objects.functions.contains_key(&oid) || crate::extensions::OIDS.contains(&oid) =>
+            if db.objects.functions.contains_key(&oid) || crate::extensions::member(oid) =>
             db.function_definition(oid,name).map_or(N,S),
         "pg_get_function_result"|"pg_get_function_arguments" => {
             let mut f = fields(metadata::PROCS,oid).unwrap_or("").split('|');
@@ -502,12 +504,16 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         // The array types of named and relation row types.
         "pg_type_is_visible" if db.objects.types.contains_key(&oid.wrapping_sub(1)) => B(db.objects.types.get(&oid.wrapping_sub(1))
             .is_some_and(|t| db.type_visible(oid.wrapping_sub(1),&t.name))),
+        // The row type of a table or view, and its array type.
+        "pg_type_is_visible" if db.tables.of(oid).is_some() && oid >= 16384 => B(db.visible(oid)),
+        "pg_type_is_visible" if oid & 0x4000_0000 != 0 && db.tables.of(oid & !0x4000_0000).is_some() =>
+            B(db.visible(oid & !0x4000_0000)),
         "pg_type_is_visible" => fields(metadata::TYPES,oid).or_else(|| fields(metadata::COMPOSITES,oid)).map_or(N,|_| B(true)),
         "pg_function_is_visible" if db.objects.functions.contains_key(&oid) => B(db.function_visible(oid)),
         "pg_function_is_visible" => system::proc_line(oid).map_or(N,|_| B(true)),
         // Every text search object is built in, so each is visible.
-        "pg_ts_config_is_visible" => fts::Config::of_oid(oid).map_or(N,|_| B(true)),
-        "pg_ts_dict_is_visible" => if fts::Dictionary::ALL.iter().any(|d| d.oid() == oid) { B(true) } else { N },
+        "pg_ts_config_is_visible" => db.configuration_visible(oid).map_or(N,B),
+        "pg_ts_dict_is_visible" => fts::Dictionary::of_oid(oid).map_or(N,|_| B(true)),
         "pg_ts_parser_is_visible" => if oid == 3722 { B(true) } else { N },
         "pg_ts_template_is_visible" => if matches!(oid,3727|13260) { B(true) } else { N },
         name if object_visibility::known(name) => db.object_visible(name,oid),

@@ -1,0 +1,111 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA e2e_long_names; SET search_path = e2e_long_names; SET client_min_messages = warning;
+--
+tag: CREATE SCHEMA
+tag: SET
+tag: SET
+
+=== #2 (line 2)
+CREATE TABLE short_one (id int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 3)
+CREATE TABLE aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (id int);
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+SELECT relname::text FROM pg_class WHERE relname = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+--
+columns: relname (text 25)
+row: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+tag: SELECT 1
+
+=== #5 (line 5)
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::text;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #6 (line 6)
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname IN ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'short_one');
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #7 (line 7)
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname IN ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #8 (line 8)
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname = ANY ('{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}');
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #9 (line 9)
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname <> 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #10 (line 10)
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname BETWEEN 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' AND 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #11 (line 11)
+SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname IS NOT DISTINCT FROM 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #12 (line 12)
+PREPARE p AS SELECT count(*) FROM pg_class WHERE relnamespace = 'e2e_long_names'::regnamespace AND relname = $1;
+--
+tag: PREPARE
+
+=== #13 (line 13)
+EXECUTE p ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #14 (line 14)
+SELECT length('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::name), 'éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::name::text;
+--
+columns: length (int4 23) | text (text 25)
+row: 63 | éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+tag: SELECT 1
+
+=== #15 (line 15)
+SELECT table_name::text FROM information_schema.tables WHERE table_schema = 'e2e_long_names' AND table_name = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+--
+columns: table_name (text 25)
+row: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+tag: SELECT 1
+
+=== #16 (line 16)
+SET search_path = public;
+--
+tag: SET
+
+=== #17 (line 17)
+DROP SCHEMA e2e_long_names CASCADE;
+--
+tag: DROP SCHEMA

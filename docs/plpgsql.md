@@ -126,6 +126,12 @@ an anonymous record.
 reads the column `f` when no function `f` takes the row. A column wins over a
 function in the first form and a function over a column in the second.
 
+## The languages
+
+The languages are `internal`, `c`, `sql` and `plpgsql`. `CREATE LANGUAGE x`
+without a `HANDLER` is `CREATE EXTENSION x`, with `OR REPLACE` as `IF NOT
+EXISTS`. None can be dropped. `COMMENT ON LANGUAGE` is kept.
+
 ## Procedural language
 
 * DECLARE with defaults, CONSTANT, NOT NULL, table.column%TYPE,
@@ -149,10 +155,11 @@ function in the first form and a function over a column in the second.
 * PERFORM, SELECT INTO [STRICT], DML RETURNING INTO, EXECUTE with
   INTO and USING, FOUND and GET DIAGNOSTICS ROW_COUNT.
 * RAISE with levels, percent placeholders, SQLSTATE, named conditions
-  and USING MESSAGE, ERRCODE, DETAIL, HINT, CONSTRAINT, TABLE and SCHEMA
-  (COLUMN and DATATYPE are accepted and dropped). ASSERT and NULL statements.
+  and USING MESSAGE, ERRCODE, DETAIL, HINT, CONSTRAINT, TABLE, SCHEMA,
+  COLUMN and DATATYPE. ASSERT and NULL statements.
 * Nested EXCEPTION blocks with OR, OTHERS, SQLSTATE, SQLERRM and
-  GET STACKED DIAGNOSTICS for the state, message, detail, hint, context and constraint, table and schema names.
+  GET STACKED DIAGNOSTICS for the state, message, detail, hint, context and constraint, table, schema, column and
+  data type names.
 
 ## Cursors
 
@@ -273,8 +280,19 @@ function itself sees the relations, not the functions that it calls.
 
 Triggers receive OLD and NEW fields, TG_OP, TG_NAME, TG_WHEN, TG_LEVEL,
 TG_TABLE_NAME, TG_TABLE_SCHEMA, TG_NARGS and zero-based TG_ARGV subscripts.
-Use ALTER TABLE ... ENABLE or DISABLE TRIGGER with a name, ALL or USER.
+Use ALTER TABLE ... ENABLE or DISABLE TRIGGER with a name, ALL or USER. ALL
+also turns the foreign keys of the table off, for superusers only as in
+PostgreSQL: the referencing table then checks no written row, and the
+referenced table refuses nothing and runs no action. Partitions follow, a check
+that already waits refuses the command (55006), and rows written meanwhile are
+never checked later. `pg_dump --disable-triggers` and the fixture loaders of
+ORMs need this. `key_triggers.rs` owns it; `pg_trigger` doesn't list the
+internal triggers.
 DROP TABLE removes the table's triggers.
+
+`suppress_redundant_updates_trigger()` is the built-in BEFORE UPDATE trigger
+that skips a row that the update doesn't change; `search_triggers.rs` runs it,
+with the ones for `tsvector` columns.
 
 `ALTER TABLE ... ENABLE REPLICA TRIGGER` and `ENABLE ALWAYS TRIGGER` name one
 trigger, and `pg_trigger.tgenabled` shows `O`, `D`, `R` or `A`. A superuser
@@ -328,7 +346,9 @@ EACH ROW [WHEN (...)] EXECUTE FUNCTION f()` makes a row trigger whose time
   TABLE`, all of them run again on the serialized path. Only that second run
   has any effect.
 * `TRUNCATE`, `DROP TABLE`, `ALTER TABLE` and `CREATE INDEX` fail with 55006
-  while events of the table wait.
+  while events of the table wait. A deferred foreign key that still has rows to
+  check doesn't stop them, as it does in PostgreSQL: it is checked at the commit,
+  also after `DISABLE TRIGGER ALL`.
 * `pg_constraint` has a row of type `t` for each. Only `DROP TRIGGER` removes it.
 
 `ALTER TRIGGER ... RENAME TO` and `ALTER TABLE ... RENAME CONSTRAINT` change

@@ -435,18 +435,18 @@ Z 49
 -- unique insert
 1
 2
-E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_b"', 'D': 'Key (b)=(two) already exists.'}
+E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_b"', 'D': 'Key (b)=(two) already exists.', 's': 'public', 't': 'proto_data', 'n': 'proto_b'}
 Z 49
 -- unique update
 1
 2
-E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_b"', 'D': 'Key (b)=(two) already exists.'}
+E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_b"', 'D': 'Key (b)=(two) already exists.', 's': 'public', 't': 'proto_data', 'n': 'proto_b'}
 Z 49
 -- unique copy
 1
 2
 G 00000200000000
-E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_b"', 'D': 'Key (b)=(two) already exists.', 'W': 'COPY proto_data, line 2'}
+E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_b"', 'D': 'Key (b)=(two) already exists.', 'W': 'COPY proto_data, line 2', 's': 'public', 't': 'proto_data', 'n': 'proto_b'}
 Z 49
 -- unchanged heap
 T [('count', False, 0, 20, 8, -1, 0)]
@@ -541,17 +541,17 @@ Z 49
 -- check detail
 1
 2
-E {'S': 'ERROR', 'C': '23514', 'M': 'new row for relation "proto_child" violates check constraint "proto_child_id_check"', 'D': 'Failing row contains (-1, 1).'}
+E {'S': 'ERROR', 'C': '23514', 'M': 'new row for relation "proto_child" violates check constraint "proto_child_id_check"', 'D': 'Failing row contains (-1, 1).', 's': 'public', 't': 'proto_child', 'n': 'proto_child_id_check'}
 Z 49
 -- not null detail
 1
 2
-E {'S': 'ERROR', 'C': '23502', 'M': 'null value in column "id" of relation "proto_child" violates not-null constraint', 'D': 'Failing row contains (null, 1).'}
+E {'S': 'ERROR', 'C': '23502', 'M': 'null value in column "id" of relation "proto_child" violates not-null constraint', 'D': 'Failing row contains (null, 1).', 's': 'public', 't': 'proto_child', 'c': 'id'}
 Z 49
 -- missing parent detail
 1
 2
-E {'S': 'ERROR', 'C': '23503', 'M': 'insert or update on table "proto_child" violates foreign key constraint "proto_child_p_fkey"', 'D': 'Key (p)=(99) is not present in table "proto_data".'}
+E {'S': 'ERROR', 'C': '23503', 'M': 'insert or update on table "proto_child" violates foreign key constraint "proto_child_p_fkey"', 'D': 'Key (p)=(99) is not present in table "proto_data".', 's': 'public', 't': 'proto_child', 'n': 'proto_child_p_fkey'}
 Z 49
 -- savepoint
 C 424547494e00
@@ -561,7 +561,7 @@ Z 54
 -- referenced parent detail
 1
 2
-E {'S': 'ERROR', 'C': '23503', 'M': 'update or delete on table "proto_data" violates foreign key constraint "proto_child_p_fkey" on table "proto_child"', 'D': 'Key (a)=(1) is still referenced from table "proto_child".'}
+E {'S': 'ERROR', 'C': '23503', 'M': 'update or delete on table "proto_data" violates foreign key constraint "proto_child_p_fkey" on table "proto_child"', 'D': 'Key (a)=(1) is still referenced from table "proto_child".', 's': 'public', 't': 'proto_child', 'n': 'proto_child_p_fkey'}
 Z 45
 -- rollback to
 1
@@ -665,7 +665,7 @@ Z 49
 1
 2
 G 0000010000
-E {'S': 'ERROR', 'C': '23514', 'M': 'value for domain proto_positive violates check constraint "proto_positive_check"', 'W': 'COPY proto_check, line 2, column v: "-1"'}
+E {'S': 'ERROR', 'C': '23514', 'M': 'value for domain proto_positive violates check constraint "proto_positive_check"', 'W': 'COPY proto_check, line 2, column v: "-1"', 's': 'public', 'd': 'proto_positive', 'n': 'proto_positive_check'}
 Z 49
 -- domain copy rollback
 T [('count', False, 0, 20, 8, -1, 0)]
@@ -1432,4 +1432,101 @@ C 44524f50205441424c4500
 C 554e4c495354454e00
 C 524553455400
 S 636c69656e745f656e636f64696e67005554463800
+Z 49
+-- error fields setup
+N {'S': 'NOTICE', 'C': '00000', 'M': 'schema "proto_orm" does not exist, skipping'}
+C 44524f5020534348454d4100
+C 43524541544520534348454d4100
+C 43524541544520444f4d41494e00
+C 435245415445205441424c4500
+C 435245415445205441424c4500
+Z 49
+-- error fields prepare
+1
+2
+C 494e534552542030203100
+Z 49
+-- error fields unique
+2
+E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "p_pkey"', 'D': 'Key (id)=(1) already exists.', 's': 'proto_orm', 't': 'p', 'n': 'p_pkey'}
+Z 49
+-- error fields not null
+2
+E {'S': 'ERROR', 'C': '23502', 'M': 'null value in column "a" of relation "p" violates not-null constraint', 'D': 'Failing row contains (2, null, 1, 1).', 's': 'proto_orm', 't': 'p', 'c': 'a'}
+Z 49
+-- error fields check
+2
+E {'S': 'ERROR', 'C': '23514', 'M': 'new row for relation "p" violates check constraint "cpos"', 'D': 'Failing row contains (2, 1, 1, -1).', 's': 'proto_orm', 't': 'p', 'n': 'cpos'}
+Z 49
+-- error fields domain
+E {'S': 'ERROR', 'C': '23514', 'M': 'value for domain proto_orm.pos violates check constraint "pos_check"', 's': 'proto_orm', 'd': 'pos', 'n': 'pos_check'}
+Z 49
+-- error fields foreign key
+E {'S': 'ERROR', 'C': '23503', 'M': 'insert or update on table "ch" violates foreign key constraint "chfk"', 'D': 'Key (pid)=(7) is not present in table "p".', 's': 'proto_orm', 't': 'ch', 'n': 'chfk'}
+Z 49
+-- parameters oid columns
+1
+t 00040000001a000000130000001a0000001a
+T [('?column?', False, 0, 23, 4, -1, 0)]
+Z 49
+-- parameters oid lists
+1
+t 000300000404000003eb00000404
+T [('?column?', False, 0, 23, 4, -1, 0)]
+Z 49
+-- parameters oid in
+1
+t 00030000001a0000001a00000013
+T [('?column?', False, 0, 23, 4, -1, 0)]
+Z 49
+-- parameters reg casts
+1
+t 00020000089d0000001a
+T [('?column?', False, 0, 23, 4, -1, 0)]
+Z 49
+-- parameters regtype
+1
+t 00030000089e000008a30000001e
+T [('regtype', False, 0, 2206, 4, -1, 0), ('regtype', False, 0, 2211, -1, -1, 0), ('oidvector', False, 0, 30, -1, -1, 0)]
+Z 49
+-- prepared list setup
+1
+1
+Z 49
+-- prepared list
+T [('name', True, 1, 25, -1, -1, 0), ('statement', True, 2, 25, -1, -1, 0), ('parameter_types', True, 4, 2211, -1, -1, 0), ('result_types', True, 5, 2211, -1, -1, 0), ('from_sql', True, 6, 16, 1, -1, 0), ('generic_plans', True, 7, 20, 8, -1, 0), ('custom_plans', True, 8, 20, 8, -1, 0)]
+D 0007000000066c69737465640000000e73656c6563742024313a3a696e74000000097b696e74656765727d000000097b696e74656765727d000000016600000001300000000130
+D 0007000000026c7700000024696e7365727420696e746f2070726f746f5f6f726d2e63682076616c7565732028243129000000097b696e74656765727dffffffff000000016600000001300000000130
+C 53454c454354203200
+Z 49
+-- prepared list closed
+3
+3
+3
+Z 49
+-- prepared list after close
+T [('count', False, 0, 20, 8, -1, 0)]
+D 00010000000130
+C 53454c454354203100
+Z 49
+-- cached plan setup
+C 435245415445205441424c4500
+Z 49
+-- cached plan prepare
+1
+Z 49
+-- cached plan changed
+C 414c544552205441424c4500
+C 424547494e00
+Z 54
+-- cached plan error
+E {'S': 'ERROR', 'C': '0A000', 'M': 'cached plan must not change result type', 'R': 'RevalidateCachedQuery'}
+Z 45
+-- cached plan rollback
+C 524f4c4c4241434b00
+Z 49
+-- cached plan closed
+3
+Z 49
+-- error fields cleanup
 Z 49

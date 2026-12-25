@@ -1,0 +1,165 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE LANGUAGE plpgsql;
+--
+ERROR 42710 extension "plpgsql" already exists
+
+=== #2 (line 2)
+CREATE OR REPLACE LANGUAGE plpgsql;
+--
+notice: NOTICE 42710 extension "plpgsql" already exists, skipping
+tag: CREATE EXTENSION
+
+=== #3 (line 3)
+CREATE OR REPLACE TRUSTED PROCEDURAL LANGUAGE plpgsql;
+--
+notice: NOTICE 42710 extension "plpgsql" already exists, skipping
+tag: CREATE EXTENSION
+
+=== #4 (line 4)
+CREATE TRUSTED LANGUAGE plpgsql;
+--
+ERROR 42710 extension "plpgsql" already exists
+
+=== #5 (line 5)
+CREATE LANGUAGE w24_nolang;
+--
+ERROR 0A000 extension "w24_nolang" is not available
+
+=== #6 (line 6)
+CREATE OR REPLACE LANGUAGE w24_nolang;
+--
+ERROR 0A000 extension "w24_nolang" is not available
+
+=== #7 (line 7)
+CREATE LANGUAGE plpgsql HANDLER plpgsql_call_handler;
+--
+ERROR 42710 language "plpgsql" already exists
+
+=== #8 (line 8)
+CREATE LANGUAGE sql HANDLER plpgsql_call_handler;
+--
+ERROR 42710 language "sql" already exists
+
+=== #9 (line 9)
+CREATE LANGUAGE w24_nolang HANDLER w24_missing;
+--
+ERROR 42883 function w24_missing() does not exist
+
+=== #10 (line 10)
+CREATE LANGUAGE w24_nolang HANDLER plpgsql_call_handler INLINE w24_missing;
+--
+ERROR 42883 function w24_missing(internal) does not exist
+
+=== #11 (line 11)
+COMMENT ON LANGUAGE w24_nolang IS 'x';
+--
+ERROR 42704 language "w24_nolang" does not exist
+
+=== #12 (line 12)
+COMMENT ON LANGUAGE sql IS 'w24 sql';
+--
+tag: COMMENT
+
+=== #13 (line 13)
+SELECT obj_description(oid, 'pg_language') FROM pg_language WHERE lanname IN ('sql', 'c', 'plpgsql', 'internal') ORDER BY lanname;
+--
+columns: obj_description (text 25)
+row: dynamically-loaded C functions
+row: built-in functions
+row: PL/pgSQL procedural language
+row: w24 sql
+tag: SELECT 4
+
+=== #14 (line 14)
+COMMENT ON PROCEDURAL LANGUAGE sql IS 'SQL-language functions';
+--
+tag: COMMENT
+
+=== #15 (line 15)
+DROP LANGUAGE plpgsql;
+--
+ERROR 2BP01 cannot drop language plpgsql because extension plpgsql requires it
+
+=== #16 (line 16)
+DROP LANGUAGE plpgsql CASCADE;
+--
+ERROR 2BP01 cannot drop language plpgsql because extension plpgsql requires it
+
+=== #17 (line 17)
+DROP LANGUAGE IF EXISTS plpgsql;
+--
+ERROR 2BP01 cannot drop language plpgsql because extension plpgsql requires it
+
+=== #18 (line 18)
+DROP LANGUAGE sql;
+--
+ERROR 2BP01 cannot drop language sql because it is required by the database system
+
+=== #19 (line 19)
+DROP PROCEDURAL LANGUAGE c CASCADE;
+--
+ERROR 2BP01 cannot drop language c because it is required by the database system
+
+=== #20 (line 20)
+DROP LANGUAGE internal RESTRICT;
+--
+ERROR 2BP01 cannot drop language internal because it is required by the database system
+
+=== #21 (line 21)
+DROP LANGUAGE w24_nolang;
+--
+ERROR 42704 language "w24_nolang" does not exist
+
+=== #22 (line 22)
+DROP LANGUAGE IF EXISTS w24_nolang;
+--
+notice: NOTICE 00000 language "w24_nolang" does not exist, skipping
+tag: DROP LANGUAGE
+
+=== #23 (line 23)
+DROP LANGUAGE plpgsql, w24_nolang;
+--
+ERROR 42704 language "w24_nolang" does not exist
+
+=== #24 (line 24)
+CREATE ROLE w24_lang_user;
+--
+tag: CREATE ROLE
+
+=== #25 (line 25)
+SET ROLE w24_lang_user;
+--
+tag: SET
+
+=== #26 (line 26)
+CREATE LANGUAGE w24_nolang HANDLER plpgsql_call_handler;
+--
+ERROR 42501 must be superuser to create custom procedural language
+
+=== #27 (line 27)
+COMMENT ON LANGUAGE sql IS 'x';
+--
+ERROR 42501 must be owner of language sql
+
+=== #28 (line 28)
+DROP LANGUAGE sql;
+--
+ERROR 42501 must be owner of language sql
+
+=== #29 (line 29)
+RESET ROLE;
+--
+tag: RESET
+
+=== #30 (line 30)
+DROP ROLE w24_lang_user;
+--
+tag: DROP ROLE
+
+=== #31 (line 31)
+DO $$ BEGIN NULL; END $$;
+--
+tag: DO

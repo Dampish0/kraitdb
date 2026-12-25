@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The longest chain of ANDs or ORs that keeps its left grouping.
+const LONG_JUNCTION: usize = 100;
+
 impl<'a> Parser<'a> {
     pub(super) fn expr(&mut self) -> Result<Expr, SqlError> {
         self.enter()?;
@@ -15,22 +18,40 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn or_expr(&mut self) -> Result<Expr, SqlError> {
-        let mut left = self.and_expr()?;
+        let first = self.and_expr()?;
+        let mut rest = Vec::new();
         while self.is_kw("or") {
             let position = self.bump().start;
-            let right = self.and_expr()?;
-            left = self.binary(BinaryOp::Or, left, right, position)?;
+            rest.push((position, self.and_expr()?));
         }
-        Ok(left)
+        self.junction(&BinaryOp::Or, first, rest)
     }
 
     pub(super) fn and_expr(&mut self) -> Result<Expr, SqlError> {
-        let mut left = self.not_expr()?;
+        let first = self.not_expr()?;
+        let mut rest = Vec::new();
         while self.is_kw("and") {
             let position = self.bump().start;
-            let right = self.not_expr()?;
-            left = self.binary(BinaryOp::And, left, right, position)?;
+            rest.push((position, self.not_expr()?));
         }
+        self.junction(&BinaryOp::And, first, rest)
+    }
+
+    /// A chain of ANDs or ORs, whose terms come with the place of the
+    /// operator before them. A short one groups to the left. A long one, as
+    /// ORMs write with thousands of terms, becomes a flat tree with the terms
+    /// in the same order, so its height stays within `MAX_HEIGHT`.
+    fn junction(&self, op: &BinaryOp, first: Expr, mut rest: Vec<(usize, Expr)>) -> Result<Expr, SqlError> {
+        if rest.len() > LONG_JUNCTION {
+            let mut tail = rest.split_off(rest.len() / 2).into_iter();
+            if let Some((position, head)) = tail.next() {
+                let left = self.junction(op, first, rest)?;
+                let right = self.junction(op, head, tail.collect())?;
+                return self.binary(op.clone(), left, right, position);
+            }
+        }
+        let mut left = first;
+        for (position, right) in rest { left = self.binary(op.clone(), left, right, position)?; }
         Ok(left)
     }
 
@@ -492,6 +513,10 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        let last = name.rsplit('\0').next().unwrap_or("");
+        let name = if last.starts_with('#') && !last.starts_with(crate::lexer::PIN) {
+            format!("{}{}", crate::WRITTEN, name)
+        } else { name };
         let call = self.node(ExprKind::Function { name, args, star, distinct, builtin: false }, position)?;
         if self.eat_kw("within") {
             self.expect_kw("group")?;

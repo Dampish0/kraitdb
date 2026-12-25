@@ -7,6 +7,7 @@ use ddl::{Alteration, Argument};
 use operators::{OperatorChange, OperatorDef, OperatorRef};
 use casts::CastDef;
 use collations::CollationCommand;
+use search::SearchCommand;
 use events::{EventTriggerChange, EventTriggerDef};
 use parser::Cursor;
 
@@ -31,11 +32,23 @@ pub enum Target {
     Operator(OperatorRef),
     Cast(Box<(Argument, Argument)>),
     Collation(String),
+    SearchConfiguration(String),
     EventTrigger(String),
     Statistics(String),
     LargeObject(u32),
+    Language(String),
     /// A kind that isn't stored here.
     Unsupported(String),
+}
+
+/// `CREATE LANGUAGE` with a HANDLER; names keep the schema before a NUL.
+pub struct LanguageDef {
+    pub replace: bool,
+    pub trusted: bool,
+    pub name: String,
+    pub handler: String,
+    pub inline: Option<String>,
+    pub validator: Option<String>,
 }
 
 pub enum ObjectCommand {
@@ -56,6 +69,10 @@ pub enum ObjectCommand {
     /// Whether `IF EXISTS` was written, and the source and target types.
     DropCast(bool, Box<(Argument, Argument)>),
     Collation(CollationCommand),
+    Search(SearchCommand),
+    CreateLanguage(Box<LanguageDef>),
+    /// Whether `IF EXISTS` was written, and the names.
+    DropLanguage(bool, Vec<String>),
     CreateEventTrigger(Box<EventTriggerDef>),
     AlterEventTrigger(String, EventTriggerChange),
     /// Whether `IF EXISTS` was written, the names and whether `CASCADE` was.
@@ -123,9 +140,15 @@ impl Cursor<'_> {
                 self.need("object")?;
                 Target::LargeObject(self.large_object_id()?)
             }
-            "access" | "conversion" | "foreign" | "language" | "publication" | "rule"
-            | "server" | "subscription" | "tablespace" | "text" | "transform"
-            | "procedural" => {
+            "text" if self.word(0) == "search" && self.word(1) == "configuration" => {
+                self.need("search")?;
+                self.need("configuration")?;
+                Target::SearchConfiguration(self.object()?)
+            }
+            "language" => Target::Language(self.id()?),
+            "procedural" => { self.need("language")?; Target::Language(self.id()?) }
+            "access" | "conversion" | "foreign" | "publication" | "rule"
+            | "server" | "subscription" | "tablespace" | "text" | "transform" => {
                 self.until(&["is"]);
                 Target::Unsupported(kind.to_ascii_uppercase())
             }
@@ -144,6 +167,29 @@ impl Cursor<'_> {
         }
         let replace = self.word(0) == "create" && self.word(1) == "or" && self.word(2) == "replace";
         let skip = if replace { 3 } else { 1 };
+        let mut at = skip;
+        while matches!(self.word(at), "trusted" | "procedural") { at = at.saturating_add(1); }
+        if self.word(at) == "language" && matches!(self.word(0), "create" | "drop") {
+            let create = self.word(0) == "create";
+            let trusted = self.word(skip) == "trusted";
+            for _ in 0..=at { self.bump(); }
+            if create {
+                let name = self.id()?;
+                self.need("handler")?;
+                let handler = self.object()?;
+                let inline = if self.eat("inline") { Some(self.object()?) } else { None };
+                let validator = if self.eat("validator") { Some(self.object()?) }
+                    else { if self.eat("no") { self.need("validator")?; } None };
+                return Ok(Some(ObjectCommand::CreateLanguage(Box::new(LanguageDef {
+                    replace, trusted, name, handler, inline, validator }))));
+            }
+            let missing = self.eat("if");
+            if missing { self.need("exists")?; }
+            let mut names = vec![self.id()?];
+            while self.eat(",") { names.push(self.id()?); }
+            if !self.eat("cascade") { self.eat("restrict"); }
+            return Ok(Some(ObjectCommand::DropLanguage(missing, names)));
+        }
         if self.word(skip) == "cast" && matches!(self.word(0), "create" | "drop") {
             let create = self.word(0) == "create";
             for _ in 0..=skip { self.bump(); }
@@ -158,6 +204,12 @@ impl Cursor<'_> {
             let verb = self.word(0).to_string();
             for _ in 0..=skip { self.bump(); }
             return Ok(Some(ObjectCommand::Collation(self.collation_command(&verb)?)));
+        }
+        if self.word(1) == "text" && self.word(2) == "search" && self.word(3) == "configuration"
+            && matches!(self.word(0), "create" | "drop" | "alter") {
+            let verb = self.word(0).to_string();
+            for _ in 0..4 { self.bump(); }
+            return Ok(Some(ObjectCommand::Search(self.search_command(&verb)?)));
         }
         if self.word(1) == "event" && self.word(2) == "trigger" && matches!(self.word(0), "create" | "drop" | "alter") {
             let verb = self.word(0).to_string();

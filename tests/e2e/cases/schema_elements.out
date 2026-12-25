@@ -1,0 +1,405 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE ROLE se_a;
+--
+tag: CREATE ROLE
+
+=== #2 (line 3)
+CREATE ROLE se_b;
+--
+tag: CREATE ROLE
+
+=== #3 (line 4)
+CREATE FUNCTION se_keep() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #4 (line 5)
+CREATE SCHEMA se1 CREATE TABLE t (id serial PRIMARY KEY, v text) CREATE VIEW w AS SELECT * FROM t CREATE INDEX ti ON t (v) CREATE SEQUENCE q;
+--
+tag: CREATE SCHEMA
+
+=== #5 (line 6)
+SELECT c.oid::regclass::text, c.relkind FROM pg_class c WHERE relnamespace = 'se1'::regnamespace ORDER BY 1;
+--
+columns: oid (text 25) | relkind (char 18)
+row: se1.q | S
+row: se1.t | r
+row: se1.t_id_seq | S
+row: se1.t_pkey | i
+row: se1.ti | i
+row: se1.w | v
+tag: SELECT 6
+
+=== #6 (line 7)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #7 (line 8)
+INSERT INTO se1.t (v) VALUES ('a'), ('b');
+--
+tag: INSERT 0 2
+
+=== #8 (line 9)
+SELECT * FROM se1.w ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | a
+row: 2 | b
+tag: SELECT 2
+
+=== #9 (line 10)
+SELECT pg_get_viewdef('se1.w'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id,\n    v\n   FROM se1.t;"
+tag: SELECT 1
+
+=== #10 (line 12)
+CREATE SCHEMA AUTHORIZATION se_a;
+--
+tag: CREATE SCHEMA
+
+=== #11 (line 13)
+CREATE SCHEMA IF NOT EXISTS AUTHORIZATION se_a;
+--
+notice: NOTICE 42P06 schema "se_a" already exists, skipping
+tag: CREATE SCHEMA
+
+=== #12 (line 14)
+CREATE SCHEMA AUTHORIZATION se_a;
+--
+ERROR 42P06 schema "se_a" already exists
+
+=== #13 (line 15)
+CREATE SCHEMA AUTHORIZATION se_nobody;
+--
+ERROR 42704 role "se_nobody" does not exist
+
+=== #14 (line 16)
+CREATE SCHEMA se8 AUTHORIZATION se_nobody;
+--
+ERROR 42704 role "se_nobody" does not exist
+
+=== #15 (line 18)
+CREATE SCHEMA se2 AUTHORIZATION se_a CREATE TABLE t (id int) GRANT SELECT ON t TO se_b WITH GRANT OPTION CREATE VIEW v AS SELECT 1 AS one;
+--
+tag: CREATE SCHEMA
+
+=== #16 (line 19)
+SELECT nspname, nspowner::regrole::text = 'se_a' AS a FROM pg_namespace WHERE nspname IN ('se1', 'se2', 'se_a') ORDER BY 1;
+--
+columns: nspname (name 19) | a (bool 16)
+row: se1 | f
+row: se2 | t
+row: se_a | t
+tag: SELECT 3
+
+=== #17 (line 20)
+SELECT relname, relowner::regrole::text, relacl::text FROM pg_class WHERE relnamespace = 'se2'::regnamespace ORDER BY 1;
+--
+columns: relname (name 19) | relowner (text 25) | relacl (text 25)
+row: t | se_a | {se_a=arwdDxtm/se_a,se_b=r*/se_a}
+row: v | se_a | NULL
+tag: SELECT 2
+
+=== #18 (line 21)
+SELECT current_user = session_user AS same;
+--
+columns: same (bool 16)
+row: t
+tag: SELECT 1
+
+=== #19 (line 23)
+CREATE SCHEMA se3 GRANT SELECT ON v TO se_b CREATE VIEW v AS SELECT * FROM tt CREATE TABLE tt (id int DEFAULT nextval('q')) CREATE SEQUENCE q;
+--
+tag: CREATE SCHEMA
+
+=== #20 (line 24)
+INSERT INTO se3.tt DEFAULT VALUES RETURNING id;
+--
+columns: id (int4 23)
+row: 1
+tag: INSERT 0 1
+
+=== #21 (line 25)
+CREATE SCHEMA se5 CREATE TABLE a (id int REFERENCES b (id)) CREATE TABLE b (id int PRIMARY KEY);
+--
+ERROR 42P01 relation "b" does not exist
+
+=== #22 (line 26)
+CREATE SCHEMA se5 CREATE TABLE a (id int) CREATE TABLE a (id int);
+--
+ERROR 42P07 relation "a" already exists
+
+=== #23 (line 27)
+CREATE SCHEMA se5 CREATE TABLE IF NOT EXISTS a (id int) CREATE TABLE IF NOT EXISTS a (id int);
+--
+notice: NOTICE 42P07 relation "a" already exists, skipping
+tag: CREATE SCHEMA
+
+=== #24 (line 28)
+CREATE SCHEMA se6 CREATE TABLE a (id int) PARTITION BY LIST (id) CREATE TABLE b PARTITION OF a DEFAULT CREATE TABLE c (LIKE a);
+--
+tag: CREATE SCHEMA
+
+=== #25 (line 29)
+CREATE SCHEMA se7 CREATE TABLE t (id int) CREATE TRIGGER tr BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION se_keep() GRANT USAGE, CREATE ON SCHEMA se7 TO se_b;
+--
+tag: CREATE SCHEMA
+
+=== #26 (line 30)
+SELECT tgname, tgrelid::regclass::text FROM pg_trigger WHERE tgrelid = 'se7.t'::regclass;
+--
+columns: tgname (name 19) | tgrelid (text 25)
+row: tr | se7.t
+tag: SELECT 1
+
+=== #27 (line 31)
+SELECT has_schema_privilege('se_b', 'se7', 'create');
+--
+columns: has_schema_privilege (bool 16)
+row: t
+tag: SELECT 1
+
+=== #28 (line 32)
+CREATE SCHEMA "se 9" CREATE TABLE "se 9".t (id int) CREATE UNIQUE INDEX ON t (id);
+--
+tag: CREATE SCHEMA
+
+=== #29 (line 33)
+SELECT c.oid::regclass::text FROM pg_class c WHERE relnamespace = '"se 9"'::regnamespace ORDER BY 1;
+--
+columns: oid (text 25)
+row: "\"se 9\".t"
+row: "\"se 9\".t_id_idx"
+tag: SELECT 2
+
+=== #30 (line 35)
+CREATE SCHEMA se10 CREATE TABLE public.t (id int);
+--
+ERROR 42P15 CREATE specifies a schema (public) different from the one being created (se10)
+
+=== #31 (line 36)
+CREATE SCHEMA se10 CREATE SEQUENCE public.q;
+--
+ERROR 42P15 CREATE specifies a schema (public) different from the one being created (se10)
+
+=== #32 (line 37)
+CREATE SCHEMA se10 CREATE VIEW public.v AS SELECT 1;
+--
+ERROR 42P15 CREATE specifies a schema (public) different from the one being created (se10)
+
+=== #33 (line 38)
+CREATE SCHEMA se10 CREATE INDEX ON se1.t (v);
+--
+ERROR 42P15 CREATE specifies a schema (se1) different from the one being created (se10)
+
+=== #34 (line 39)
+CREATE SCHEMA se10 CREATE TRIGGER tr BEFORE INSERT ON se1.t FOR EACH ROW EXECUTE FUNCTION se_keep();
+--
+ERROR 42P15 CREATE specifies a schema (se1) different from the one being created (se10)
+
+=== #35 (line 40)
+CREATE SCHEMA se10 CREATE UNIQUE INDEX ON nope (id);
+--
+ERROR 42P01 relation "se10.nope" does not exist
+
+=== #36 (line 41)
+CREATE SCHEMA IF NOT EXISTS se1 CREATE TABLE z (id int);
+--
+ERROR 0A000 CREATE SCHEMA IF NOT EXISTS cannot include schema elements [position 33]
+
+=== #37 (line 42)
+CREATE SCHEMA se10 CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'select 1';
+--
+ERROR 42601 syntax error at or near "FUNCTION" [position 27]
+
+=== #38 (line 43)
+CREATE SCHEMA se10 CREATE MATERIALIZED VIEW m AS SELECT 1;
+--
+ERROR 42601 syntax error at or near "MATERIALIZED" [position 27]
+
+=== #39 (line 44)
+CREATE SCHEMA se10 CREATE DOMAIN d AS int;
+--
+ERROR 42601 syntax error at or near "DOMAIN" [position 27]
+
+=== #40 (line 45)
+CREATE SCHEMA se10 CREATE TEMP TABLE t (id int);
+--
+ERROR 42P16 cannot create temporary relation in non-temporary schema [position 38]
+
+=== #41 (line 46)
+CREATE SCHEMA se10 CREATE TABLE t AS SELECT 1 AS x;
+--
+ERROR 42601 syntax error at or near "AS" [position 35]
+
+=== #42 (line 47)
+CREATE SCHEMA se10 DROP TABLE t;
+--
+ERROR 42601 syntax error at or near "DROP" [position 20]
+
+=== #43 (line 48)
+SELECT count(*) FROM pg_namespace WHERE nspname = 'se10';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #44 (line 49)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #45 (line 50)
+CREATE SCHEMA se11 CREATE TABLE t (id int);
+--
+tag: CREATE SCHEMA
+transaction status: T
+
+=== #46 (line 51)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"$user\", public"
+tag: SHOW
+transaction status: T
+
+=== #47 (line 52)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #48 (line 53)
+DO $$ BEGIN CREATE SCHEMA se11 CREATE TABLE t1 (id int) CREATE TABLE t2 (id int); END $$;
+--
+tag: DO
+
+=== #49 (line 54)
+SELECT tablename FROM pg_tables WHERE schemaname = 'se11' ORDER BY 1;
+--
+columns: tablename (name 19)
+row: t1
+row: t2
+tag: SELECT 2
+
+=== #50 (line 56)
+GRANT CREATE ON DATABASE rattledb TO se_b;
+--
+tag: GRANT
+
+=== #51 (line 57)
+SET ROLE se_b;
+--
+tag: SET
+
+=== #52 (line 58)
+CREATE SCHEMA AUTHORIZATION CURRENT_USER CREATE TABLE t (id int);
+--
+tag: CREATE SCHEMA
+
+=== #53 (line 59)
+CREATE SCHEMA AUTHORIZATION se_a;
+--
+ERROR 42501 must be able to SET ROLE "se_a"
+
+=== #54 (line 60)
+CREATE SCHEMA se12 CREATE TABLE t (id int REFERENCES se1.t);
+--
+ERROR 42501 permission denied for schema se1
+
+=== #55 (line 61)
+RESET ROLE;
+--
+tag: RESET
+
+=== #56 (line 62)
+SELECT nspname, nspowner::regrole::text FROM pg_namespace WHERE nspname IN ('se_b', 'se12');
+--
+columns: nspname (name 19) | nspowner (text 25)
+row: se_b | se_b
+tag: SELECT 1
+
+=== #57 (line 64)
+CREATE FUNCTION se_ev() RETURNS event_trigger LANGUAGE plpgsql AS $$ DECLARE r record; BEGIN RAISE NOTICE '% %', tg_event, tg_tag; IF tg_event = 'ddl_command_end' THEN FOR r IN SELECT * FROM pg_event_trigger_ddl_commands() WHERE command_tag NOT LIKE '%SEQUENCE' LOOP RAISE NOTICE '  % % %', r.command_tag, r.object_type, r.object_identity; END LOOP; END IF; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #58 (line 65)
+CREATE EVENT TRIGGER se_start ON ddl_command_start EXECUTE FUNCTION se_ev();
+--
+tag: CREATE EVENT TRIGGER
+
+=== #59 (line 66)
+CREATE EVENT TRIGGER se_end ON ddl_command_end EXECUTE FUNCTION se_ev();
+--
+tag: CREATE EVENT TRIGGER
+
+=== #60 (line 67)
+CREATE SCHEMA se13 CREATE VIEW w AS SELECT * FROM t CREATE TABLE t (id int PRIMARY KEY, v text) CREATE INDEX ti ON t (v);
+--
+notice: NOTICE 00000 ddl_command_start CREATE SCHEMA
+notice: NOTICE 00000 ddl_command_end CREATE SCHEMA
+notice: NOTICE 00000   CREATE SCHEMA schema se13
+notice: NOTICE 00000   CREATE TABLE table se13.t
+notice: NOTICE 00000   CREATE INDEX index se13.t_pkey
+notice: NOTICE 00000   CREATE VIEW view se13.w
+notice: NOTICE 00000   CREATE INDEX index se13.ti
+tag: CREATE SCHEMA
+
+=== #61 (line 68)
+DROP EVENT TRIGGER se_start;
+--
+tag: DROP EVENT TRIGGER
+
+=== #62 (line 69)
+DROP EVENT TRIGGER se_end;
+--
+tag: DROP EVENT TRIGGER
+
+=== #63 (line 70)
+DROP FUNCTION se_ev();
+--
+tag: DROP FUNCTION
+
+=== #64 (line 71)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #65 (line 72)
+DROP SCHEMA se1, se2, se3, se5, se6, se7, "se 9", se11, se13, se_a, se_b CASCADE;
+--
+tag: DROP SCHEMA
+
+=== #66 (line 73)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #67 (line 74)
+REVOKE CREATE ON DATABASE rattledb FROM se_b;
+--
+tag: REVOKE
+
+=== #68 (line 75)
+DROP FUNCTION se_keep();
+--
+tag: DROP FUNCTION
+
+=== #69 (line 76)
+DROP ROLE se_a;
+--
+tag: DROP ROLE
+
+=== #70 (line 77)
+DROP ROLE se_b;
+--
+tag: DROP ROLE

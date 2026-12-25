@@ -46,6 +46,12 @@ mod literals;
 mod named;
 mod rows;
 mod record_call;
+mod regtype;
+mod convalidated;
+mod statements;
+pub use prepared_list::{PreparedList, PreparedRow};
+mod vectors;
+pub use convalidated::sets_convalidated;
 mod builtin_names;
 mod table_map;
 mod temporary;
@@ -60,6 +66,7 @@ mod policies;
 mod functions_user;
 mod procedures;
 mod trigger;
+mod key_triggers;
 use std::cell::{RefCell, Ref};
 pub use functions_user::{Plans, SESSION_STACK};
 mod namespace;
@@ -76,6 +83,7 @@ mod persistence;
 mod methods;
 mod exclusion;
 mod stored;
+mod stored_types;
 mod access;
 mod explain;
 mod explained;
@@ -110,6 +118,7 @@ mod operator_dependencies;
 mod row_compare;
 mod casts;
 mod collations;
+mod languages;
 mod eval;
 mod query;
 mod window;
@@ -125,15 +134,21 @@ mod cursors;
 pub use cursors::Cursors;
 mod signals;
 pub use signals::Signals;
-mod statements;
+mod prepared_list;
 mod functions;
 mod scalar;
 mod search;
+mod search_configs;
+mod search_documents;
+mod typed_tables;
 mod search_triggers;
 mod extensions;
+mod tablefunc;
+mod extension_schemas;
 mod geometry;
 mod ranges_user;
 mod held;
+mod in_list;
 mod hstore_ext;
 mod extras;
 mod arrays;
@@ -165,7 +180,7 @@ use catalog::{display, ColumnDef, Row, Table};
 use eval::{eval, AggState};
 
 /// The `server_version` reported to clients: the PostgreSQL version rattleDB speaks, then rattleDB's own.
-pub const SERVER_VERSION: &str = "17.11 (rattleDB 0.0.0)";
+pub const SERVER_VERSION: &str = "17.11 (rattleDB 0.2.0-alpha)";
 
 /// PostgreSQL's limit on the columns of a table.
 const MAX_COLUMNS: usize = 1600;
@@ -226,11 +241,16 @@ pub struct Engine {
     temporary: Temporary,
     /// Temporary state that a called routine changed (see `take_back`).
     returned: RefCell<Option<temporary::Returned>>,
+    /// The CHECK constraints that only bind with the database, so that the
+    /// attempt without it isn't made again for every row.
+    engine_checks: RefCell<std::collections::BTreeSet<u32>>,
     /// The count of `Runtime::edits` that the definitions here include.
     edits: usize,
     /// Which commits the statements of the routine that runs here see.
     reading: advance::Reading,
     view_depth: std::cell::Cell<usize>,
+    /// While EXPLAIN ANALYZE runs: the rows that each arm of a set operation returned.
+    tallies: std::cell::RefCell<Option<std::collections::BTreeMap<(usize,usize),usize>>>,
     view_role: std::cell::Cell<Option<u32>>,
     /// The right to read what is being planned was checked before.
     cleared: std::cell::Cell<bool>,
@@ -294,6 +314,8 @@ struct Target {
     name: String,
     /// The table's OID and the column's number, for a column taken straight from a table.
     origin: Option<(u32, i16)>,
+    /// The collation that a view or `CREATE TABLE AS` column of this gets, or 0.
+    collation: u32,
 }
 
 impl Target {

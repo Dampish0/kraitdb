@@ -27,6 +27,7 @@ use deparse::*;
 use relations::*;
 use routines::*;
 use activity::*;
+pub(crate) use activity::stamp;
 pub(super) use resolve::oid as type_oid;
 pub(super) use query_text::Printer;
 pub(super) use query_tree::Reader;
@@ -59,7 +60,7 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
                 let ty = match int(wire) {
                     24 if !matches!(name,"typinput"|"typoutput"|"amhandler"|"amproc") => Type::Int8,
                     22 => Type::Array(21),
-                    30 | 1028 => Type::Array(20),
+                    30 | 1028 | 2211 => Type::Array(20),
                     1002 | 1003 | 1009 | 1034 => Type::Array(25),
                     _ => parameter_type(int(wire)).unwrap_or(Type::Text),
                 };
@@ -194,7 +195,7 @@ impl Engine {
         match name {
             "pg_type" => { type_rows(&mut rows); self.extension_type_rows(&mut rows); }
             "pg_ts_config" | "pg_ts_config_map" | "pg_ts_dict" | "pg_ts_parser" | "pg_ts_template" =>
-                search::rows(name,&mut rows),
+                { search::rows(name,&mut rows); self.search_rows(name,&mut rows); }
             "pg_statistic" | "pg_stats" => self.statistic_rows(&mut rows)?,
             "pg_statistic_ext" | "pg_statistic_ext_data" | "pg_stats_ext" => self.statistic_ext_rows(name,&mut rows),
             "pg_proc" | "routines" | "parameters" => {
@@ -321,7 +322,7 @@ impl Engine {
             "pg_extension" => {
                 rows.push(&[("oid",id(13667)),("extname",text("plpgsql")),("extowner",id(10)),("extnamespace",id(11)),("extrelocatable",B(false)),("extversion",text("1.0"))]);
                 for (n,(oid,version)) in self.objects.statistics.extensions.iter() {
-                    rows.push(&[("oid",id(*oid)),("extname",text(n)),("extowner",id(10)),("extnamespace",id(2200)),("extrelocatable",B(true)),("extversion",text(version))]);
+                    rows.push(&[("oid",id(*oid)),("extname",text(n)),("extowner",id(10)),("extnamespace",id(self.extension_schema(n))),("extrelocatable",B(true)),("extversion",text(version))]);
                 }
             }
             "pg_available_extensions" | "pg_available_extension_versions" => self.available_extension_rows(&mut rows),
@@ -410,6 +411,11 @@ impl Engine {
             "pg_cursors" => for c in self.temporary.cursors.list() {
                 rows.push(&[("name",text(&c.name)),("statement",text(&c.statement)),("is_holdable",B(c.hold)),
                     ("is_binary",B(c.binary)),("is_scrollable",B(c.scroll)),("creation_time",stamp(c.created))]);
+            }
+            "pg_prepared_statements" => for row in self.prepared_statement_rows()? {
+                let named: Vec<(&str,Value)> = ["name","statement","prepare_time","parameter_types","result_types",
+                    "from_sql","generic_plans","custom_plans"].into_iter().zip(row).collect();
+                rows.push(&named);
             }
             "pg_settings" => for (s,setting,reset,source) in self.settings.listed() {
                 let some = |t: &str| if t.is_empty() { N } else { text(t) };
@@ -552,7 +558,7 @@ impl Engine {
                     }
                     if name == "pg_attribute" {
                         for (i,(field,ty)) in fields.iter().enumerate() {
-                            attribute(self,rows,oid,i,&ColumnDef { collation:0,physical:Default::default(),generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:None,
+                            attribute(self,rows,oid,i,&ColumnDef { collation:0,physical:Default::default(),generated:None, identity:None,small:false,domain:t.domains.get(i).copied().unwrap_or(0),name:field.clone(),ty:*ty,max_length:t.modifiers.get(i).copied().flatten(),
                                 dimensions:u16::from(ty.element().is_some()),not_null:false,default:None },false,(0,true));
                         }
                     }

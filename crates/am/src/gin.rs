@@ -10,6 +10,8 @@ mod search;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class { JsonbOps, JsonbPathOps, ArrayOps, TrgmOps, TsVector, HstoreOps,
+    /// GiST `tsquery_ops`: an entry for each lexeme of a query.
+    TsQuery,
     /// btree_gin: one entry per value, ordered as the type's B+tree keys.
     Scalar,
     /// Like `Scalar`, but only `=` narrows: BRIN's bloom classes.
@@ -102,6 +104,11 @@ pub fn entries(class: Class, v: &Value) -> Res<Vec<Vec<u8>>> {
         (Class::HstoreOps, Value::Hstore(h)) => Ok(hstore(h)),
         (Class::JsonbOps | Class::JsonbPathOps, Value::Jsonb(j)) => Ok(j.gin_entries(class == Class::JsonbPathOps)),
         (Class::TsVector, Value::TsVector(v)) => Ok(search::entries(v)),
+        (Class::TsQuery, Value::TsQuery(q)) => {
+            let mut e = search::words(q);
+            if e.is_empty() { e.push(EMPTY.to_vec()); }
+            Ok(e)
+        }
         (Class::Scalar | Class::Equal | Class::Inet, _) => Ok(vec![scalar(v)?]),
         (Class::Whole, _) => Ok(vec![EMPTY.to_vec()]),
         _ => Err(SqlError::new("42804", "GIN key does not match its operator class".to_string())),
@@ -207,6 +214,13 @@ pub fn query(class: Class, op: &str, q: &Value) -> Res<Option<Need>> {
         (Class::HstoreOps, "?|", _) => Need::Any(keys_of(q)?),
         (Class::HstoreOps, "?&", _) => all(keys_of(q)?),
         (Class::TsVector, "@@", Value::TsQuery(q)) => Need::Clauses(search::need(q)),
+        // Containment compares the lexemes alone; an empty query holds none.
+        (Class::TsQuery, "@>", Value::TsQuery(q)) => all(search::words(q)),
+        (Class::TsQuery, "<@", Value::TsQuery(q)) => {
+            let mut e = search::words(q);
+            e.push(EMPTY.to_vec());
+            Need::Any(e)
+        }
         (Class::Scalar, "=", _) => Need::All(vec![scalar(q)?]),
         (Class::Scalar, "<" | "<=", _) => span(true, q)?,
         (Class::Scalar, ">" | ">=", _) => span(false, q)?,

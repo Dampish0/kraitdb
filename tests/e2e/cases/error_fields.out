@@ -1,0 +1,366 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+drop schema if exists errf cascade;
+--
+notice: NOTICE 00000 schema "errf" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 3)
+create schema errf;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+set search_path = errf;
+--
+tag: SET
+
+=== #4 (line 6)
+-- multi
+create function fields(q text) returns text language plpgsql as $$
+declare st text; s text; t text; c text; d text; n text; m text;
+begin
+  execute q;
+  return 'no error';
+exception when others then
+  get stacked diagnostics st = returned_sqlstate, m = message_text, s = schema_name, t = table_name,
+    c = column_name, d = pg_datatype_name, n = constraint_name;
+  return format('%s s=%s t=%s c=%s d=%s n=%s: %s', st, s, t, c, d, n, m);
+end $$;
+-- end
+--
+tag: CREATE FUNCTION
+
+=== #5 (line 17)
+create domain posint as int check (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #6 (line 18)
+create domain nn as text not null;
+--
+tag: CREATE DOMAIN
+
+=== #7 (line 19)
+create domain outer_int as posint check (value < 100);
+--
+tag: CREATE DOMAIN
+
+=== #8 (line 20)
+create table p(id int primary key, a int not null, b posint, c int check (c > 0), d nn);
+--
+tag: CREATE TABLE
+
+=== #9 (line 21)
+create table ch(id int, pid int references p, constraint ex exclude using btree (id with =));
+--
+tag: CREATE TABLE
+
+=== #10 (line 22)
+insert into p values (1,1,1,1,'x');
+--
+tag: INSERT 0 1
+
+=== #11 (line 23)
+select fields($$insert into p values (1,1,1,1,'x')$$);
+--
+columns: fields (text 25)
+row: "23505 s=errf t=p c= d= n=p_pkey: duplicate key value violates unique constraint \"p_pkey\""
+tag: SELECT 1
+
+=== #12 (line 24)
+select fields($$insert into p values (2,null,1,1,'x')$$);
+--
+columns: fields (text 25)
+row: "23502 s=errf t=p c=a d= n=: null value in column \"a\" of relation \"p\" violates not-null constraint"
+tag: SELECT 1
+
+=== #13 (line 25)
+select fields($$insert into p values (2,1,-1,1,'x')$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t= c= d=posint n=posint_check: value for domain posint violates check constraint \"posint_check\""
+tag: SELECT 1
+
+=== #14 (line 26)
+select fields($$insert into p values (2,1,1,-1,'x')$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t=p c= d= n=p_c_check: new row for relation \"p\" violates check constraint \"p_c_check\""
+tag: SELECT 1
+
+=== #15 (line 27)
+select fields($$insert into p values (2,1,1,1,null)$$);
+--
+columns: fields (text 25)
+row: 23502 s=errf t= c= d=nn n=: domain nn does not allow null values
+tag: SELECT 1
+
+=== #16 (line 28)
+select fields($$select (-1)::posint$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t= c= d=posint n=posint_check: value for domain posint violates check constraint \"posint_check\""
+tag: SELECT 1
+
+=== #17 (line 29)
+select fields($$select null::nn$$);
+--
+columns: fields (text 25)
+row: 23502 s=errf t= c= d=nn n=: domain nn does not allow null values
+tag: SELECT 1
+
+=== #18 (line 30)
+select fields($$select 200::outer_int$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t= c= d=outer_int n=outer_int_check: value for domain outer_int violates check constraint \"outer_int_check\""
+tag: SELECT 1
+
+=== #19 (line 31)
+select fields($$select (-1)::outer_int$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t= c= d=outer_int n=posint_check: value for domain outer_int violates check constraint \"posint_check\""
+tag: SELECT 1
+
+=== #20 (line 32)
+select fields($$insert into ch values (1,7)$$);
+--
+columns: fields (text 25)
+row: "23503 s=errf t=ch c= d= n=ch_pid_fkey: insert or update on table \"ch\" violates foreign key constraint \"ch_pid_fkey\""
+tag: SELECT 1
+
+=== #21 (line 33)
+insert into ch values (1,1);
+--
+tag: INSERT 0 1
+
+=== #22 (line 34)
+select fields($$insert into ch values (1,1)$$);
+--
+columns: fields (text 25)
+row: "23P01 s=errf t=ch c= d= n=ex: conflicting key value violates exclusion constraint \"ex\""
+tag: SELECT 1
+
+=== #23 (line 35)
+select fields($$delete from p$$);
+--
+columns: fields (text 25)
+row: "23503 s=errf t=ch c= d= n=ch_pid_fkey: update or delete on table \"p\" violates foreign key constraint \"ch_pid_fkey\" on table \"ch\""
+tag: SELECT 1
+
+=== #24 (line 36)
+select fields($$update p set id = 5$$);
+--
+columns: fields (text 25)
+row: "23503 s=errf t=ch c= d= n=ch_pid_fkey: update or delete on table \"p\" violates foreign key constraint \"ch_pid_fkey\" on table \"ch\""
+tag: SELECT 1
+
+=== #25 (line 37)
+create view v as select * from p where a > 0 with check option;
+--
+tag: CREATE VIEW
+
+=== #26 (line 38)
+select fields($$insert into v values (3,-1,1,1,'y')$$);
+--
+columns: fields (text 25)
+row: "44000 s= t= c= d= n=: new row violates check option for view \"v\""
+tag: SELECT 1
+
+=== #27 (line 39)
+create table pt(a int) partition by range(a);
+--
+tag: CREATE TABLE
+
+=== #28 (line 40)
+create table pt1 partition of pt for values from (0) to (10);
+--
+tag: CREATE TABLE
+
+=== #29 (line 41)
+select fields($$insert into pt values (100)$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t=pt c= d= n=: no partition of relation \"pt\" found for row"
+tag: SELECT 1
+
+=== #30 (line 42)
+select fields($$insert into pt1 values (100)$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t=pt1 c= d= n=: new row for relation \"pt1\" violates partition constraint"
+tag: SELECT 1
+
+=== #31 (line 43)
+create table q(x int, y int);
+--
+tag: CREATE TABLE
+
+=== #32 (line 44)
+insert into q values (-1,null),(-1,null);
+--
+tag: INSERT 0 2
+
+=== #33 (line 45)
+select fields($$alter table q add constraint xpos check (x > 0)$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t=q c= d= n=xpos: check constraint \"xpos\" of relation \"q\" is violated by some row"
+tag: SELECT 1
+
+=== #34 (line 46)
+select fields($$alter table q alter y set not null$$);
+--
+columns: fields (text 25)
+row: "23502 s=errf t=q c=y d= n=: column \"y\" of relation \"q\" contains null values"
+tag: SELECT 1
+
+=== #35 (line 47)
+select fields($$alter table q add primary key (y)$$);
+--
+columns: fields (text 25)
+row: "23502 s=errf t=q c=y d= n=: column \"y\" of relation \"q\" contains null values"
+tag: SELECT 1
+
+=== #36 (line 48)
+select fields($$alter table q add z int not null$$);
+--
+columns: fields (text 25)
+row: "23502 s=errf t=q c=z d= n=: column \"z\" of relation \"q\" contains null values"
+tag: SELECT 1
+
+=== #37 (line 49)
+select fields($$create unique index qx on q(x)$$);
+--
+columns: fields (text 25)
+row: "23505 s=errf t=q c= d= n=qx: could not create unique index \"qx\""
+tag: SELECT 1
+
+=== #38 (line 50)
+select fields($$alter table q add unique (x)$$);
+--
+columns: fields (text 25)
+row: "23505 s=errf t=q c= d= n=q_x_key: could not create unique index \"q_x_key\""
+tag: SELECT 1
+
+=== #39 (line 51)
+select fields($$alter table q add constraint qfk foreign key (x) references p$$);
+--
+columns: fields (text 25)
+row: "23503 s=errf t=q c= d= n=qfk: insert or update on table \"q\" violates foreign key constraint \"qfk\""
+tag: SELECT 1
+
+=== #40 (line 52)
+alter table q add constraint nv check (x > 0) not valid;
+--
+tag: ALTER TABLE
+
+=== #41 (line 53)
+select fields($$alter table q validate constraint nv$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t=q c= d= n=nv: check constraint \"nv\" of relation \"q\" is violated by some row"
+tag: SELECT 1
+
+=== #42 (line 54)
+create domain d2 as int;
+--
+tag: CREATE DOMAIN
+
+=== #43 (line 55)
+create table u(v d2);
+--
+tag: CREATE TABLE
+
+=== #44 (line 56)
+insert into u values (-1),(null);
+--
+tag: INSERT 0 2
+
+=== #45 (line 57)
+select fields($$alter domain d2 add constraint d2pos check (value > 0)$$);
+--
+columns: fields (text 25)
+row: "23514 s=errf t=u c=v d= n=: column \"v\" of table \"u\" contains values that violate the new constraint"
+tag: SELECT 1
+
+=== #46 (line 58)
+select fields($$alter domain d2 set not null$$);
+--
+columns: fields (text 25)
+row: "23502 s=errf t=u c=v d= n=: column \"v\" of table \"u\" contains null values"
+tag: SELECT 1
+
+=== #47 (line 59)
+select fields($$create table ex2(r int4range, exclude using gist (r with &&)); insert into ex2 values ('[1,5)'),('[2,3)')$$);
+--
+columns: fields (text 25)
+row: "23P01 s=errf t=ex2 c= d= n=ex2_r_excl: conflicting key value violates exclusion constraint \"ex2_r_excl\""
+tag: SELECT 1
+
+=== #48 (line 60)
+create table ex3(r int4range);
+--
+tag: CREATE TABLE
+
+=== #49 (line 61)
+insert into ex3 values ('[1,5)'),('[2,3)');
+--
+tag: INSERT 0 2
+
+=== #50 (line 62)
+select fields($$alter table ex3 add constraint ex3e exclude using gist (r with &&)$$);
+--
+columns: fields (text 25)
+row: "23P01 s=errf t=ex3 c= d= n=ex3e: could not create exclusion constraint \"ex3e\""
+tag: SELECT 1
+
+=== #51 (line 63)
+create table d3(a int unique deferrable);
+--
+tag: CREATE TABLE
+
+=== #52 (line 64)
+select fields($$insert into d3 values (1),(1)$$);
+--
+columns: fields (text 25)
+row: "23505 s=errf t=d3 c= d= n=d3_a_key: duplicate key value violates unique constraint \"d3_a_key\""
+tag: SELECT 1
+
+=== #53 (line 65)
+select fields($$drop table p$$);
+--
+columns: fields (text 25)
+row: 2BP01 s= t= c= d= n=: cannot drop table p because other objects depend on it
+tag: SELECT 1
+
+=== #54 (line 66)
+select fields($$raise_nothing$$);
+--
+columns: fields (text 25)
+row: "42601 s= t= c= d= n=: syntax error at or near \"raise_nothing\""
+tag: SELECT 1
+
+=== #55 (line 68)
+-- multi
+do $$ declare c text; d text; t text; s text; n text;
+begin
+  raise exception 'm' using column = 'col', datatype = 'dt', table = 'tab', schema = 'sch', constraint = 'con';
+exception when others then
+  get stacked diagnostics c = column_name, d = pg_datatype_name, t = table_name, s = schema_name, n = constraint_name;
+  raise notice 's=% t=% c=% d=% n=%', s, t, c, d, n;
+end $$;
+-- end
+--
+notice: NOTICE 00000 s=sch t=tab c=col d=dt n=con
+tag: DO
+
+=== #56 (line 76)
+drop schema errf cascade;
+--
+notice: NOTICE 00000 drop cascades to 13 other objects
+tag: DROP SCHEMA

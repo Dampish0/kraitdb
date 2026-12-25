@@ -30,6 +30,17 @@ pub(crate) fn entries(v: &Vector) -> Vec<Vec<u8>> {
     out
 }
 
+/// The entries of the lexemes that a query names.
+pub(crate) fn words(q: &Query) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = q.items.iter().filter_map(|item| match item {
+        Item::Val { word, .. } => Some(entry(word)),
+        _ => None,
+    }).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The clause one operand of a query asks for.
 fn operand(word: &str, prefix: bool) -> Vec<Span> {
     if !prefix {

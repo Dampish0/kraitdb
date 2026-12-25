@@ -76,13 +76,13 @@ impl Engine {
                 return Err(hinted(SqlError::new("42501", format!("permission denied to create extension \"{}\"", name)),
                     "Must have CREATE privilege on current database to create this extension."));
             }
-            if let Some(s) = schema {
-                if s != "public" { return Err(SqlError::new("0A000", format!("rattleDB installs {} only in schema public", name))); }
-            }
+            let space = self.extension_target(name, schema)?;
             let id = self.tx_mut()?.catalog_oid()?;
             let bytes = statistics::encode_extension(name, version)?;
             self.tx_mut()?.catalog_put(id, &bytes)?;
             Arc::make_mut(&mut self.objects.statistics.extensions).insert(name.to_string(), (id, version.to_string()));
+            self.place_extension(name, space)?;
+            if name == crate::tablefunc::NAME { crate::tablefunc::register(&mut self.objects.types, space); }
             if let Some(&(.., about)) = available().iter().find(|a| a.0 == name) {
                 self.set_comment((comments::EXTENSION, id, 0), about)?;
             }
@@ -106,6 +106,7 @@ impl Engine {
                     return Err(SqlError::new("42501", format!("must be owner of extension {}", name)));
                 }
                 uses.extend(self.extension_dependents(name));
+                if name == "unaccent" { uses.extend(self.unaccent_dependents()); }
             }
             if !uses.is_empty() {
                 let what = match doomed.as_slice() {
@@ -137,8 +138,10 @@ impl Engine {
                 });
             }
             for (name, id) in doomed {
+                self.place_extension(&name, 2200)?;
                 self.tx_mut()?.catalog_delete(id)?;
                 Arc::make_mut(&mut self.objects.statistics.extensions).remove(name.as_str());
+                if name == crate::tablefunc::NAME { crate::tablefunc::unregister(&mut self.objects.types); }
             }
         }
         self.dirty = true;

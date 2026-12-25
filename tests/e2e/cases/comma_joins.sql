@@ -33,5 +33,20 @@ SELECT count(*) FROM a;
 CREATE INDEX ON b (aid);
 SELECT count(*), sum(b.id) FROM a, b WHERE a.id = b.aid;
 SELECT i.relname, t.relname, m.amname FROM pg_index x, pg_class i, pg_class t, pg_am m WHERE x.indexrelid = i.oid AND x.indrelid = t.oid AND i.relam = m.oid AND t.relname = 'b' AND t.relnamespace = 'commaj'::regnamespace;
+-- Tables whose only link is a later one: the pairs of the first two would be 16 million rows.
+CREATE TABLE far_a AS SELECT g AS id, 'a' || g AS note FROM generate_series(1, 4000) g;
+CREATE TABLE far_b AS SELECT g AS id, g % 7 AS kind, 'b' || g AS note FROM generate_series(1, 4000) g;
+CREATE TABLE far_link AS SELECT g AS a, 4001 - g AS b FROM generate_series(1, 4000) g;
+SELECT count(*), sum(x.id - y.id) FROM far_a x, far_b y, far_link l WHERE x.id = l.a AND l.b = y.id;
+SELECT * FROM far_a x, far_b y, far_link l WHERE x.id = l.a AND l.b = y.id AND y.kind = 3 AND x.id < 30 ORDER BY 1;
+SELECT x.note, y.note, l::text FROM far_a x, far_b y, far_link l WHERE l.a = x.id AND y.id = l.b AND x.id IN (7, 8, NULL) AND (y.kind IS NOT NULL) IS TRUE ORDER BY 1;
+SELECT x.note, y.note, z.id, l.a FROM far_a x, far_b y LEFT JOIN far_a z ON z.id = y.id AND z.id > 3990, far_link l WHERE l.a = x.id AND y.id = l.b AND y.id > 3988 ORDER BY 1;
+SELECT count(*) FROM far_a x, far_b y, far_a u, far_link l, far_link m WHERE x.id = l.a AND l.b = y.id AND y.id = m.a AND m.b = u.id AND u.id = x.id;
+SELECT (SELECT max(y.note) FROM far_a x, far_b y, far_link l WHERE x.id = l.a AND l.b = y.id AND x.id = o.id) FROM far_a o WHERE o.id < 4 ORDER BY 1;
+UPDATE far_link t SET a = 0 FROM far_a x, far_b y, far_link l WHERE x.id = l.a AND l.b = y.id AND t.a = x.id AND y.kind = 0;
+SELECT count(*) FROM far_link WHERE a = 0;
+SELECT attr.attname, nsp.nspname, seq.relname FROM pg_class seq, pg_attribute attr, pg_depend dep, pg_constraint cons, pg_namespace nsp WHERE seq.oid = dep.objid AND seq.relkind = 'S' AND attr.attrelid = dep.refobjid AND attr.attnum = dep.refobjsubid AND attr.attrelid = cons.conrelid AND attr.attnum = cons.conkey[1] AND seq.relnamespace = nsp.oid AND cons.contype = 'p' AND dep.classid = 'pg_class'::regclass AND dep.refobjid = '"far_a"'::regclass;
+CREATE TABLE far_s(id bigserial PRIMARY KEY);
+SELECT attr.attname, nsp.nspname, seq.relname FROM pg_class seq, pg_attribute attr, pg_depend dep, pg_constraint cons, pg_namespace nsp WHERE seq.oid = dep.objid AND seq.relkind = 'S' AND attr.attrelid = dep.refobjid AND attr.attnum = dep.refobjsubid AND attr.attrelid = cons.conrelid AND attr.attnum = cons.conkey[1] AND seq.relnamespace = nsp.oid AND cons.contype = 'p' AND dep.classid = 'pg_class'::regclass AND dep.refobjid = '"far_s"'::regclass;
 -- setup
 DROP SCHEMA commaj CASCADE;

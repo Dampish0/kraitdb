@@ -361,7 +361,15 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn branch(&mut self) -> Result<Select, SqlError> {
-        if self.eat(&TokenKind::LParen) { return Ok(*self.subquery()?); }
+        if self.eat(&TokenKind::LParen) {
+            // Parentheses around a branch of the statement's own query make no
+            // subquery of it, where `INTO` goes.
+            let own = usize::from(self.query_depth == self.grouped);
+            self.grouped += own;
+            let inner = self.subquery();
+            self.grouped -= own;
+            return Ok(*inner?);
+        }
         if self.eat_kw("values") {
             // Small inline tables share UNION ALL's column coercions.
             let mut rows = Vec::new();
@@ -412,7 +420,7 @@ impl<'a> Parser<'a> {
             });
         }
         self.expect_kw("select")?;
-        if self.query_depth == 0 { self.branches = self.branches.saturating_add(1); }
+        if self.query_depth == self.grouped { self.branches = self.branches.saturating_add(1); }
         let distinct = if self.eat_kw("distinct") {
             let mut keys = Vec::new();
             if self.eat_kw("on") {
@@ -477,7 +485,7 @@ impl<'a> Parser<'a> {
         if unlogged { self.bump(); }
         self.eat_kw("table");
         let name = self.qualified_name()?;
-        if self.query_depth > 0 { return Err(into_refused(name.position)); }
+        if self.query_depth > self.grouped { return Err(into_refused(name.position)); }
         if self.branches > 1 {
             return Err(SqlError::at(codes::SYNTAX_ERROR,
                 String::from("INTO is only allowed on first SELECT of UNION/INTERSECT/EXCEPT"), name.position));
@@ -748,6 +756,9 @@ impl<'a> Parser<'a> {
             } else {
                 break;
             }
+        }
+        if query.with_ties && query.locks.iter().any(|l| l.skip) {
+            return Err(SqlError::new("42601","SKIP LOCKED and WITH TIES options cannot be used together".to_string()));
         }
         if !order_by.is_empty() { query.order_by = order_by; }
         if let Some(l) = limit { query.limit = l; }

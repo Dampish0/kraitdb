@@ -115,6 +115,26 @@ def barrier_retry(connect):
     ok(w, "drop table bar_t")
 
 
+def names_like_statements(connect):
+    """A column may be called `comment` or `call`. Reading or writing one
+    leaves the installer to others, as with any other name."""
+    a, b = connect(), connect()
+    ok(a, "create table named_t(i int, comment text, call int); insert into named_t values (1, 'x', 1), (2, 'y', 2); "
+          "create view named_v as select i as execute, comment from named_t")
+    for c in (a, b):
+        ok(c, "begin isolation level serializable")
+        assert ok(c, "select i as copy, comment from named_t order by 1") == [["1", "x"], ["2", "y"]]
+        assert ok(c, "select count(*) from named_v") == [["2"]]
+    ok(a, "insert into named_t(i, comment) values (3, 'z')")
+    # Under the installer lease this one would wait for the other COMMIT.
+    send(b, "update named_t set comment = 'w', call = 3 where i = 1")
+    assert ready(b, 5) and drain(b) == ["UPDATE 1"]
+    ok(a, "commit")
+    # Each read what the other wrote.
+    assert rows_or_code(b, "commit") == "40001"
+    ok(a, "drop table named_t cascade")
+
+
 def ddl_beside_readers(connect):
     """An open transaction that created something lets readers go on, and
     can still take the stronger lock while a writer queues behind it."""
@@ -341,13 +361,14 @@ def main(port):
         ok(w, "drop table fifo")
         schema_pin(connect)
         barrier_retry(connect)
+        names_like_statements(connect)
         ddl_beside_readers(connect)
         ddl_waits_apart(connect)
         batch_texts(connect)
         join_locks(connect)
         jobs(addr)
         print("FIFO, cancel, timeout, disconnect, ParseComplete, DDL barrier, serializable, "
-              "routine/trigger DDL pins, barrier retry, DDL apart, batch texts, join locks passed")
+              "routine/trigger DDL pins, barrier retry, names like statements, DDL apart, batch texts, join locks passed")
 
 
 if __name__ == "__main__":

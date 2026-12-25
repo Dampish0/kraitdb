@@ -37,6 +37,9 @@ row policies follow a rename too.
 Other shapes print the original SELECT, with renamed inputs written as
 `table AS alias(old, names)`. Column dependencies use conservative
 identifier matching. Rebinding checks the original input and routine OIDs.
+Date, time, interval and `bytea` constants print in the session's `DateStyle`,
+`IntervalStyle`, `TimeZone` and `bytea_output`, in views, defaults, checks and
+index expressions alike; what is stored doesn't depend on them.
 See [privileges through views](roles.md#privileges-through-views).
 A view that shows system columns such as `ctid` can't be written.
 Security barriers and rewrite rules are unsupported.
@@ -116,9 +119,22 @@ holds its values. Type definitions refer to other types by OID.
 Dropping a type, domain or table follows the
 [dependency rules](dml.md#sequences) of sequences and functions: routines,
 domains, columns and composite fields that use it are reported, and CASCADE
-removes them.
+removes them. So are the column defaults, CHECK constraints and indexes whose
+expressions cast to the type ([stored form](catalog.md)), extended statistics
+with such an expression, and partitioned tables whose key casts to it; CASCADE
+removes just those. An enum can be replaced in one transaction: drop the default, create the
+new type, `ALTER COLUMN ... TYPE ... USING col::text::new`, drop the old type,
+rename the new one and set the default again.
+
+Reading or writing an enum, composite, range or multirange as text is stable,
+not immutable, so an index expression or predicate and a partition key that do
+it are refused (42P17).
 
 ## Object identifier types
+
+`regtype` input, `to_regtype` and `to_regtypemod` read a type as SQL writes
+it: `character varying(10)`, `decimal[]`, `timestamp(3) with time zone`. A
+value cast to `oid`, `int4` or `int8` gives its number.
 
 `oid`, `name`, `regclass`, `regtype`, `regproc`, `regprocedure`, `regrole`,
 `regnamespace`, `regcollation`, `oid[]` and `name[]` (and the other arrays of these) work as
@@ -138,6 +154,7 @@ has 32 bits and a negative number wraps (22003 outside), a `name` is cut to
 operations that mix these with other types find their type as PostgreSQL's
 `select_common_type` does: `coalesce(o, 1)` is `oid`, `array[o, 1]` is
 `oid[]`, and mixed with a number that does not convert it is 42846 or 42804.
+A scalar subquery and `ARRAY(SELECT ...)` report the type of their column.
 `oid` orders unsigned.
 
 Because the value is a `bigint` or `text`, some things differ from PostgreSQL:

@@ -107,10 +107,7 @@ fn refused(table:&Table, t:&Trigger, row:&str, column:Option<&str>) -> Option<Sq
 }
 
 impl Engine {
-    fn unique_schema(&self, schema:u32, mut error:SqlError) -> SqlError {
-        if let Some((s,_,_)) = &mut error.constraint { *s = self.space_name(schema).to_string(); }
-        error
-    }
+
 
     pub(super) fn trigger_table(&self, oid: u32) -> Result<&Table,SqlError> {
         self.tables.of(oid).ok_or_else(no_transaction)
@@ -233,8 +230,8 @@ impl Engine {
                     // bootstrap namespace, never the firing session's path.
                     let mut db=self.schema().0;
                     db.stack=self.stack;
-                    Some(db.bind_when(from,t,None)?.0)
-                } else { Some(self.bind_when(from,t,Some(&t.bindings))?.0) };
+                    Some(db.as_stored(|| db.bind_when(from,t,None))?.0)
+                } else { Some(self.as_stored(|| self.bind_when(from,t,Some(&t.bindings)))?.0) };
             let mut t = t.clone();
             if t.table_oid != table.oid { handed.insert(t.name.clone()); }
             t.table_oid = table.oid;
@@ -242,15 +239,6 @@ impl Engine {
         }
         triggers.sort_by(|(a,_),(b,_)| a.name.cmp(&b.name));
         Ok((triggers,handed))
-    }
-
-    /// Whether foreign keys have to be checked after writing `table`.
-    /// PostgreSQL checks and acts on them with internal triggers, so a session
-    /// that replays replicated changes does neither.
-    fn checked_keys(&self, table:&Table, op:&str) -> Result<bool,SqlError> {
-        if self.replica()? { return Ok(false); }
-        Ok(table.rules.iter().any(|r| matches!(r.test,constraints::Test::Foreign(_)))
-            || op != "INSERT" && std::iter::once(table).chain(self.above(table)).any(|t| !self.incoming(&t.key()).is_empty()))
     }
 
     /// What a statement that names a table above the partition `oid` does in it.
@@ -736,7 +724,6 @@ impl Events {
     /// Keep a single ordered AFTER ROW queue for both actions of an upsert.
     fn apply(&mut self, db: &mut Engine, tid: Option<store::Tid>, old: Option<Row>, new: Option<Row>,
         source: &[Value], update: Option<&Events>) -> Result<Option<store::Tid>,SqlError> {
-        let schema = db.tables.get(&self.table).ok_or_else(no_transaction)?.schema;
         let visible = update.map_or(&self.visible,|u| &u.visible);
         // RETURNING may name system columns; a removed row's `xmin` is read first.
         let system = self.projection.as_ref().map_or(0,|p| p.system_columns());
@@ -751,8 +738,8 @@ impl Events {
             let tx = slot.as_mut().ok_or_else(no_transaction)?;
             table.reserve_keys(tx,db,before.as_ref(),after.as_ref())?;
             let live = match (tid,&before,&after) {
-                (None,None,Some(row)) => Some(table.insert(tx,db,row,visible).map_err(|e| db.unique_schema(schema,e))?),
-                (Some(id),Some(prev),Some(row)) => Some(table.update(tx,db,id,prev,row,visible).map_err(|e| db.unique_schema(schema,e))?),
+                (None,None,Some(row)) => Some(table.insert(tx,db,row,visible)?),
+                (Some(id),Some(prev),Some(row)) => Some(table.update(tx,db,id,prev,row,visible)?),
                 (Some(id),Some(prev),None) => {
                     if system != 0 { removed = Some(tx.stamp(table.oid,id)?); }
                     table.delete(tx,db,id,prev)?;

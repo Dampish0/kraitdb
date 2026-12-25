@@ -165,7 +165,7 @@ impl Engine {
             let Some(place) = slots.get_mut(at) else { return Err(no_transaction()); };
             let base = match &mut place.0 { Slot::Copied(c,_) => c.clone(), _ => return Err(no_transaction()) };
             match slot {
-                Slot::Written(c) => *place = (Slot::Merged(base,c),place.1 && c.default.is_none() && c.generated.is_none()),
+                Slot::Written(c) => *place = (Slot::Merged(base,c),place.1 && c.default.is_none() && c.generated.is_none() && !sequence::serial(c)),
                 Slot::Copied(c,sequence) => {
                     let settled = c.default.is_some() || c.generated.is_some();
                     *place = (Slot::Copied(overlay(base,c)?,sequence),place.1 && !settled);

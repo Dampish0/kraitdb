@@ -409,13 +409,26 @@ impl<'a> Reader<'a> {
     }
 
     fn operator(&self, symbol: &str, left: Option<Node>, right: Node, at: Option<usize>) -> Option<Node> {
-        let symbol = symbol.strip_prefix("pg_catalog.").unwrap_or(symbol).to_string();
+        let mut symbol = symbol.strip_prefix("pg_catalog.").unwrap_or(symbol).to_string();
         let kinds = (left.as_ref().map(|n| n.ty),right.ty);
         let args: Vec<Node> = left.into_iter().chain(Some(right)).collect();
         if let Some(noted) = at.and_then(|at| self.facts.call(at)) {
             return self.pinned_operator(&literals::Pin::read(noted)?,args);
         }
-        if symbol.contains('.') { return None; }
+        if symbol.contains('.') {
+            // An extension's operator written with its schema. A stored text may
+            // name the one the extension has since left.
+            let local = crate::extension_schemas::operator_parts(&symbol).1;
+            crate::extension_schemas::member_operator(local,kinds.0,kinds.1)?;
+            symbol = local.to_string();
+        }
+        if let Some((ext,types,result)) = crate::extension_schemas::operator_types(&symbol,kinds.0,kinds.1) {
+            if self.db.extension_installed(ext) {
+                let args = self.every(args,&types)?;
+                let symbol = self.shown_operator(&symbol,&types);
+                return Some(make(Form::Op { symbol,args },result));
+            }
+        }
         if let ([l,r],Some(_)) = (args.as_slice(),kinds.0) {
             if let (Form::Row(x),Form::Row(y)) = (&l.kind,&r.kind) { return self.rows(&symbol,x.clone(),y.clone()); }
         }
@@ -426,8 +439,17 @@ impl<'a> Reader<'a> {
         }
         let found = self.db.builtin_operator(&symbol,kinds.0,kinds.1)?;
         let args = self.every(args,&found.args)?;
+        let symbol = self.shown_operator(&symbol,&found.args);
         let typmod = -1;
         Some(Node { kind: Form::Op { symbol,args },ty: found.result,typmod })
+    }
+
+    /// How an operator over arguments of these types is written.
+    fn shown_operator(&self, symbol: &str, types: &[u32]) -> String {
+        match types {
+            [l,r] => self.db.extension_operator_shown(symbol,Some(*l),*r),
+            _ => symbol.to_string(),
+        }
     }
 
     /// Two rows compared by their fields.
@@ -459,7 +481,8 @@ impl<'a> Reader<'a> {
         let array = self.db.array_over(*found.args.get(1)?);
         if array == 0 || found.result != 16 { return None; }
         let args = self.every(vec![left,right],&[*found.args.first()?,array])?;
-        Some(make(Form::Each { symbol: symbol.to_string(),all,args },16))
+        let symbol = self.shown_operator(symbol,&found.args);
+        Some(make(Form::Each { symbol,all,args },16))
     }
 
     /// Whether a column of the running query is part of the node.
@@ -860,13 +883,19 @@ impl<'a> Reader<'a> {
                 }
             }
             None => {
-                if name.contains('\0') || name.starts_with('#') || names.iter().any(Option::is_some) { return None; }
+                if name.starts_with('#') || names.iter().any(Option::is_some) { return None; }
+                let (space,local) = crate::extension_schemas::split(name);
                 if star {
                     if name != "count" { return None; }
                     (quote(name),Vec::new(),20,None,true)
                 } else {
-                    let found = self.db.builtin_function(name,&types)?;
-                    (quote(name),found.args,found.result,found.pack,found.aggregate || found.window)
+                    match self.db.builtin_function(name,&types).filter(|_| space.is_none()) {
+                        Some(found) => (quote(name),found.args,found.result,found.pack,found.aggregate || found.window),
+                        None => {
+                            let (ext,args,result) = self.db.extension_signature(local,&types)?;
+                            (self.db.extension_shown(ext,local),args,result,None,false)
+                        }
+                    }
                 }
             }
         };
@@ -1357,6 +1386,7 @@ pub(crate) fn label(db: &Engine, ty: u32, typmod: i32) -> Option<String> {
         0 => {}
         e => return Some(format!("{}[]",label(db,e,typmod)?)),
     }
+    if let Some(name) = db.extension_type_label(ty) { return Some(name); }
     if ty >= 16384 {
         if let Some(name) = db.type_label(ty) { return Some(name); }
         let t = db.tables.values().find(|t| relations::row_type(t.oid) == ty)?;

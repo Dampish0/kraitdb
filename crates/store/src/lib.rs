@@ -154,9 +154,7 @@ impl Shared {
         for tree in s.trees.values() { tree.set_redo_lsn(at)?; }
         if s.active.is_none() {
             self.pool.flush_all()?;
-            for &rel in s.heaps.keys() {
-                self.pool.files().sync(rel)?;
-            }
+            self.pool.sync_files(&|rel| s.heaps.contains_key(&rel))?;
             s.base = at;
             s.dirty.clear();
         }

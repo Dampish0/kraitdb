@@ -33,7 +33,7 @@ pub(super) fn multi_name(name: &str) -> String {
 /// Put a type and, for a range type, its multirange into the catalog.
 pub(super) fn register(types: &mut BTreeMap<u32,Named>,id: u32,t: Named) {
     if let Data::Range(r) = &t.kind {
-        types.insert(multi_oid(id),Named { schema: r.multi_schema,name: r.multi_name.clone(),
+        types.insert(multi_oid(id),Named { modifiers: Vec::new(), schema: r.multi_schema,name: r.multi_name.clone(),
             history: Vec::new(),kind: Data::Multirange(id),domains: Vec::new() });
     }
     types.insert(id,t);

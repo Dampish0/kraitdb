@@ -308,6 +308,7 @@ pub(super) fn is_values(s: &Select) -> bool {
 impl Engine {
     /// The handle the server keeps, to reach cursors without the engine.
     pub fn cursors(&self) -> Cursors { self.temporary.cursors.clone() }
+    pub fn statements(&self) -> crate::PreparedList { self.temporary.statements.clone() }
 
     fn result_of(&self, s: &Select) -> Result<(Answer, bool), SqlError> {
         // A query that cannot also say where its rows are is not updatable.

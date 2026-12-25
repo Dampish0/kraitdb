@@ -67,4 +67,5 @@ changes, so a database without inheritance can still be opened by them.
 
 - Changing the type of a column doesn't repeat the notice about merged
   checks.
-- There are no typed tables (`CREATE TABLE ... OF`) to inherit from.
+- A typed table (`CREATE TABLE ... OF`) can't be given a parent by `OF`, and
+  `INHERIT` and `NO INHERIT` refuse it.

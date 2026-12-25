@@ -20,7 +20,7 @@ pub fn supported(name: &str) -> bool {
         "generate_series" | "unnest" | "generate_subscripts" | "string_to_table" | "json_object_keys" |
         "jsonb_object_keys" | "json_array_elements" | "json_array_elements_text" |
         "jsonb_array_elements" | "jsonb_array_elements_text" | "pg_listening_channels" | "pg_partition_tree"
-        | "pg_event_trigger_ddl_commands" | "pg_event_trigger_dropped_objects" | "pg_prepared_xact")
+        | "pg_event_trigger_ddl_commands" | "pg_event_trigger_dropped_objects" | "pg_prepared_xact" | "pg_prepared_statement")
         || crate::search::supported(name) || crate::hstore_ext::SETS.contains(&name)
 }
 
@@ -33,6 +33,7 @@ pub fn has_outputs(name: &str) -> bool {
 pub(super) fn row_kind(parts: &[(Function,usize)]) -> join::RowKind {
     match parts {
         [(f,n)] => match f.name.as_str() {
+            name if crate::tablefunc::is_call(name) => crate::tablefunc::row_kind(name).unwrap_or(join::RowKind::Record),
             "json_to_record" | "jsonb_to_record" | "json_to_recordset" | "jsonb_to_recordset" => join::RowKind::Record,
             name if name.starts_with("#json table") => join::RowKind::Record,
             "json_populate_record" | "jsonb_populate_record" | "json_populate_recordset" | "jsonb_populate_recordset" =>
@@ -68,6 +69,19 @@ pub(super) fn bind(db: &Engine, scope: &Scope, expr: &sql::Expr, alias: &str, de
         return record_function(db,&mut b,name,values,definitions,alias,expr.position);
     }
     let user = db.user_call(name,&values,system)?;
+    let (space,local) = crate::extension_schemas::split(name);
+    let tablefunc = !user && crate::tablefunc::is_name(local);
+    if tablefunc && db.extension_reached(crate::tablefunc::NAME,space) {
+        if let Some(s) = space { db.extension_function_in(s,local).map_err(|e| e.or_at(expr.position))?; }
+        if let Some(found) = crate::tablefunc::find(local,&values) {
+            return crate::tablefunc::from_item(db,&mut b,found,values,definitions,alias,expr.position);
+        }
+    }
+    // Without its extension, or a signature that fits, the name is unknown,
+    // whatever follows it.
+    if tablefunc {
+        b.bind(expr)?;
+    }
     if let Some((first,_)) = definitions.first().filter(|_| !user) {
         let message = if matches!(name.as_str(),"json_each" | "jsonb_each" | "json_each_text" | "jsonb_each_text") {
             "a column definition list is redundant for a function with OUT parameters"
@@ -127,6 +141,12 @@ fn record_function(db: &Engine,b: &mut Binder,name: &str,values: Vec<Bound>,defi
 pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,pos: usize)
     -> Result<(Function,Vec<join::Slot>),SqlError> {
     use Type::*;
+    // hstore's set functions may be written with their schema.
+    let (space,name) = match crate::extension_schemas::split(name) {
+        (Some(s),local) if crate::hstore_ext::SETS.contains(&local)
+            && b.engine.map_or(false,|db| db.extension_function_in(s,local).unwrap_or(false)) => (Some(s),local),
+        _ => (None,name),
+    };
     let n = values.len();
     let first = values.first().map_or(Unknown,|a| a.ty);
     let json = if name.starts_with("jsonb") { Jsonb } else { Json };
@@ -153,6 +173,8 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         ("pg_event_trigger_dropped_objects",0) => (vec![],vec![("classid",Int8),("objid",Int8),("objsubid",Int4),
             ("original",Bool),("normal",Bool),("is_temporary",Bool),("object_type",Text),("schema_name",Text),
             ("object_name",Text),("object_identity",Text),("address_names",Array(25)),("address_args",Array(25))]),
+        ("pg_prepared_statement",0) => (vec![],vec![("name",Text),("statement",Text),("prepare_time",Timestamptz),
+            ("parameter_types",Array(20)),("result_types",Array(20)),("from_sql",Bool),("generic_plans",Int8),("custom_plans",Int8)]),
         ("pg_prepared_xact",0) => (vec![],vec![("transaction",Int8),("gid",Text),("prepared",Timestamptz),
             ("ownerid",Int8),("dbid",Int8)]),
         ("pg_partition_ancestors",1) => (vec![Int8],vec![("relid",Int8)]),
@@ -166,9 +188,9 @@ pub(super) fn resolve(b: &mut Binder,name: &str, values: Vec<Bound>,alias: &str,
         ("jsonb_object_keys" | "json_object_keys",1) => (vec![json],vec![(alias,Text)]),
         ("jsonb_array_elements" | "jsonb_array_elements_text" | "json_array_elements" | "json_array_elements_text",1) =>
             (vec![json],vec![("value",result)]),
-        ("skeys" | "svals",1) if b.engine.map_or(true,|db| db.extension_installed("hstore")) =>
+        ("skeys" | "svals",1) if b.engine.map_or(true,|db| db.extension_reached("hstore",space)) =>
             (vec![Hstore],vec![(alias,Text)]),
-        ("each",1) if b.engine.map_or(true,|db| db.extension_installed("hstore")) =>
+        ("each",1) if b.engine.map_or(true,|db| db.extension_reached("hstore",space)) =>
             (vec![Hstore],vec![("key",Text),("value",Text)]),
         ("jsonb_path_query",2..=4) =>
             (vec![Jsonb,JsonPath,Jsonb,Bool],vec![(alias,Jsonb)]),
@@ -234,7 +256,7 @@ impl Function {
     }
 
     pub fn can_call(&self) -> bool {
-        self.user.is_some() || self.args.iter().any(Bound::can_call)
+        self.user.is_some() || crate::tablefunc::runs_queries(&self.name) || self.args.iter().any(Bound::can_call)
     }
 
     pub fn rows(&self, engine: &Execution, outer: &[Value], finished: &[Value]) -> Result<Vec<Row>,SqlError> {
@@ -278,6 +300,8 @@ impl Function {
         let name = self.name.as_str();
         let text = |s: Option<String>| s.map(Text).unwrap_or(Null);
         let rows: Vec<Row> = match (name,args.as_slice()) {
+            // These give records themselves where one is wanted.
+            (_,_) if crate::tablefunc::is_call(name) => return crate::tablefunc::rows(db,self,&args),
             ("aclexplode",[Array(_,a)]) => grants::explode(db,a)?,
             // Both give no rows for a table that has nothing to do with partitions.
             ("pg_partition_ancestors",[Int8(n)]) => db.lineage(u32::try_from(*n).unwrap_or(0)).into_iter().map(|o| vec![Int8(i64::from(o))]).collect(),
@@ -286,6 +310,7 @@ impl Function {
             ("pg_event_trigger_ddl_commands",_) => db.event_command_rows()?,
             ("pg_event_trigger_dropped_objects",_) => db.event_dropped_rows()?,
             ("pg_prepared_xact",_) => db.prepared_rows()?,
+            ("pg_prepared_statement",_) => db.prepared_statement_rows()?,
             ("pg_listening_channels",_) => db.temporary.signals.channels().into_iter().map(|c| vec![Text(c)]).collect(),
             ("generate_series",_) => {
                 // The caller counts the rows that it keeps.

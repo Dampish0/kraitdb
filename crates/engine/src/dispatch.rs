@@ -164,7 +164,7 @@ impl Engine {
             Statement::DropSequence(_) => "DROP SEQUENCE",
             Statement::Truncate(..) => "TRUNCATE TABLE",
             Statement::Maintenance { vacuum, .. } if standby => if *vacuum { "VACUUM" } else { "ANALYZE" },
-            Statement::Extension { create, .. } => if *create { "CREATE EXTENSION" } else { "DROP EXTENSION" },
+            Statement::Extension { create, alter, .. } => if *alter { "ALTER EXTENSION" } else if *create { "CREATE EXTENSION" } else { "DROP EXTENSION" },
             _ => "",
         })?;
         if matches!(statement, Statement::Select(_) | Statement::Explain(_) | Statement::Insert(_)
@@ -219,7 +219,7 @@ impl Engine {
                 }
                 Ok(QueryResult::command(if *schema { "ALTER SCHEMA" } else { "ALTER TABLE" }.to_string()))
             }
-            Statement::CreateSchema(n,skip,role) => self.create_schema(n,*skip,role.as_deref()),
+            Statement::CreateSchema(n,skip,role,elements) => self.create_schema(n,*skip,role.as_deref(),elements),
             Statement::DropSchema(names,skip,cascade) => self.drop_schema(names,*skip,*cascade),
             Statement::Statistics(s) => self.statistics_statement(s),
             Statement::RenameSchema(old,new) => self.rename_schema(old,new),
@@ -229,7 +229,8 @@ impl Engine {
             Statement::Update(s) => self.update_current(s),
             Statement::Delete(s) => self.delete_current(s),
             Statement::Merge(s) => self.merge(s),
-            Statement::Alter(name, action) => self.alter(name, action),
+            Statement::Alter(name, sql::Alter::Of(of)) => self.alter_of(name, of.as_ref()),
+            Statement::Alter(name, action) => { self.typed_guard(name, action)?; self.alter(name, action) }
             Statement::With(ctes,body) => self.with_changes(ctes,body),
             Statement::SetConstraints(ids,mode) => self.set_constraints(ids,*mode),
             Statement::Savepoint(name) => self.savepoint(name,"SAVEPOINT"),
@@ -240,7 +241,9 @@ impl Engine {
             Statement::DropSequence(s) => self.drop_sequence(s),
             Statement::Truncate(names, restart, cascade, only) => self.truncate(names,*restart,*cascade,only),
             Statement::Maintenance { vacuum, spec, .. } => self.maintenance(*vacuum, spec),
-            Statement::Extension { create, names, skip, schema, cascade } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
+            Statement::Extension { alter: true, names, schema, version, .. } =>
+                self.alter_extension(names.first().map_or("", |n| n.as_str()), schema.as_deref(), version.as_deref()),
+            Statement::Extension { create, names, skip, schema, cascade, .. } => self.extension(*create, names, *skip, schema.as_deref(), *cascade),
             Statement::Discard(what) => self.discard(*what),
             Statement::Listen(_) | Statement::Unlisten(_) | Statement::Notify(..) => self.listen_command(statement),
             Statement::DeclareCursor(d) => self.declare_cursor(d),

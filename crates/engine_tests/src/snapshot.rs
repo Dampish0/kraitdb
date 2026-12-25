@@ -60,10 +60,21 @@ fn effects_follow_routines_views_and_domains() {
         create function pure(x int) returns int language sql as $$ select x + 1 $$; \
         create function outer_call() returns boolean language sql as $$ select g(1) $$; \
         create domain d as int check (nextval('s') > 0); \
-        create view v as select 1::d as x; create view w as select i from t").is_ok());
+        create view v as select 1::d as x; create view w as select i as comment from t").is_ok());
     let effects = db.schema().effects();
-    for safe in ["select i from t", "select pure(i) from t", "select * from w", "select 1::int"] {
+    for safe in ["select i from t", "select pure(i) from t", "select * from w", "select 1::int",
+        "select i as comment from t", "select \"call\", t.cluster from t", "with copy as (select 1) select * from copy",
+        "explain (costs off) select i as comment from t", "explain verbose select i as comment from t"] {
         assert!(effects.read_safe(safe));
+    }
+    for private in ["insert into t(comment) values (1)", "update t set call = 1", "select comment from t for update",
+        "explain analyze insert into t(comment) values (1)", "with x as (delete from t returning comment) select * from x",
+        "lock t", "copy t(comment) from stdin"] {
+        assert!(!effects.read_safe(private));
+        assert!(effects.private_safe(private));
+    }
+    for serialized in ["select g(1) as comment", "insert into t(comment) select 1::d", "explain analyze execute p"] {
+        assert!(!effects.private_safe(serialized));
     }
     for unsafe_text in ["", " ", "select g(1)", "select outer_call()", "select 1::d", "select * from v",
         "lock t", "select i from t for share", "refresh materialized view w", "comment on table t is 'x'",

@@ -219,7 +219,9 @@ definitions. Sessions classify outside the publication mutex and cache
 results per generation and text. They check that the generation did not
 change before using the result. Text that is empty, unlexable, or not
 aligned with the parsed statements (a `BEGIN ATOMIC` body in a
-multi-statement query) is unsafe.
+multi-statement query) is unsafe. A word such as `comment` or `call`,
+which acts only where a statement begins, counts in routine bodies but
+not in a query, where it is a name.
 
 The classifier is not trusted to be complete. Any write that a snapshot
 reader reaches sets a sticky flag on its transaction. That statement's

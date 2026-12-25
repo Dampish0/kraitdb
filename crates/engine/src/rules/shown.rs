@@ -28,7 +28,7 @@ impl Engine {
     pub(crate) fn ruledef(&self, id: u32, pretty: bool) -> Option<String> {
         let rule: &Rule = self.objects.rules.list.get(&id)?;
         let def = self.current_rule(rule).ok()?;
-        self.shown_rule(rule, &def, pretty).ok().flatten().or_else(|| Some(format!("{};", rule.source)))
+        self.shown_rule(rule, &def, pretty).ok().flatten().or_else(|| Some(format!("{};", self.source_shown(&rule.source))))
     }
 
     fn shown_rule(&self, rule: &Rule, def: &RuleDef, pretty: bool) -> Result<Option<String>, SqlError> {

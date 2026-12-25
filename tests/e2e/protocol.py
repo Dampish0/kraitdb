@@ -300,6 +300,7 @@ def cases():
 
     yield from cursors()
     yield from latin1()
+    yield from orm()
 
 
 def latin1():
@@ -403,6 +404,42 @@ def cursors():
     yield 'unlisten', simple('unlisten *; select pg_advisory_unlock_all()')
 
 
+def orm():
+    """What object mappers read: error fields and parameter types."""
+    yield 'error fields setup', simple('drop schema if exists proto_orm cascade; create schema proto_orm; '
+        'create domain proto_orm.pos as int check (value > 0); '
+        'create table proto_orm.p(id int primary key, a int not null, b proto_orm.pos, c int constraint cpos check (c > 0)); '
+        'create table proto_orm.ch(pid int constraint chfk references proto_orm.p)')
+    insert = 'insert into proto_orm.p values ($1,$2,$3,$4)'
+    yield 'error fields prepare', parse(insert, 'ef'), bind([b'1', b'1', b'1', b'1'], 'ef'), execute(), sync
+    for label, values in (('unique', [b'1', b'1', b'1', b'1']), ('not null', [b'2', None, b'1', b'1']),
+                          ('check', [b'2', b'1', b'1', b'-1'])):
+        yield 'error fields ' + label, bind(values, 'ef'), execute(), sync
+    yield 'error fields domain', simple('insert into proto_orm.p values (9,9,-1,9)')
+    yield 'error fields foreign key', simple('insert into proto_orm.ch values (7)')
+    for label, sql in (
+            ('oid columns', 'select 1 from pg_class c, pg_namespace n where c.oid=$1 and n.nspname=$2 '
+                            'and c.relnamespace=$3 and c.reltype=$4'),
+            ('oid lists', 'select 1 from pg_class c where c.oid = any($1) and c.relname = any($2) and c.reltype <> all($3)'),
+            ('oid in', 'select 1 from pg_class c where c.oid in ($1,$2) and c.relname in ($3,\'a\')'),
+            ('reg casts', 'select 1 from pg_attribute where attrelid = $1::regclass and atttypid = $2'),
+            ('regtype', 'select $1::regtype, $2::regtype[], $3::oidvector')):
+        yield 'parameters ' + label, parse(sql), (b'D', b'S\0'), sync
+    yield 'prepared list setup', parse('select $1::int', 'listed'), \
+        parse('insert into proto_orm.ch values ($1)', 'lw'), sync
+    yield 'prepared list', simple('select name, statement, parameter_types, result_types, from_sql, generic_plans, '
+                                  "custom_plans from pg_prepared_statements where name in ('listed','lw') order by 1")
+    yield 'prepared list closed', (b'C', b'Slisted\0'), (b'C', b'Slw\0'), (b'C', b'Sef\0'), sync
+    yield 'prepared list after close', simple("select count(*) from pg_prepared_statements where name in ('listed','lw')")
+    yield 'cached plan setup', simple('create table proto_orm.plan(a int)')
+    yield 'cached plan prepare', parse('select * from proto_orm.plan', 'star'), sync
+    yield 'cached plan changed', simple('alter table proto_orm.plan add b int; begin')
+    yield 'cached plan error', bind(stmt='star'), execute(), sync
+    yield 'cached plan rollback', simple('rollback'), (b'C', b'Sstar\0'), sync
+    yield 'cached plan closed', (b'S', b'')
+    yield 'error fields cleanup', simple('drop schema proto_orm cascade')
+
+
 def transcript(conn, messages):
     for kind, body in messages:
         conn._send(kind, body)
@@ -410,9 +447,11 @@ def transcript(conn, messages):
         kind, r = conn._read_message()
         if kind in ('E', 'N'):
             fields = pgclient._fields(r)
-            keys = 'SCMDPW'
+            keys = 'SCMDPWstcdn'
             if fields.get('C') == '42883' and fields.get('M', '').startswith('function ') or fields.get('C') == '42P01':
                 keys += 'H'
+            if fields.get('M') == 'cached plan must not change result type':
+                keys += 'R'
             yield kind + ' ' + repr({k: fields[k] for k in keys if k in fields})
         elif kind == 'A':
             sender = 'self' if r.int32() == conn.backend_pid else 'other'

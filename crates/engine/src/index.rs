@@ -124,18 +124,18 @@ impl Index {
             let err = if self.extra.options.exclude {
                 SqlError::new("23P01",format!("conflicting key value violates exclusion constraint \"{}\"",self.spec.name))
             } else { SqlError::new("23505",message) };
-            return err.with_constraint("",&table.name,&self.spec.name);
+            return err.with_constraint(db.space_name(table.schema),&table.name,&self.spec.name);
         }
         let names = system::index_columns(db,table,self,false,true);
         let values: Vec<_> = key.iter().map(|v| db.settings.format(v).unwrap_or_else(||"null".to_string())).collect();
         if self.extra.options.exclude {
             let item = format!("({})=({})",names.join(", "),values.join(", "));
             return SqlError::new("23P01",format!("conflicting key value violates exclusion constraint \"{}\"",self.spec.name))
-                .with_constraint("",&table.name,&self.spec.name)
+                .with_constraint(db.space_name(table.schema),&table.name,&self.spec.name)
                 .with_detail(format!("Key {} conflicts with existing key {}.",item,item));
         }
         let reason = if building { "is duplicated" } else { "already exists" };
-        SqlError::new("23505", message).with_constraint("",&table.name,&self.spec.name)
+        SqlError::new("23505", message).with_constraint(db.space_name(table.schema),&table.name,&self.spec.name)
             .with_detail(format!("Key ({})=({}) {}.", names.join(", "), values.join(", "), reason))
     }
 
@@ -162,7 +162,7 @@ impl Index {
             for (_, _, key) in &entries {
                 for (value, &i) in key.iter().zip(&self.keys) {
                     if value.is_null() {
-                        return Err(table.contains_null(&table.columns.get(i).ok_or_else(invalid)?.name));
+                        return Err(db.contains_null(table,&table.columns.get(i).ok_or_else(invalid)?.name));
                     }
                 }
             }
@@ -440,6 +440,7 @@ impl Engine {
             }
             self.user_range_method(&spec,&columns)?;
             let resolved = methods::resolve(&spec,&columns,&declared,false,!extra.include.is_empty(),self.class_extensions())?;
+            if let Some(a) = &resolved { self.classes_reached(&spec,a)?; }
             if resolved.is_none() { parameters::class_parameters(&spec)?; }
             if let Some(a) = &resolved { methods::check_enums(self,&spec,a,&columns)?; }
             extra.classes = self.btree_classes(&spec,&columns)?;
@@ -602,6 +603,7 @@ impl Engine {
         if let Some(spec) = s.access.as_ref().filter(|a| !btree_only(a)) {
             self.user_range_method(spec,&columns)?;
             let resolved = methods::resolve(spec,&columns,&declared,s.unique || s.nulls_equal,!s.include.is_empty(),self.class_extensions())?;
+            if let Some(a) = &resolved { self.classes_reached(spec,a)?; }
             if let Some(a) = &resolved { methods::check_enums(self,spec,a,&columns)?; }
             extra.access = resolved.map(std::sync::Arc::new);
             extra.classes = self.btree_classes(spec,&columns)?;

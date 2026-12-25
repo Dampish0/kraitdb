@@ -87,7 +87,7 @@ impl Binder<'_> {
         }
         let (ty, modifier, domain) = match self.engine {
             Some(db) => db.expression_type(type_name)?,
-            None => { let (ty, m) = bind::resolve_type(type_name)?; (ty, m, 0) }
+            None => named::stored_type(type_name)?,
         };
         Ok(Output { ty, modifier, domain })
     }

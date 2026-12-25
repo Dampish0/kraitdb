@@ -1,0 +1,77 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA w24_int;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+SET search_path TO w24_int;
+--
+tag: SET
+
+=== #3 (line 3)
+SELECT "#item0/1"((SELECT 1));
+--
+ERROR 42883 function #item0/1(integer) does not exist [position 8]
+
+=== #4 (line 4)
+SELECT "#fieldb"(ROW(1, 2));
+--
+ERROR 42883 function #fieldb(record) does not exist [position 8]
+
+=== #5 (line 5)
+SELECT "#collation_for"('a');
+--
+ERROR 42883 function #collation_for(unknown) does not exist [position 8]
+
+=== #6 (line 6)
+SELECT pg_catalog."#collation_for"('a');
+--
+ERROR 42883 function pg_catalog.#collation_for(unknown) does not exist [position 8]
+
+=== #7 (line 7)
+SELECT "#geti"(ARRAY[1], 1);
+--
+ERROR 42883 function #geti(integer[], integer) does not exist [position 8]
+
+=== #8 (line 8)
+SELECT "#seti"(ARRAY[1], 1, 2);
+--
+ERROR 42883 function #seti(integer[], integer, integer) does not exist [position 8]
+
+=== #9 (line 9)
+SELECT "#anyb"(1, ARRAY[1]);
+--
+ERROR 42883 function #anyb(integer, integer[]) does not exist [position 8]
+
+=== #10 (line 10)
+CREATE FUNCTION "#mine"(x int) RETURNS int LANGUAGE sql AS 'SELECT x + 1';
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 11)
+SELECT "#mine"(1);
+--
+columns: #mine (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #12 (line 12)
+CREATE VIEW v AS SELECT "#mine"(2) AS two, collation FOR ('a'::text) AS c;
+--
+tag: CREATE VIEW
+
+=== #13 (line 13)
+SELECT * FROM v;
+--
+columns: two (int4 23) | c (text 25)
+row: 3 | "\"default\""
+tag: SELECT 1
+
+=== #14 (line 14)
+DROP SCHEMA w24_int CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA
