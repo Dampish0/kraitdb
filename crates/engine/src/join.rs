@@ -398,10 +398,22 @@ impl Source {
         if let Some(s) = &r.derived {
             let locks = handed(&hidden.locks,r);
             let around = if r.lateral { Some(hidden) } else { hidden.outer.as_deref() };
-            let plan = if locks.is_empty() || cursors::is_values(s) { engine.plan(s,around,Some(hidden))? } else {
+            let bound = |s: &sql::Select| {
+                if !r.lateral { return engine.plan(s,around,Some(hidden)); }
+                let (mut plan, lifts) = engine.lifting(|| engine.plan(s,around,Some(hidden)))?;
+                for lift in lifts {
+                    plan.outer_slots.push(match lift {
+                        bind::Lift::Next(_,at) => return Err(SqlError::at("42803",
+                            "aggregate functions are not allowed in FROM clause of their own query level".to_string(),at)),
+                        bind::Lift::Beyond(next) => bind::OuterSlot::Passed(engine.lift(*next)?),
+                    });
+                }
+                Ok(plan)
+            };
+            let plan = if locks.is_empty() || cursors::is_values(s) { bound(s)? } else {
                 let mut locked = (**s).clone();
                 locked.locks.extend(locks);
-                let mut plan = engine.plan(&locked,around,Some(hidden))?;
+                let mut plan = bound(&locked)?;
                 if s.locks.is_empty() { plan.pull(); }
                 plan
             };
@@ -575,7 +587,8 @@ impl Source {
                 Ok(vec![vec![Value::Int8(c.value),Value::Int8(c.log),Value::Bool(c.called)]])
             }
             Source::Function(f) => f.rows(engine,outer),
-            Source::Lateral(plan) => plan.execute(engine,outer),
+            Source::Lateral(plan) if plan.outer_slots.is_empty() => plan.execute(engine,outer),
+            Source::Lateral(plan) => plan.execute(&plan.beneath(engine,&[])?,outer),
             Source::Cte(id) => engine.cte(*id),
             Source::Before(id,who,system,image,only) => {
                 let Some(before) = image.rows()? else { return Source::Table(*id,*who,*system,*only).rows(engine,outer); };

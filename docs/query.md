@@ -49,9 +49,10 @@ argument in the low bit.
 
 An SRF used as a grouping key expands before aggregate transition. Its
 output slot is retained with the representative group row. Other target
-SRFs expand during projection. Aggregates in scalar subqueries whose
-arguments refer exclusively to the immediately enclosing SELECT are
-computed by that SELECT and passed down as finished values.
+SRFs expand during projection. An aggregate in a subquery whose arguments
+read only an outer query belongs to that query, in whichever clause of the
+subquery it stands. That query computes it and passes it down as a finished
+value (`Lift` in bind.rs).
 
 `sum` and `avg` of `interval` keep a running total by interval addition, and
 `avg` divides it as `interval / n` does; `time` is taken as an interval, as
