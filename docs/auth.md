@@ -25,7 +25,7 @@ EOF
 
 Connect from a second terminal with `psql -h 127.0.0.1 -U alice -d demo -W -c 'SELECT 1'`. The example listener accepts IPv4. The second rule also permits a loopback connection if you bind an IPv6 listener.
 
-Both files are read once before binding. Restart to pick up edits. Unreadable files, invalid records and duplicate usernames stop startup. Record errors include a path and line number. Keep both files under administrator control and protect verifiers like passwords.
+Unreadable files, invalid records and duplicate usernames stop startup. After an edit, send SIGHUP or call `pg_reload_conf()` as a superuser: new connections then follow the new files, and established sessions stay. If either file can't be loaded, both keep their previous contents, the log says why, and `pg_reload_conf()` returns false. A user who wasn't in the users file at the start needs a restart, because the server reserves those names before it accepts connections. Record errors include a path and line number. Keep both files under administrator control and protect verifiers like passwords.
 
 ## Access rules
 

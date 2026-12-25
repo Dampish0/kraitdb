@@ -10,6 +10,7 @@ mod encoding;
 mod protocol;
 mod copy;
 mod login;
+mod config;
 
 use std::io::{self, Read, Write};
 use std::net::TcpListener;
@@ -197,10 +198,11 @@ fn main() {
     }
     if slot.is_some() && standby.is_none() { usage(); }
     let mut options = store::Options::default();
-    if let Some(n) = frames { options.frames = n; }
+    // 128 MB, like PostgreSQL and as SHOW shared_buffers says.
+    options.frames = frames.unwrap_or(16384);
     let listen = listen.unwrap_or_else(|| String::from(DEFAULT_LISTEN));
-    let policy = match login::Policy::load(hba, users, timeout.unwrap_or(60)) {
-        Ok(policy) => Arc::new(policy),
+    let config = match config::Config::load(Arc::clone(&security), hba, users, timeout.unwrap_or(60)) {
+        Ok(config) => Arc::new(config),
         Err(error) => {
             eprintln!("rattled: {}", error);
             std::process::exit(1);
@@ -215,6 +217,7 @@ fn main() {
         }
     };
     let sessions = Arc::new(Registry::default());
+    sessions.configure(&config);
     let opened = repl::Node::open(&dir, options, standby.is_some() || recovery.is_some(), required.unwrap_or(0), cap, archive.as_deref(), sessions.clone())
         .and_then(|(node, store)| {
             if let Some(request) = &recovery {
@@ -222,7 +225,7 @@ fn main() {
                 if request.action == "shutdown" { store.close()?; std::process::exit(0); }
             }
             let node = Arc::new(node);
-            let mut names=policy.names();
+            let mut names=config.names();
             if let Some(name)=&replication_user { names.insert(name.clone()); }
             let mut engine = Engine::with_logins(store, Some(node.clone()),names)?;
             engine.session_stack();
@@ -236,13 +239,13 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let reload = Arc::clone(&security);
+    let reload = Arc::clone(&config);
     let shutdown = Arc::clone(&engine);
     if let Err(e) = thread::Builder::new().spawn(move || {
         loop {
             match signals.wait() {
                 Ok(Signal::Hangup) => {
-                    if let Err(e) = reload.reload() { eprintln!("rattled: retaining previous TLS identity: {}",e); }
+                    reload.reload();
                 }
                 Ok(Signal::User1) => {
                     if let Err(e) = shutdown.promote() { eprintln!("rattled: promotion failed: {}", e.message); }
@@ -307,7 +310,7 @@ fn main() {
                 let pid = next_pid;
                 next_pid = if next_pid >= 2_000_000_000 { 1 } else { next_pid.saturating_add(1) };
                 let shared = Arc::clone(&engine);
-                let policy = Arc::clone(&policy);
+                let policy = config.policy();
                 let server = Arc::clone(&server);
                 let sessions = Arc::clone(&sessions);
                 let started = thread::Builder::new().stack_size(engine::SESSION_STACK).spawn(move || {

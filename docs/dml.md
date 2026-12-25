@@ -212,14 +212,17 @@ column of a plain index and a source column probes that index, unless a
 NOT MATCHED BY SOURCE clause needs every target row. There are no other
 join strategies, so EXPLAIN shows nested loops where PostgreSQL may hash.
 
+MERGE runs beside other writers, in a
+[private write set](locks.md#what-runs-privately). A target row that a
+clause will change is locked and waited for as for UPDATE and DELETE. In
+READ COMMITTED a row that changed meanwhile is joined and the WHEN
+conditions are tested again on its newest version; one that left the join
+or was deleted leaves its source row NOT MATCHED, and the target row NOT
+MATCHED BY SOURCE. REPEATABLE READ raises `40001`. An inserted key that
+another transaction holds is waited for and raises `23505`.
+
 Differences from PostgreSQL:
 
-- MERGE runs on the serialized writer path, so it waits for any other
-  open writer, not only one of its rows, and READ COMMITTED takes its
-  snapshot afterwards. No update is lost. A row with the same key that
-  was inserted and committed meanwhile is therefore matched, where
-  PostgreSQL raises `23505`. Under REPEATABLE READ such an insert raises
-  `40001` rather than `23505`.
 - Row security on a view's base table filters rows silently; it does not
   raise the USING-expression error.
 - System columns cannot be used in WHEN conditions, and ON must be

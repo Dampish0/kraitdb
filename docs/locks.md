@@ -116,17 +116,38 @@ either.
 
 Private execution covers plain INSERT, UPDATE and DELETE (including
 RETURNING and FROM/USING sources), INSERT ... ON CONFLICT, `nextval`,
-`setval` and serial or identity defaults, SELECT with a locking
+`setval` and serial or identity defaults, [MERGE](dml.md#merge),
+[COPY FROM](#copy-from), SELECT with a locking
 clause, LOCK TABLE, and foreign key and unique checks on those
 statements. The same holds when they write a partitioned table or go
 through an updatable view, which locks the row of the table below, when
 they fire triggers, and for the referential actions (CASCADE, SET NULL,
 SET DEFAULT) they cause. Every other write runs on the serialized path,
 holding exclusive writer admission through transaction end. That includes
-TRUNCATE, COPY FROM, DO, CALL, effectful functions in a statement of
-their own, row security policies that call them, MERGE (whatever its
-actions) and DDL other than what [New objects](#new-objects) lists. The classifier
+TRUNCATE (except of tables that the transaction made), DO, CALL, effectful functions in a statement of
+their own, row security policies that call them and DDL other than what [New objects](#new-objects) lists. The classifier
 errs toward serializing.
+
+### COPY FROM
+
+The server reads all of the data before it writes the first row, so a slow
+client holds no row lock and no key while it sends, and other writers go
+on. As in an open transaction that has written, a statement that needs the
+serialized path waits for the COPY, and later writers queue behind that
+statement. The rows are then one statement on the newest snapshot: its
+triggers, defaults, unique checks and foreign keys work and wait as for
+INSERT. A COPY that the private path can't finish, for example one larger
+than the private write set may be, is applied again on the serialized
+path from the server's copy of the data, so that lock is held only while
+the server works. Data over 8 MiB waits in a file in the data directory,
+which has no name once it is open. COPY of a table that the statement
+alone would send to the serialized path (an effectful default, say) holds
+writer admission while the client sends, as before.
+
+PostgreSQL writes each row as it arrives. rattleDB therefore reports a bad
+row only after the client has sent all of the data, and a row that
+conflicts with one that another transaction committed during the transfer
+raises `23505` at its end.
 
 A trigger function may write to any table. In READ COMMITTED each
 statement of a VOLATILE one sees the newest commits, and a STABLE one

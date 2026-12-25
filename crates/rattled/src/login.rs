@@ -24,16 +24,30 @@ impl Policy {
 
     pub fn file_user(&self,name:&str) -> bool { self.users.lookup(name).is_some() }
 
-    /// Load once, before bind. A missing or unreadable configured file must never enable trust.
-    pub fn load(hba: Option<String>, users: Option<String>, seconds: u64) -> Result<Policy, String> {
+    /// A missing or unreadable configured file must never enable trust.
+    fn read(hba: Option<&str>, users: Option<&str>) -> Result<(Option<Hba>, Users), String> {
         let hba = match hba {
-            Some(path) => Some(Hba::parse(&path, &contents(&path)?)?),
+            Some(path) => Some(Hba::parse(path, &contents(path)?)?),
             None => None,
         };
         let users = match users {
-            Some(path) => Users::parse(&path, &contents(&path)?)?,
+            Some(path) => Users::parse(path, &contents(path)?)?,
             None => Users::parse("", "")?,
         };
+        Ok((hba, users))
+    }
+
+    /// The policy of the same files as they are now. It keeps the seed: a new
+    /// one would change the salts shown for users that don't exist, and only
+    /// those, which would tell them from real ones.
+    pub fn again(&self, hba: Option<&str>, users: Option<&str>) -> Result<Policy, String> {
+        let (hba, users) = Policy::read(hba, users)?;
+        Ok(Policy { hba, users, seed: self.seed, timeout: self.timeout })
+    }
+
+    /// The first load, before bind.
+    pub fn load(hba: Option<&str>, users: Option<&str>, seconds: u64) -> Result<Policy, String> {
+        let (hba, users) = Policy::read(hba, users)?;
         if hba.is_none() {
             eprintln!("rattled: WARNING: no --hba supplied, trusting every connection");
         }

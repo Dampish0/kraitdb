@@ -92,7 +92,7 @@ pub(super) fn signature(name: &str,n: usize) -> Option<Type> {
         ("brin_desummarize_range",2) => Text,
         ("ssl_is_used",0) => Bool,
         ("pg_backend_pid"|"inet_server_port",0) | ("pg_relation_is_updatable",2) => Int4,
-        ("pg_postmaster_start_time",0) => Timestamptz,
+        ("pg_postmaster_start_time"|"pg_conf_load_time",0) => Timestamptz,
         ("has_column_privilege",3|4) | ("pg_has_role"|"has_type_privilege"|"has_function_privilege"|"has_table_privilege"|"has_sequence_privilege"|"has_schema_privilege"|"has_database_privilege",2|3) |
         ("pg_column_is_updatable",3) | ("pg_table_is_visible"|"pg_type_is_visible"|"pg_function_is_visible"|"pg_relation_is_publishable",1) => Bool,
         ("pg_ts_config_is_visible"|"pg_ts_dict_is_visible"|"pg_ts_parser_is_visible"|"pg_ts_template_is_visible",1) => Bool,
@@ -435,6 +435,10 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_backend_pid" => I(settings.pid as i32),
         "inet_server_port" => I(settings.port),
         "pg_postmaster_start_time" => Value::Temporal(types::Clock::new(settings.zone,db.started)?.parse(types::TimeKind::Timestamptz,"now")?),
+        "pg_conf_load_time" => {
+            let loaded = db.replication.as_ref().and_then(|n| n.sessions.loaded()).unwrap_or(db.started);
+            Value::Temporal(types::Clock::new(settings.zone,loaded)?.parse(types::TimeKind::Timestamptz,"now")?)
+        }
         "catalog_byte" => a.get(1).and_then(number).and_then(|n| s.as_bytes().get(n as usize))
             .map_or(N,|c| S(char::from(*c).to_string())),
         "pg_get_function_sqlbody" => db.objects.functions.get(&oid).filter(|f| f.sql_body)

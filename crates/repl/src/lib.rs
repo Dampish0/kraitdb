@@ -86,6 +86,10 @@ pub trait Sessions: Send + Sync {
     fn signal(&self, pid: u32, terminate: bool, timeout: u64, allow: &dyn Fn(u32, bool) -> bool)
         -> Result<bool, SqlError>;
     fn running(&self, pid: u32, text: &str);
+    /// Load the configuration files again, and say whether that worked.
+    fn reload(&self) -> bool;
+    /// When they were last loaded, in microseconds since 2000.
+    fn loaded(&self) -> Option<i64>;
 }
 
 #[derive(Clone, Default)]

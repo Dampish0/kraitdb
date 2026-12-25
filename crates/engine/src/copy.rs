@@ -6,10 +6,15 @@ fn generated(name:&str) -> SqlError {
         .with_detail("Generated columns cannot be used in COPY.".to_string())
 }
 
+/// What sends a COPY to the serialized path when its private write was refused.
+fn refused() -> SqlError { SqlError::new("25006","cannot execute a write in a snapshot reader".to_string()) }
+
 pub struct CopyTarget {
     mark: store::Mark,
     announced: u64,
     queued: constraint_triggers::QueueMark,
+    /// The places in the statement's notifications and large objects.
+    session: (crate::signals::Mark,u64),
     events: trigger::Events,
     defaults: Vec<Option<Bound>>,
     pub columns: Vec<(String, Type)>,
@@ -27,7 +32,9 @@ impl CopyTarget {
 }
 
 impl Engine {
-    pub fn copy_target(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<CopyTarget, SqlError> {
+    /// The table and the columns that COPY FROM writes, or the error that it
+    /// owes before it asks for data.
+    fn copy_slots(&self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<(&Table,Vec<usize>), SqlError> {
         self.known_schema(name)?;
         let table = self.writable(name)?;
         let mut slots = Vec::new();
@@ -46,6 +53,16 @@ impl Engine {
         }
         self.table_right(table,"insert",&slots)?;
         if self.protected(table) { return Err(SqlError::new("0A000","COPY FROM not supported with row-level security".to_string())); }
+        Ok((table,slots))
+    }
+
+    /// How many fields each row of COPY FROM has.
+    pub fn copy_width(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<usize, SqlError> {
+        Ok(self.copy_slots(name,list)?.1.len())
+    }
+
+    pub fn copy_target(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<CopyTarget, SqlError> {
+        let (table,slots) = self.copy_slots(name,list)?;
         let mut defaults = Vec::new();
         for (i,c) in table.columns.iter().enumerate() {
             defaults.push(if slots.contains(&i) { None } else { Some(self.column_default(c)?) });
@@ -56,17 +73,36 @@ impl Engine {
         let mark = self.tx()?.mark();
         let announced = exclusion::mark(self);
         let queued = self.timing.queue_mark();
+        let session = (self.temporary.signals.mark(),self.temporary.large.mark());
         self.dirty = true;
-        let events = self.writing(false,|db| db.events(name, "INSERT", &written))?;
-        Ok(CopyTarget { mark, announced, queued, events, defaults, columns, slots,domains,invalid_field: None })
+        // A BEFORE STATEMENT trigger may have written before it failed, or
+        // caught the refusal of a write.
+        let events = match self.writing(false,|db| db.events(name, "INSERT", &written)) {
+            Ok(events) if !self.snapshot_denied() => events,
+            result => {
+                self.undo_copy(mark,announced,queued,session)?;
+                return Err(result.err().unwrap_or_else(refused));
+            }
+        };
+        Ok(CopyTarget { mark, announced, queued, session, events, defaults, columns, slots,domains,invalid_field: None })
     }
 
     /// Roll back every frame, including writes already evicted from the pool.
     pub fn rollback_copy(&mut self, target: &CopyTarget) -> Result<(), SqlError> {
-        self.stale = true;
-        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(target.mark)?;
-        exclusion::rewind(self,target.announced);
-        self.timing.rewind_queue(target.queued);
+        self.undo_copy(target.mark,target.announced,target.queued,target.session)
+    }
+
+    fn undo_copy(&mut self, mark: store::Mark, announced: u64, queued: constraint_triggers::QueueMark,
+        session: (crate::signals::Mark,u64)) -> Result<(), SqlError> {
+        let tx = self.tx()?;
+        let private = tx.read_view() && !tx.defining();
+        drop(tx);
+        self.stale |= !private;
+        self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark)?;
+        exclusion::rewind(self,announced);
+        self.timing.rewind_queue(queued);
+        self.temporary.signals.rewind(session.0);
+        self.temporary.large.rewind(session.1);
         Ok(())
     }
 
@@ -91,11 +127,16 @@ impl Engine {
             }
             if let Some(slot) = row.get_mut(i) { *slot = value; }
         }
-        target.events.write(self,None,None,Some(row))
+        let written = target.events.write(self,None,None,Some(row))?;
+        // A trigger may have caught the refusal.
+        if self.snapshot_denied() { return Err(refused()); }
+        Ok(written)
     }
 
     pub fn copy_finish(&mut self, target: &mut CopyTarget) -> Result<(),SqlError> {
-        target.events.fire(self)
+        target.events.fire(self)?;
+        if self.snapshot_denied() { return Err(refused()); }
+        Ok(())
     }
 
     /// Convert table COPY TO to a projection, preserving order and column names.

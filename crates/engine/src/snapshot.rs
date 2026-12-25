@@ -252,7 +252,7 @@ impl Effects {
     /// DO (a DO statement is not a data statement and never gets here).
     pub fn private_safe(&self,source:&str) -> bool {
         !self.global && words(source).map_or(false, |w| !w.is_empty() && !w.iter().any(|x|
-            self.names.contains(x) || self.written.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"share"|"lock"|"nextval"|"setval"|"do"))))
+            self.names.contains(x) || self.written.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"merge"|"copy"|"share"|"lock"|"nextval"|"setval"|"do"))))
     }
 
     /// Decide before evaluating anything whether a statement can run on a

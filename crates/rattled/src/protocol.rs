@@ -598,12 +598,17 @@ impl<'a> Session<'a> {
                 return Ok(result);
             }
             Statement::Copy(spec) => {
-                self.batch.note_statement(stmt, stream, source, isolation(stmt,source)?)?;
+                let mode = isolation(stmt,source)?;
+                self.batch.note_statement(stmt, stream, source, mode)?;
                 if spec.input && self.batch.acquire()?.settings.read_only() {
                     return Err(SqlError::new("25006", "cannot execute COPY FROM in a read-only transaction".to_string()).into());
                 }
                 let mut context = None;
-                let result = copy::run(socket(stream)?, out, &mut self.batch, spec, &mut context);
+                let result = if spec.input {
+                    self.copy_from(stream, out, stmt, source, mode, spec, &mut context)
+                } else {
+                    copy::output(socket(stream)?, out, &mut self.batch, spec)
+                };
                 // COPY converts what it frames, and flushes on the way.
                 self.border.done(out);
                 self.context = context;
@@ -631,6 +636,31 @@ impl<'a> Session<'a> {
         self.batch.settings.set_deferrable();
         self.batch.acquire()?.settings.set_deferrable();
         Ok(())
+    }
+
+    /// Read the client's rows, then write them as one statement: on the
+    /// newest snapshot, and again under the installer lease if that is refused.
+    fn copy_from(&mut self, stream: &mut Arc<TcpStream>, out: &mut Vec<u8>, stmt: &Statement, text: &str,
+                 mode: Option<&str>, spec: &sql::CopyStatement, context: &mut Option<String>) -> Result<usize, Failure> {
+        let mut rows = copy::receive(socket(stream)?, out, &mut self.batch, spec, context)?;
+        let mut retried = false;
+        loop {
+            if !retried { self.batch.rerun(); }
+            self.batch.note_statement(stmt, stream, text, mode)?;
+            *context = None;
+            let result = copy::apply(&mut self.batch, spec, &mut rows, context);
+            let db = self.batch.acquire()?;
+            db.clear_probe();
+            if result.is_err() && !retried && db.snapshot_denied() {
+                drop(db.error_notices());
+                retried = true;
+                self.batch.force_lease();
+                continue;
+            }
+            error_notices(out,db,&self.text);
+            if result.is_ok() { self.batch.settings = db.settings.clone(); }
+            return result;
+        }
     }
 
     /// A snapshot reader that reached a write is never answered, even if

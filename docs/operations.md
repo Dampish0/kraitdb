@@ -1,0 +1,136 @@
+# Running a server
+
+What an operator needs in one place: starting and stopping, sizing memory,
+routine maintenance, monitoring and upgrades. The linked guides have the details.
+
+## Start
+
+```sh
+rattled --data /var/lib/rattledb --listen 0.0.0.0:5432 \
+    --hba /etc/rattledb/hba.conf --users /etc/rattledb/users.conf \
+    --tls-cert /etc/rattledb/server.pem --tls-key /etc/rattledb/server.key
+```
+
+The server creates a cluster in an empty or missing directory and recovers
+an existing one; after a crash there is nothing to run by hand. It runs in
+the foreground and logs to stderr, so let systemd, Docker or another
+supervisor start it, keep its output and restart it. When it accepts
+connections it prints `rattled: listening on ADDRESS:PORT`.
+
+| Topic | Flags | Guide |
+|---|---|---|
+| Who may connect | `--hba`, `--users`, `--authentication-timeout`, `--make-verifier` | [Authentication](auth.md) |
+| Encryption | `--tls-cert`, `--tls-key`, `--ssl`, `--ssl-ciphers`, `--proxy-protocol-from` | [TLS](tls.md), [TLS proxy](tls-proxy.md) |
+| Memory | `--buffers` | [below](#memory) |
+| Archiving and recovery | `--wal-archive`, `--restore-from`, `--recovery-target` | [Backup](backup.md) |
+| Standbys | `--standby-of`, `--slot`, `--replication-user`, `--sync-standbys`, `--max-slot-wal-keep` | [Replication](replication.md) |
+| Two-phase commit | `--max-prepared-transactions` | [Settings](settings.md#prepared-transactions) |
+| Time zones | `--timezone-dir` | [Dates and times](datetime.md) |
+
+There is no `postgresql.conf`. Flags set what belongs to the server. For
+defaults of sessions, use `ALTER DATABASE … SET` and `ALTER ROLE … SET`.
+
+Use a local disk whose fsync is reliable, and one directory per server.
+
+## Signals
+
+| Signal | Effect |
+|---|---|
+| SIGTERM, SIGINT | Checkpoint, then exit with `rattled: clean shutdown` |
+| SIGHUP | Load the TLS certificate and key, the access rules and the users file again; established sessions stay as they are |
+| SIGUSR1 | Promote a standby |
+
+`SELECT pg_reload_conf()` does the same as SIGHUP and returns whether all
+files were loaded. What can't be loaded keeps its previous contents, with
+the reason in the log. A new name in the users file needs a restart.
+
+Give the supervisor time for the checkpoint
+before it kills the process (`docker stop --time 60`). A kill loses no
+committed transaction, but the next start has more to recover.
+
+## Memory
+
+| Pool | Default | Set with |
+|---|---|---|
+| Snapshot images: tables that readers use without waiting for writers | An eighth of the machine's memory or of the container's limit, at least 256 MB | `RATTLEDB_SNAPSHOT_BYTES`, in bytes |
+| Changes of open transactions | A second pool of the same size | the same variable |
+| Buffer pool: pages read from disk | 128 MB | `--buffers`, in pages of 8 kB |
+
+The first is the one that matters. **While a database fits in it, readers
+and writers don't wait for each other.** A database that has outgrown it is
+read through the buffer pool, and its readers wait for writers. Give the
+snapshot pool more than the size of the data you serve:
+
+```sh
+RATTLEDB_SNAPSHOT_BYTES=8589934592 rattled --data /var/lib/rattledb --buffers 65536
+```
+
+The pools are caps, not reservations, and they don't cover everything:
+sorting, hashing and results of running statements come on top. Leave at
+least half of the machine to those. See [MVCC](mvcc.md#budget-and-reclamation).
+
+## Maintenance
+
+- **ANALYZE** after loading data and when a table has changed a lot. The
+  planner uses its [statistics](statistics.md) to choose join orders and indexes.
+- **VACUUM** is needed less than in PostgreSQL, because writers reuse the
+  space of deleted rows by themselves. It finds the free room in every page
+  after large deletes, and it never makes a file smaller. Writers wait until
+  it has finished.
+- **VACUUM FULL** gives the space back to the operating system. It writes the
+  table and its indexes anew, and the database's other transactions wait.
+
+No background process does these yet. From cron, for example:
+
+```sh
+psql -h 127.0.0.1 -U rattledb -d shop -c 'ANALYZE'
+```
+
+Set `statement_timeout` and `idle_in_transaction_session_timeout` for
+application roles, so that a forgotten transaction doesn't hold locks:
+
+```sql
+ALTER ROLE shop_app SET idle_in_transaction_session_timeout = '1min';
+```
+
+## Monitoring
+
+| Question | Query |
+|---|---|
+| Who is doing what, and who waits for a lock? | `SELECT pid, usename, state, wait_event_type, query FROM pg_stat_activity` |
+| Which statements cost the most? | `CREATE EXTENSION pg_stat_statements`, then [its view](statistics.md#pg_stat_statements) |
+| Which tables need ANALYZE? | `SELECT relname, n_mod_since_analyze, last_analyze FROM pg_stat_user_tables` |
+| Does archiving work? | `SELECT * FROM pg_stat_archiver` |
+| Are the standbys connected and current? | `SELECT * FROM pg_stat_replication` |
+| How large is a database? | `SELECT pg_size_pretty(pg_database_size('shop'))` |
+
+`pg_cancel_backend(pid)` stops a statement and `pg_terminate_backend(pid)`
+a session ([details](backup.md#observe-sessions-and-intervene)). Counters
+start at zero after a restart. Watch the free disk space: a failed archive
+or an unused replication slot keeps WAL until it is fixed or dropped.
+
+## Upgrades
+
+1. Take a [base backup](backup.md#take-a-base-backup) and keep it. **There
+   is no downgrade**: once a newer server has written to a directory, an
+   older one may refuse it.
+2. Stop the server with SIGTERM and wait for `clean shutdown`.
+3. Replace the binary and start it on the same directory. It upgrades the
+   formats it needs to by itself.
+
+Run the same build on a primary and its standbys. To move from PostgreSQL,
+load a plain `pg_dump` with `psql`, after checking what your application
+uses against the [compatibility list](compat.md).
+
+## When something is wrong
+
+| Symptom | Look at |
+|---|---|
+| `cannot open DIR` at start | The rest of the line. `invalid control file magic or version` means that a newer build has written the directory |
+| Reads have become slow while others write | The database has outgrown the [snapshot pool](#memory) |
+| Statements hang | `wait_event_type = 'Lock'` in `pg_stat_activity`, and sessions `idle in transaction` |
+| `40001` or `40P01` errors | Expected under REPEATABLE READ, SERIALIZABLE or with deadlocks: run the transaction again |
+| The disk fills with WAL | `pg_stat_archiver`, replication slots |
+
+Report anything else in the [issue tracker](https://github.com/Dampish0/rattledb/issues),
+and security problems as described in [SECURITY.md](../SECURITY.md).

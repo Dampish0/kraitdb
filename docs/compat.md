@@ -170,7 +170,7 @@ Known differences, kept out of those files:
 | Case | PostgreSQL 17 | rattleDB |
 |---|---|---|
 | `PREPARE TRANSACTION` after DDL | accepted | 0A000, and rolls back |
-| A prepared transaction that ran `COPY FROM`, `DO`, `CALL`, `TRUNCATE` or `MERGE` | blocks the rows it wrote | holds writer admission, so every other writer of the database waits |
+| A prepared transaction that ran `DO`, `CALL`, `TRUNCATE` or a `COPY FROM` or `MERGE` on the serialized path | blocks the rows it wrote | holds writer admission, so every other writer of the database waits |
 | Such a transaction's `xmin` after COMMIT PREPARED | `pg_prepared_xacts.transaction` | a newer ID |
 | A prepared transaction that wrote rows, then DDL, VACUUM FULL or a serialized write of the database | waits only on the tables it uses | waits for any table |
 | SSI conflicts of a prepared serializable transaction after a restart | still checked | forgotten; its row locks remain |
@@ -187,7 +187,7 @@ sequence calls and serial or identity defaults, locking SELECT and
 LOCK TABLE run privately, with the triggers and referential actions
 they cause, and so does DDL that makes
 [new objects](locks.md#new-objects), comments, grants, revokes and replaces
-functions and views; COPY, effectful routines and other
+functions and views, as do MERGE and COPY FROM; effectful routines and other
 DDL serialize writers (the
 [full list](locks.md#what-runs-privately)). Two transactions that have both
 written or defined something and then both need that serialized path can't
@@ -197,9 +197,8 @@ READ transaction that writes after another committed a private GRANT,
 COMMENT or replacement gets `40001`, where PostgreSQL goes on. Two transactions that create the
 same name get `42P07` or `42710` where PostgreSQL raises `23505`. Upserts wait for
 in-progress conflicting writers and raise `21000` and RR `40001` as
-PostgreSQL does. [MERGE](dml.md#merge) serializes writers; its
-snapshot follows the wait, which changes the outcome only for keys
-committed meanwhile. nextval is cluster-wide and never reissues a value
+PostgreSQL does. [COPY FROM](locks.md#copy-from) reads all of the data
+before it writes, so it reports a bad row only at the end. nextval is cluster-wide and never reissues a value
 after rollback or crash. Transactions get their ID at the first write
 (txid_current, backend_xid); pg_current_xact_id returns bigint, not
 xid8. pg_locks and Lock wait events follow PostgreSQL's

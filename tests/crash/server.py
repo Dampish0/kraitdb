@@ -539,23 +539,34 @@ def race(proc, c, implicit):
         return False
 
 
-def interrupt_copy(proc, c):
-    for message in (parse("copy payload from stdin"), bind(), execute()):
+def interrupt_copy(proc, c, batch=None):
+    """Kill during a COPY of 96 rows. Without a batch number there is no Sync,
+    so nothing may survive, wherever the kill falls. With one, the rows go to
+    `copied` and Sync races the kill. Returns whether the commit was answered."""
+    name, sent = ("copied", 96) if batch is not None else ("payload", random.choice([95, 96, 96]))
+    for message in (parse(f"copy {name} from stdin"), bind(), execute()):
         c._send(*message)
     for expected in "12G":
         kind, _ = c._read_message()
         assert kind == expected, kind
-    # Positive proof of store writes before SIGKILL. Never send CopyDone.
-    # Require more than a single row's WAL and page writes. By then the
-    # primary and secondary trees have both received uncommitted pairs.
-    threshold = written(proc) + random.randint(64000, 96000)
-    c._send(b"d", b"".join(f"{-j}\t".encode() + b"y" * 800 + b"\n" for j in range(1, 97)))
-    deadline = time.monotonic() + 30
-    while written(proc) < threshold:
-        assert time.monotonic() < deadline and not select.select([c.sock], [], [], .001)[0]
+    first = "" if batch is None else f"{batch}\t"
+    c._send(b"d", b"".join(f"{first}{-j}\t".encode() + b"y" * 800 + b"\n" for j in range(1, sent + 1)))
+    if sent == 96:
+        # The server writes the rows after CopyDone.
+        c._send(b"c", b"")
+    if batch is not None:
+        c._send(*sync)
+    time.sleep(random.choice([0, random.uniform(0, .01), random.uniform(0, .1)]))
     proc.kill()
     assert proc.wait(30) == -signal.SIGKILL
-    assert received_tag(c) is None
+    tag = received_tag(c)
+    assert tag in (None, "COPY 96")
+    if batch is None or tag is None:
+        return False
+    try:
+        return ready(c)
+    except pgclient.ProtocolError:
+        return False
 
 
 def interrupt(proc, c, statement):
@@ -585,7 +596,7 @@ def received_tag(c):
     return body.cstring()
 
 
-def verify(c, committed, pending, audit=False):
+def verify(c, committed, pending, audit=False, copied=()):
     assert query(c, "select has_table_privilege('ledger_reader','ledger','SELECT')").rows == [['t']]
     assert query(c, "select has_table_privilege('ledger_reader','ledger','DELETE')").rows == [['f']]
     assert query(c, "select count(*) from pg_namespace where nspname='abandoned'").rows == [["0"]]
@@ -610,6 +621,13 @@ def verify(c, committed, pending, audit=False):
     assert not query(c, "select i from payload where i<0").rows
     assert not query(c, "select i from payload where v>='y'").rows
     error(c, "select * from transient", "42P01")
+    # Each COPY that raced a kill is there with all its rows or none.
+    found = query(c, "select n, count(*), sum(i), min(length(v)) from copied group by n order by n").rows
+    assert all(row[1:] == ["96", "-4656", "800"] for row in found), found
+    assert set(copied) <= {int(row[0]) for row in found}, (copied, found)
+    query(c, "set enable_seqscan = off")
+    assert query(c, "select count(*) from copied where n >= 0").rows == [[str(96 * len(found))]]
+    query(c, "set enable_seqscan = on")
 
 
 def crash(root, n, audit=False):
@@ -617,6 +635,7 @@ def crash(root, n, audit=False):
     pending = None
     mid = [0, 0, 0]
     copies = before_sync = sync_races = 0
+    copied = []
     acks = 0
     with server(root), connect() as c:
         query(c, """create schema durable; create table durable.marker(i int);
@@ -628,6 +647,7 @@ def crash(root, n, audit=False):
                     create table total(n int); insert into total values(0);
                     create table payload(i int primary key, v text);
                     create unique index payload_vi on payload(v,i);
+                    create table copied(n int, i int, v text, primary key(n,i));
                     create index ledger_desc on ledger(i desc); create role ledger_reader; grant select on ledger to ledger_reader""")
         if audit:
             query(c, """create table audit_log(id int primary key);
@@ -639,7 +659,7 @@ def crash(root, n, audit=False):
     with (root / "acks").open("w") as log:
         for i in range(1, n + 1):
             with server(root) as proc, connect() as c:
-                verify(c, committed, pending, audit)
+                verify(c, committed, pending, audit, copied)
                 pending = None
                 # Both the ledger and its independent checksum must survive.
                 if i % 2:
@@ -673,8 +693,11 @@ def crash(root, n, audit=False):
                     assert proc.wait(30) == -signal.SIGKILL
                     before_sync += 1
                 elif mode == 6:
-                    interrupt_copy(proc, c)
                     copies += 1
+                    if copies % 2:
+                        interrupt_copy(proc, c)
+                    elif interrupt_copy(proc, c, i):
+                        copied.append(i)
                 else:
                     query(c, "create schema abandoned; create table abandoned.docs(x int); create table transient(i int); insert into transient values(1)", "T")
                     if mode == 1:
@@ -687,13 +710,13 @@ def crash(root, n, audit=False):
             if i % 10 == 0:
                 print(i, "kills,", acks, "ACKs, interrupted ALTER/UPDATE/TRUNCATE", mid, flush=True)
         with server(root), connect() as c:
-            verify(c, committed, pending, audit)
+            verify(c, committed, pending, audit, copied)
             error(c, "insert into ledger values(2)", "23505")
     if n >= 7:
         assert copies and before_sync and sync_races
     if n >= 100:
         assert all(mid), mid
-    print("pre-Sync kills", before_sync, "Sync races", sync_races, "interrupted COPY", copies)
+    print("pre-Sync kills", before_sync, "Sync races", sync_races, "interrupted COPY", copies, "answered", len(copied))
     print(n, "kills passed,", acks, "ACKs,", len(committed) - acks, "unacknowledged commits")
 
 
@@ -899,6 +922,17 @@ def readers(root):
     print("old readers, partial writer, restart and index passed")
 
 
+def copy_rows(conn, table, data):
+    """COPY FROM inside a block."""
+    conn._send(b"Q", f"copy {table} from stdin\0".encode())
+    kind = conn._read_message()[0]
+    assert kind == "G", kind
+    conn._send(b"d", data.encode())
+    conn._send(b"c", b"")
+    while (kind := conn._read_message()[0]) != "Z":
+        assert kind == "C", kind
+
+
 def writers(root):
     """Kill with private writes, blocked waiters and a racing decision."""
     from contextlib import ExitStack
@@ -906,11 +940,16 @@ def writers(root):
     with server(root) as proc, ExitStack() as stack:
         admin = stack.enter_context(connect())
         query(admin, "create table cuts(k int primary key,v int); create index cv on cuts(v); "
-                     "insert into cuts select g,0 from generate_series(1,8) g")
+                     "insert into cuts select g,0 from generate_series(1,8) g; "
+                     "create table loads(n int primary key,w int)")
         writers = [stack.enter_context(connect()) for _ in range(4)]
         waiters = [stack.enter_context(connect()) for _ in writers]
         for i, w in enumerate(writers):
             query(w, f"begin; update cuts set v={i+1} where k in ({i+1},{i+5})", "T")
+            base = i*100
+            copy_rows(w, "loads", "".join(f"{base+n}\t{i}\n" for n in (1,2,3)))
+            query(w, f"merge into loads t using (values({base+1},{i}),({base+50},{i})) s(n,w) on t.n=s.n "
+                     "when matched then update set w=t.w+10 when not matched then insert values(s.n,s.w)", "T")
         assert query(admin, read).rows == [[str(k),"0"] for k in range(1,9)]
         query(writers[0], "commit")
         for i, c in enumerate(waiters):
@@ -925,8 +964,13 @@ def writers(root):
     for _ in range(2):
         with server(root), connect() as c:
             rows = query(c, read).rows
-            assert rows in ([[str(k), str(1 if k in (1,5) else last if k in (4,8) else 0)]
-                              for k in range(1,9)] for last in (0,4)), rows
+            outcomes = [[[str(k), str(1 if k in (1,5) else last if k in (4,8) else 0)]
+                         for k in range(1,9)] for last in (0,4)]
+            assert rows in outcomes, rows
+            # The racing writer's COPY and MERGE share the fate of its UPDATE.
+            committed = (0,3) if rows == outcomes[1] else (0,)
+            loaded = [[str(i*100+n), str(i+10 if n == 1 else i)] for i in committed for n in (1,2,3,50)]
+            assert query(c, "select n,w from loads order by n").rows == loaded
             assert query(c, "select k from cuts where v=1 order by k").rows == [["1"],["5"]]
     print("4 writers, 4 blocked updates, durable ACK, atomic racing commit and 2 restarts passed")
 

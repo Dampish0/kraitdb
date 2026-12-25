@@ -62,6 +62,18 @@ pub enum Verification {
     Pin,
 }
 
+/// Whether the peer has closed the connection.
+pub fn closed(raw: &TcpStream) -> io::Result<bool> {
+    raw.set_nonblocking(true)?;
+    let result = raw.peek(&mut [0u8]);
+    raw.set_nonblocking(false)?;
+    match result {
+        Ok(n) => Ok(n == 0),
+        Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Ownership of a socket never changes at the PostgreSQL upgrade boundary.
 /// Keep the record buffers empty until TLS is actually negotiated.
 pub struct Stream {
@@ -94,16 +106,11 @@ impl Stream {
 
     /// Probe a queued connection without consuming a byte or changing
     /// the blocking mode across an I/O operation. The session owns the socket.
-    pub fn disconnected(&self) -> io::Result<bool> {
-        self.raw.set_nonblocking(true)?;
-        let result = self.raw.peek(&mut [0u8]);
-        self.raw.set_nonblocking(false)?;
-        match result {
-            Ok(n) => Ok(n == 0),
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
+    pub fn disconnected(&self) -> io::Result<bool> { closed(&self.raw) }
+
+    /// A second handle of the socket, only to watch with `closed` while the
+    /// stream is in use elsewhere.
+    pub fn watcher(&self) -> io::Result<TcpStream> { self.raw.try_clone() }
 
     /// Wait for the peer's next byte without consuming it. False means
     /// that it stayed silent for this long. Reads block as before afterwards.
