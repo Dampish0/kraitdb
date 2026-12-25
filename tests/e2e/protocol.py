@@ -303,6 +303,7 @@ def cases():
     yield from orm()
     yield from xml()
     yield from binary_copy()
+    yield from copy_options()
 
 
 def latin1():
@@ -528,6 +529,80 @@ def binary_copy():
     yield 'binary latin1 out', simple('copy (select a, b, array[b] from proto_bin where a in (4, 8) order by a) to stdout binary')
     yield 'binary latin1 untranslatable', simple('copy (select chr(8364)) to stdout binary')
     yield 'binary cleanup', simple('reset client_encoding; drop table proto_bin, proto_kinds; drop type proto_pair, proto_mood; drop domain proto_even')
+
+
+def copy_options():
+    """The options of COPY in the text formats, and its WHERE clause."""
+    def load(tail, data=b'', into='proto_opt'):
+        return 'options %s %s' % (into, tail), simple('copy %s from stdin %s' % (into, tail)), (b'd', data), done
+
+    yield 'options setup', simple("create domain proto_pos as int check (value > 0); create table proto_opt(a int, b text default 'dflt', c int default 7, d proto_pos); "
+                                  'create table proto_gen(a int, b int generated always as (a * 2) stored, c int); create table proto_zero(a int, b serial, c text default null)')
+    for options, data in [
+            ('format csv, force_null (b)', b'1,"",3,\n2,,3,4\n'), ("format csv, force_not_null (b), null 'N'", b'3,N,N,5\n4,"N",N,5\n'),
+            ("format csv, force_null *, null 'N'", b'5,"N",N,"N"\n'), ('format csv, force_not_null *', b'6,,3,4\n'),
+            ('format csv, force_not_null *', b'6,,3,\n'), ('format csv, force_not_null (b), force_null (b)', b'7,"",3,4\n8,,3,4\n'),
+            ('format csv, force_null (zz)', b''), ('format csv, force_not_null (zz)', b''), ('force_null (b)', b''), ('force_not_null (b)', b''),
+            ('format csv, force_null (b), force_null (b)', b''), ('format csv, force_null (b, b)', b'9,"",3,4\n'), ('format csv, force_null b', b''),
+            ("default '\\D'", b'10\t\\D\t\\D\t3\n11\t\\\\D\t3\t3\n'), ("format csv, default 'DD'", b'12,DD,DD,4\n13,"DD",1,4\n'),
+            ("default '\\D'", b'\\D\tx\t1\t1\n'), ("default '\\N'", b''), ("format csv, default ''", b''), ("default E'a\\nb'", b''), ("default E'a\\tb'", b''),
+            ("format csv, default 'a\"b'", b''), ("format csv, default 'a,b'", b''), ("format binary, default 'x'", b''),
+            ('header match', b'a\tb\tc\td\n14\tx\t1\t1\n'), ('header match', b'a\tbb\tc\td\n14\tx\t1\t1\n'), ('header match', b'a\tb\tc\n14\tx\t1\n'),
+            ('header match', b'a\t\\N\tc\td\n'), ('header match', b'a\tb\tc\td\te\n'), ('header match', b''), ('header foo', b''), ('header 2', b''), ('header 1', b'x\n'),
+            ("header 'MATCH'", b'a\tb\tc\td\n'), ('header 0', b'15\tx\t1\t1\n'), ('header', b'x\n16\tx\t1\t1\n'), ("encoding 'nope'", b''), ('encoding 3', b''),
+            ("encoding 'latin1'", b'17\t\xe5\t1\t1\n'), ("encoding 'utf8', encoding 'utf8'", b''), ('encoding latin1, header match', b'a\tb\tc\td\n'),
+            ('on_error ignore', b'19\tx\t1\t1\nbad\tx\t1\t1\n20\tx\tbad\t1\n21\tx\t1\t-4\n22\tx\t1\n'),
+            ('on_error ignore', b'19\tx\t1\t1\nbad\tx\t1\t1\n20\tx\tbad\t1\n21\tx\t1\t-4\n23\tx\t1\t1\n'),
+            ('on_error ignore, log_verbosity verbose', b'24\tx\t1\t1\nbad\tx\t1\t1\n20\tx\tbad\t1\n21\tx\t1\t-4\n99999999999\tx\t1\t1\n25\tx\t1\t1\n'),
+            ('on_error ignore, log_verbosity verbose, format csv', b'"b""a\nd",x,1,1\n26,x,,\n'), ('on_error ignore, log_verbosity default', b'bad\tx\t1\t1\n'),
+            ('on_error ignore, log_verbosity verbose', b'x' * 150 + b'\tx\t1\t1\n'),
+            ('on_error stop, log_verbosity verbose', b'bad\tx\t1\t1\n'), ('on_error foo', b''), ('on_error', b''), ("on_error 'IGNORE'", b'bad\tx\t1\t1\n'),
+            ('log_verbosity foo', b''), ('log_verbosity', b''), ('log_verbosity VERBOSE', b''), ('format binary, on_error ignore', b''), ("format binary, on_error stop, delimiter 'x'", b''),
+            ('reject_limit 3, on_error ignore', b''), ('on_error stop, on_error stop', b''), ('log_verbosity default, log_verbosity default', b''),
+            ('freeze foo', b''), ('freeze 2', b''), ('nope 1', b''), ('nope', b''), ('', b''), ('format csv, header, header', b''), ("delimiter 'ab'", b''), ("delimiter ''", b''),
+            ("delimiter 'a'", b''), ("delimiter E'\\n'", b''), ("null E'a\\nb'", b''), ("null E'a\\tb'", b''), ("format csv, quote 'ab'", b''), ("format csv, quote ','", b''),
+            ("format csv, escape 'ab'", b''), ("format csv, null '\"'", b''), ('format', b''), ('format 3', b''), ('delimiter', b''), ('null', b''), ('format csv, force_quote (a)', b''),
+            ("quote '\"'", b''), ("escape '\"'", b''), ("delimiter 5", b'27\n'), ("delimiter '|', null 5", b'27|5|1|1\n'), ('format csv, delimiter \'"\'', b'')]:
+        yield load('(%s)' % options, data)
+    for options, data in [("csv force null b force not null c", b'29,"",3,4\n'), ("csv force not null b, c", b'30,,3,4\n'), ('header', b'x\n'), ("encoding 'latin1'", b'31\t\xe5\t1\t1\n'),
+                          ("delimiter as '|' null as 'x'", b'32|x|1|1\n'), ("delimiters '|'", b''), ('csv header quote as \'"\' escape as \'"\'', b'x\n'), ('header match', b''),
+                          ("default 'x'", b''), ('on_error ignore', b''), ('csv csv', b'')]:
+        yield load(options, data)
+    for clause, data in [
+            ('where a > 40', b'40\tx\t1\t1\n41\tx\t1\t1\n'), ('(format csv) where b is null', b'42,x,1,1\n43,,1,1\n'), ('csv where a = 44', b'44,x,1,1\n45,,1,1\n'),
+            ('where zz > 1', b''), ('where a', b''), ('where a in (select 1)', b''), ('where sum(a) > 1', b''), ('where row_number() over () = 1', b''),
+            ('where generate_series(1,2) = 1', b''), ('where 1/(a-45) > 0', b'45\tx\t1\t1\n'), ("where proto_opt.a = 46 and public.proto_opt.b = 'x'", b'46\tx\t1\t1\n'),
+            ('where proto_opt is not null and $1', b''), ('where a > 1 null', b''), ('where false', b'47\tx\t1\t-1\n'), ('where proto_opt.zz = 1', b''),
+            ('where current_user = session_user and random() < 2', b'48\tx\t1\t1\n')]:
+        yield load(clause, data)
+    yield load("where b = 'dflt' and c = 7", b'49\n', 'proto_opt(a)')
+    yield load('(format csv, header match)', b'"c",a\n50,51\n', 'proto_opt(c, a)')
+    yield load('(format csv, force_null (b))', b'', 'proto_opt(a)')
+    yield load('(format csv, force_not_null (b))', b'', 'proto_opt(a)')
+    yield load('(on_error ignore)', b'x\n52\n', 'proto_opt(d)')
+    yield load('where b > 3', b'', 'proto_gen')
+    yield load('where a > 1 and c > 1', b'1\t2\n2\t2\n', 'proto_gen')
+    yield load('(force_null (b), format csv)', b'', 'proto_gen')
+    yield load('(header match)', b'a\tc\n5\t5\n', 'proto_gen')
+    yield load("(default 'D')", b'1\tD\tx\n2\t9\tx\n3\tD\t\\N\n', 'proto_zero')
+    yield load("(default 'D', on_error ignore)", b'x\tD\tx\n4\tD\tx\n', 'proto_zero')
+    yield load("(default 'D')", b'5\tD\tD\n', 'proto_zero')
+    yield load('(on_error ignore)', b'x\n6\n', 'proto_zero(a)')
+    yield load('(format csv, on_error ignore, log_verbosity verbose)', b'7,1,"a\nb"\n8,1,"a\nb"\nx,1,c\nx,1,"a\nb"\n', 'proto_zero')
+    yield load('(format csv, on_error ignore, log_verbosity verbose)', b'9,1,"a\r\nb"\r\nx,1,"a\r\nb"\r\nx,1,c\r\n', 'proto_zero')
+    yield load('', b'1' * 99 + b'\xc3\xa5\xc3\xa4\t1\tx\n', 'proto_zero')
+    yield load('', b'10\t1\t' + b'z' * 120 + b'\tx\n', 'proto_zero')
+    yield load('where a > 1', b'PGCOPY', 'proto_opt')
+    yield 'options binary where', simple('copy proto_opt(a) from stdin binary where a > 60'), (b'd', b'PGCOPY\n\xff\r\n\0' + pack('!iihiihiih', 0, 0, 1, 4, 60, 1, 4, 61, -1)), done
+    for tail in ("(default 'x')", '(header match)', '(on_error stop)', '(on_error ignore)', '(format csv, force_null (b))', '(format csv, force_not_null (b))', '(force_null (b))',
+                 "(encoding 'sql_ascii')", "(encoding 'latin1')", '(log_verbosity verbose)', 'where a > 1', '(format csv) where a > 1', '(format csv, force_quote b)', '(format csv, force_quote (zz))',
+                 '(format csv, force_quote (b, b))', '(freeze)', '(freeze false)', '(header 0)'):
+        yield 'options out ' + tail, simple('copy (select * from proto_opt where a = 17) to stdout ' + tail)
+        yield 'options table out ' + tail, simple('copy proto_gen to stdout ' + tail)
+    yield 'options out force_quote (d)', simple('copy proto_opt(a) to stdout (format csv, force_quote (d))')
+    yield 'options out euro', simple("copy (select chr(8364)) to stdout (encoding 'latin1')")
+    yield 'options left', simple('select * from proto_opt order by a, b; select * from proto_gen; select * from proto_zero')
+    yield 'options cleanup', simple('drop table proto_opt, proto_gen, proto_zero; drop domain proto_pos')
 
 
 def transcript(conn, messages):

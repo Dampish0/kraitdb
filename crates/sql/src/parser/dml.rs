@@ -10,8 +10,23 @@ fn no_default(name: &str, column: &Ident) -> SqlError {
 }
 
 impl<'a> Parser<'a> {
+    /// The argument of an option in parentheses.
+    fn copy_argument(&mut self) -> Result<CopyArgument, SqlError> {
+        if self.is(&TokenKind::Comma) || self.is(&TokenKind::RParen) { return Ok(CopyArgument::None); }
+        if self.is_op("*") {
+            self.bump();
+            return Ok(CopyArgument::All);
+        }
+        if self.is(&TokenKind::LParen) { return Ok(CopyArgument::Names(self.name_list()?)); }
+        self.copy_text().map(CopyArgument::Text)
+    }
+
     pub(super) fn copy_value(&mut self) -> Result<String, SqlError> {
         self.eat_kw("as");
+        self.copy_text()
+    }
+
+    fn copy_text(&mut self) -> Result<String, SqlError> {
         let value = match self.peek().kind.clone() {
             TokenKind::String(s) | TokenKind::Word { text: s, .. } | TokenKind::Number(s) => s,
             _ => return Err(self.unexpected()),
@@ -20,16 +35,44 @@ impl<'a> Parser<'a> {
         Ok(value)
     }
 
-    pub(super) fn copy_byte(&mut self, option: &str) -> Result<u8, SqlError> {
-        match self.copy_value()?.as_bytes() {
-            [byte] => Ok(*byte),
-            _ => Err(SqlError::new("0A000", format!("COPY {} must be a single one-byte character", option))),
+    /// The string after an option in the syntax without parentheses.
+    fn copy_string(&mut self) -> Result<CopyArgument, SqlError> {
+        self.eat_kw("as");
+        if !matches!(self.peek().kind, TokenKind::String(_)) { return Err(self.unexpected()); }
+        self.copy_text().map(CopyArgument::Text)
+    }
+
+    /// An option without parentheses, by the name that it has in them.
+    fn copy_old_option(&mut self) -> Result<(String, CopyArgument), SqlError> {
+        let word = self.keyword().unwrap_or("").to_string();
+        if !matches!(word.as_str(), "csv" | "binary" | "header" | "freeze" | "delimiter" | "null" | "quote" | "escape" | "encoding" | "force") {
+            return Err(self.unexpected());
         }
+        self.bump();
+        Ok(match word.as_str() {
+            "csv" | "binary" => (String::from("format"), CopyArgument::Text(word)),
+            "header" | "freeze" => (word, CopyArgument::None),
+            "force" => {
+                let quote = self.eat_kw("quote");
+                let not = !quote && self.eat_kw("not");
+                if !quote { self.expect_kw("null")?; }
+                let names = if quote && self.is_op("*") {
+                    self.bump();
+                    CopyArgument::All
+                } else {
+                    let mut names = vec![self.col_id()?];
+                    while self.eat(&TokenKind::Comma) { names.push(self.col_id()?); }
+                    CopyArgument::Names(names)
+                };
+                (String::from(if quote { "force_quote" } else if not { "force_not_null" } else { "force_null" }), names)
+            }
+            _ => (word, self.copy_string()?),
+        })
     }
 
     pub(super) fn copy_statement(&mut self) -> Result<Statement, SqlError> {
         self.bump();
-        let mut binary = self.eat_kw("binary");
+        let binary = self.eat_kw("binary");
         if binary && self.is(&TokenKind::LParen) { return Err(self.unexpected()); }
         let source = if self.eat(&TokenKind::LParen) {
             CopySource::Query(self.subquery().map_err(|e| if e.message == "SELECT ... INTO is not allowed here" {
@@ -47,96 +90,41 @@ impl<'a> Parser<'a> {
             return Err(unsupported("server-side COPY", self.start()));
         }
         self.expect_kw(if input { "stdin" } else { "stdout" })?;
+        let mut options = CopyOptions::default();
+        if binary { options.format = Some(String::from("binary")); }
+        let using = self.eat_kw("using");
+        if using || self.is_kw("delimiters") {
+            self.expect_kw("delimiters")?;
+            let CopyArgument::Text(value) = self.copy_string()? else { return Err(self.unexpected()) };
+            options.delimiter = Some(value);
+        }
         self.eat_kw("with");
-        let modern = self.eat(&TokenKind::LParen);
-        let mut csv = false;
-        let mut header = false;
-        let mut delimiter = None;
-        let mut quote = None;
-        let mut escape = None;
-        let mut null = None;
-        let mut force = None;
-        let mut seen = std::collections::BTreeSet::new();
-        if binary { seen.insert(String::from("format")); }
-        while modern || !(self.at_eof() || self.is(&TokenKind::Semicolon)) {
-            let at = self.start();
-            let option = self.keyword().ok_or_else(|| self.unexpected())?.to_string();
+        if self.eat(&TokenKind::LParen) {
+            loop {
+                let at = self.start();
+                let option = self.keyword().ok_or_else(|| self.unexpected())?.to_string();
+                self.bump();
+                let argument = self.copy_argument()?;
+                options.set(&option, argument, input, at)?;
+                if !self.eat(&TokenKind::Comma) { self.expect(&TokenKind::RParen)?; break; }
+            }
+        } else {
+            while !(self.at_eof() || self.is(&TokenKind::Semicolon) || self.is_kw("where")) {
+                let at = self.start();
+                let (option, argument) = self.copy_old_option()?;
+                options.set(&option, argument, input, at)?;
+            }
+        }
+        let mut filter = None;
+        if self.is_kw("where") {
+            if !input {
+                return Err(if matches!(source, CopySource::Query(_)) { self.unexpected() }
+                    else { SqlError::at("42601", String::from("WHERE clause not allowed with COPY TO"), self.start()) });
+            }
             self.bump();
-            // The old spellings name a format by itself.
-            let format = option == "csv" || option == "binary";
-            if !seen.insert(if format && !modern { String::from("format") } else { option.clone() }) {
-                return Err(SqlError::at("42601", String::from("conflicting or redundant options"), at));
-            }
-            match option.as_str() {
-                "csv" if !modern => csv = true,
-                "binary" if !modern => binary = true,
-                "format" => match self.copy_value()?.as_str() {
-                    "csv" => csv = true,
-                    "binary" => binary = true,
-                    "text" => {}
-                    other => return Err(SqlError::at("22023", format!("COPY format \"{}\" not recognized", other), at)),
-                },
-                "delimiter" => delimiter = Some(self.copy_byte("delimiter")?),
-                "null" => null = Some(self.copy_value()?),
-                "quote" => quote = Some(self.copy_byte("quote")?),
-                "escape" => escape = Some(self.copy_byte("escape")?),
-                "header" | "freeze" => {
-                    let enabled = if modern && !self.is(&TokenKind::Comma) && !self.is(&TokenKind::RParen) {
-                        match self.copy_value()?.to_ascii_lowercase().as_str() {
-                            "true" | "on" | "yes" | "1" => true,
-                            "false" | "off" | "no" | "0" => false,
-                            _ => return Err(SqlError::at("22P02", format!("invalid value for {}", option.to_ascii_uppercase()), at)),
-                        }
-                    } else { true };
-                    if option == "header" {
-                        header = enabled;
-                    } else if enabled && !input {
-                        return Err(SqlError::new("0A000", String::from("COPY FREEZE is only available using COPY FROM")));
-                    }
-                    // M1 stores no MVCC tuple headers, so all loaded rows
-                    // already have the same lifetime as frozen rows.
-                }
-                "force_quote" | "force" => {
-                    if option == "force" { self.expect_kw("quote")?; }
-                    force = Some(if self.is_op("*") { self.bump(); Vec::new() }
-                        else if modern { self.name_list()? }
-                        else {
-                            let mut names = vec![self.col_id()?];
-                            while self.eat(&TokenKind::Comma) { names.push(self.col_id()?); }
-                            names
-                        });
-                }
-                _ => return Err(SqlError::at("42601", format!("option \"{}\" not recognized", option), at)),
-            }
-            if modern && !self.eat(&TokenKind::Comma) { self.expect(&TokenKind::RParen)?; break; }
+            filter = Some(self.expr()?);
         }
-        if binary {
-            for (given, code, name) in [(delimiter.is_some(), "42601", "DELIMITER"), (null.is_some(), "42601", "NULL"), (header, "0A000", "HEADER")] {
-                if given { return Err(SqlError::new(code, format!("cannot specify {} in BINARY mode", name))); }
-            }
-        }
-        if !csv {
-            for (given, name) in [(quote.is_some(), "QUOTE"), (escape.is_some(), "ESCAPE"), (force.is_some(), "FORCE_QUOTE")] {
-                if given { return Err(SqlError::new("0A000", format!("COPY {} requires CSV mode", name))); }
-            }
-        }
-        if input && force.is_some() {
-            return Err(SqlError::new("0A000", String::from("COPY FORCE_QUOTE cannot be used with COPY FROM")));
-        }
-        let delimiter = delimiter.unwrap_or(if csv { b',' } else { b'\t' });
-        let quote = quote.unwrap_or(b'"');
-        let escape = escape.unwrap_or(quote);
-        let null = null.unwrap_or_else(|| String::from(if csv { "" } else { "\\N" }));
-        if matches!(delimiter, b'\n' | b'\r') || (!csv && b"\\.abcdefghijklmnopqrstuvwxyz0123456789".contains(&delimiter)) {
-            return Err(SqlError::new("0A000", String::from("COPY delimiter cannot be used")));
-        }
-        if csv && delimiter == quote {
-            return Err(SqlError::new("0A000", String::from("COPY delimiter and quote must be different")));
-        }
-        if null.bytes().any(|b| b == delimiter || b == b'\n' || b == b'\r' || (csv && b == quote)) {
-            return Err(SqlError::new("0A000", String::from("invalid COPY null representation")));
-        }
-        Ok(Statement::Copy(CopyStatement { source, input, binary, csv, header, delimiter, quote, escape, null, force }))
+        options.statement(source, input, filter).map(Statement::Copy)
     }
 
     pub(super) fn name_list(&mut self) -> Result<Vec<Ident>, SqlError> {
@@ -560,5 +548,196 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(MergeAction::Insert { columns, overriding, values: Some(values) })
+    }
+}
+
+/// What follows the name of a COPY option.
+#[derive(Clone)]
+enum CopyArgument {
+    None,
+    Text(String),
+    All,
+    Names(Vec<Ident>),
+}
+
+impl CopyArgument {
+    /// The argument of an option that needs one.
+    fn text(self, option: &str) -> Result<String, SqlError> {
+        match self {
+            CopyArgument::Text(s) => Ok(s),
+            CopyArgument::All => Ok(String::from("*")),
+            CopyArgument::Names(names) => Ok(names.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join(".")),
+            CopyArgument::None => Err(SqlError::new("42601", format!("{} requires a parameter", option))),
+        }
+    }
+
+    /// `None` if it is neither true nor false.
+    fn enabled(&self) -> Option<bool> {
+        match self {
+            CopyArgument::None => Some(true),
+            CopyArgument::Text(s) => match s.to_ascii_lowercase().as_str() {
+                "true" | "on" | "1" => Some(true),
+                "false" | "off" | "0" => Some(false),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The columns of a FORCE option, none for all.
+    fn columns(self, option: &str, at: usize) -> Result<Vec<Ident>, SqlError> {
+        match self {
+            CopyArgument::All => Ok(Vec::new()),
+            CopyArgument::Names(names) => Ok(names),
+            _ => Err(SqlError::at("22023", format!("argument to option \"{}\" must be a list of column names", option), at)),
+        }
+    }
+}
+
+/// The options as written. A second one of the same name is refused.
+#[derive(Default)]
+struct CopyOptions {
+    format: Option<String>,
+    freeze: Option<bool>,
+    delimiter: Option<String>,
+    null: Option<String>,
+    default: Option<String>,
+    header: Option<CopyHeader>,
+    quote: Option<String>,
+    escape: Option<String>,
+    force_quote: Option<Vec<Ident>>,
+    force_not_null: Option<Vec<Ident>>,
+    force_null: Option<Vec<Ident>>,
+    encoding: Option<(String, usize)>,
+    ignore: Option<bool>,
+    verbose: Option<bool>,
+}
+
+fn put<T>(slot: &mut Option<T>, value: Result<T, SqlError>, at: usize) -> Result<(), SqlError> {
+    if slot.is_some() { return Err(SqlError::at("42601", String::from("conflicting or redundant options"), at)); }
+    *slot = Some(value?);
+    Ok(())
+}
+
+fn refused(code: &'static str, message: &str) -> SqlError { SqlError::new(code, message.to_string()) }
+
+impl CopyOptions {
+    fn set(&mut self, option: &str, argument: CopyArgument, input: bool, at: usize) -> Result<(), SqlError> {
+        let unknown = |option: &str, value: &str| SqlError::at("22023", format!("COPY {} \"{}\" not recognized", option, value), at);
+        match option {
+            "format" => {
+                let value = argument.text(option).and_then(|s| match s.as_str() {
+                    "text" | "csv" | "binary" => Ok(s),
+                    _ => Err(unknown("format", &s)),
+                });
+                put(&mut self.format, value, at)
+            }
+            "freeze" => put(&mut self.freeze, argument.enabled().ok_or_else(|| refused("42601", "freeze requires a Boolean value")), at),
+            "delimiter" => put(&mut self.delimiter, argument.text(option), at),
+            "null" => put(&mut self.null, argument.text(option), at),
+            "default" => put(&mut self.default, argument.text(option), at),
+            "quote" => put(&mut self.quote, argument.text(option), at),
+            "escape" => put(&mut self.escape, argument.text(option), at),
+            "header" => {
+                let matching = match &argument { CopyArgument::Text(s) => s.eq_ignore_ascii_case("match"), _ => false };
+                let value = match argument.enabled() {
+                    Some(true) => Ok(CopyHeader::Yes),
+                    Some(false) => Ok(CopyHeader::No),
+                    None if matching && input => Ok(CopyHeader::Match),
+                    None if matching => Err(refused("0A000", "cannot use \"match\" with HEADER in COPY TO")),
+                    None => Err(refused("42601", "header requires a Boolean value or \"match\"")),
+                };
+                put(&mut self.header, value, at)
+            }
+            "force_quote" => put(&mut self.force_quote, argument.columns(option, at), at),
+            "force_not_null" => put(&mut self.force_not_null, argument.columns(option, at), at),
+            "force_null" => put(&mut self.force_null, argument.columns(option, at), at),
+            "encoding" => put(&mut self.encoding, argument.text(option).map(|s| (s, at)), at),
+            "on_error" => {
+                let value = if input {
+                    argument.text(option).and_then(|s| match s.to_ascii_lowercase().as_str() {
+                        "stop" => Ok(false),
+                        "ignore" => Ok(true),
+                        _ => Err(unknown("ON_ERROR", &s)),
+                    })
+                } else { Err(SqlError::at("22023", String::from("COPY ON_ERROR cannot be used with COPY TO"), at)) };
+                put(&mut self.ignore, value, at)
+            }
+            "log_verbosity" => {
+                let value = argument.text(option).and_then(|s| match s.to_ascii_lowercase().as_str() {
+                    "default" => Ok(false),
+                    "verbose" => Ok(true),
+                    _ => Err(unknown("LOG_VERBOSITY", &s)),
+                });
+                put(&mut self.verbose, value, at)
+            }
+            _ => Err(SqlError::at("42601", format!("option \"{}\" not recognized", option), at)),
+        }
+    }
+
+    /// The statement, once the options fit each other. The checks are in
+    /// PostgreSQL's order.
+    fn statement(self, source: CopySource, input: bool, filter: Option<Expr>) -> Result<CopyStatement, SqlError> {
+        let csv = self.format.as_deref() == Some("csv");
+        let binary = self.format.as_deref() == Some("binary");
+        if binary {
+            for (given, name) in [(self.delimiter.is_some(), "DELIMITER"), (self.null.is_some(), "NULL"), (self.default.is_some(), "DEFAULT")] {
+                if given { return Err(SqlError::new("42601", format!("cannot specify {} in BINARY mode", name))); }
+            }
+        }
+        let single = |value: &Option<String>, name: &str, default: u8| match value.as_ref().map(|s| s.as_bytes()) {
+            None => Ok(default),
+            Some([byte]) => Ok(*byte),
+            Some(_) => Err(SqlError::new("0A000", format!("COPY {} must be a single one-byte character", name))),
+        };
+        let null = self.null.unwrap_or_else(|| String::from(if csv { "" } else { "\\N" }));
+        let delimiter = single(&self.delimiter, "delimiter", if csv { b',' } else { b'\t' })?;
+        let broken = |s: &str| s.contains('\n') || s.contains('\r');
+        if matches!(delimiter, b'\n' | b'\r') { return Err(refused("22023", "COPY delimiter cannot be newline or carriage return")); }
+        if broken(&null) { return Err(refused("22023", "COPY null representation cannot use newline or carriage return")); }
+        if self.default.as_deref().is_some_and(broken) {
+            return Err(refused("22023", "COPY default representation cannot use newline or carriage return"));
+        }
+        if !csv && b"\\.abcdefghijklmnopqrstuvwxyz0123456789".contains(&delimiter) {
+            return Err(SqlError::new("22023", format!("COPY delimiter cannot be \"{}\"", char::from(delimiter))));
+        }
+        let header = self.header.unwrap_or(CopyHeader::No);
+        if binary && header != CopyHeader::No { return Err(refused("0A000", "cannot specify HEADER in BINARY mode")); }
+        if !csv && self.quote.is_some() { return Err(refused("0A000", "COPY QUOTE requires CSV mode")); }
+        let quote = single(&self.quote, "quote", b'"')?;
+        if csv && delimiter == quote { return Err(refused("22023", "COPY delimiter and quote must be different")); }
+        if !csv && self.escape.is_some() { return Err(refused("0A000", "COPY ESCAPE requires CSV mode")); }
+        let escape = single(&self.escape, "escape", quote)?;
+        for (given, name, code, wrong, way) in [(self.force_quote.is_some(), "FORCE_QUOTE", "0A000", input, "FROM"),
+                (self.force_not_null.is_some(), "FORCE_NOT_NULL", "22023", !input, "TO"), (self.force_null.is_some(), "FORCE_NULL", "22023", !input, "TO")] {
+            if !given { continue; }
+            if !csv { return Err(SqlError::new("0A000", format!("COPY {} requires CSV mode", name))); }
+            if wrong { return Err(SqlError::new(code, format!("COPY {} cannot be used with COPY {}", name, way))); }
+        }
+        if null.as_bytes().contains(&delimiter) {
+            return Err(refused("22023", "COPY delimiter character must not appear in the NULL specification"));
+        }
+        if csv && null.as_bytes().contains(&quote) {
+            return Err(refused("22023", "CSV quote character must not appear in the NULL specification"));
+        }
+        // The store keeps no age of a row, so a frozen one is like any other.
+        if self.freeze == Some(true) && !input { return Err(refused("22023", "COPY FREEZE cannot be used with COPY TO")); }
+        if let Some(default) = &self.default {
+            if !input { return Err(refused("0A000", "COPY DEFAULT cannot be used with COPY TO")); }
+            if default.as_bytes().contains(&delimiter) {
+                return Err(refused("0A000", "COPY delimiter character must not appear in the DEFAULT specification"));
+            }
+            if csv && default.as_bytes().contains(&quote) {
+                return Err(refused("0A000", "CSV quote character must not appear in the DEFAULT specification"));
+            }
+            if *default == null { return Err(refused("0A000", "NULL specification and DEFAULT specification cannot be the same")); }
+        }
+        let ignore = self.ignore == Some(true);
+        if binary && ignore { return Err(refused("42601", "only ON_ERROR STOP is allowed in BINARY mode")); }
+        Ok(CopyStatement {
+            source, input, binary, csv, header, delimiter, quote, escape, null, filter, ignore,
+            force_quote: self.force_quote, force_null: self.force_null, force_not_null: self.force_not_null,
+            default: self.default, encoding: self.encoding, verbose: self.verbose == Some(true),
+        })
     }
 }

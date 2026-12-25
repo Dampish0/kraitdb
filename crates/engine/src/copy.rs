@@ -1,10 +1,41 @@
 //! COPY FROM shares INSERT constraints and one store mark across all frames.
 use super::*;
 
+fn twice(name: &str) -> SqlError { SqlError::new("42701",format!("column \"{}\" specified more than once",name)) }
+
+fn unreferenced(option: &str, name: &str) -> SqlError {
+    SqlError::new("42P10",format!("{} column \"{}\" not referenced by COPY",option,name))
+}
+
+fn absent(name: &str, table: Option<&str>) -> SqlError {
+    SqlError::new("42703",match table {
+        Some(table) => format!("column \"{}\" of relation \"{}\" does not exist",name,table),
+        None => format!("column \"{}\" does not exist",name),
+    })
+}
+
+/// Which of the fields a FORCE option names.
+fn forced(table: &Table, slots: &[usize], names: &Option<Vec<sql::Ident>>, option: &str) -> Result<Vec<bool>, SqlError> {
+    let mut flags = vec![false; slots.len()];
+    let Some(names) = names else { return Ok(flags); };
+    if names.is_empty() { flags.fill(true); }
+    for id in names {
+        let i = table.column_index(&id.name).ok_or_else(|| absent(&id.name,Some(&table.name)))?;
+        if table.columns.get(i).map_or(false,|c| c.generated.is_some()) { return Err(generated(&id.name)); }
+        let flag = slots.iter().position(|&s| s == i).and_then(|f| flags.get_mut(f)).ok_or_else(|| unreferenced(option,&id.name))?;
+        if *flag { return Err(twice(&id.name)); }
+        *flag = true;
+    }
+    Ok(flags)
+}
+
 fn generated(name:&str) -> SqlError {
     SqlError::new("42P10",format!("column \"{}\" is a generated column",name))
         .with_detail("Generated columns cannot be used in COPY.".to_string())
 }
+
+/// What the binder calls the WHERE clause of COPY FROM.
+pub(super) const FILTER: &str = "COPY FROM WHERE conditions";
 
 /// What sends a COPY to the serialized path when its private write was refused.
 fn refused() -> SqlError { SqlError::new("25006","cannot execute a write in a snapshot reader".to_string()) }
@@ -17,6 +48,12 @@ pub struct CopyTarget {
     session: (crate::signals::Mark,u64),
     events: trigger::Events,
     defaults: Vec<Option<Bound>>,
+    /// The defaults of the columns that the data gives, under the DEFAULT
+    /// option. A column without one has none here.
+    marked: Vec<Option<Bound>>,
+    filter: Option<Bound>,
+    pub force_null: Vec<bool>,
+    pub force_not_null: Vec<bool>,
     pub columns: Vec<(String, Type)>,
     slots: Vec<usize>,
     domains: Vec<u32>,
@@ -29,6 +66,9 @@ impl CopyTarget {
     pub fn unparsed(&self,field: usize) -> bool {
         self.domains.get(field).map_or(false,|&id| builtin_domains::is(id))
     }
+
+    /// Whether the data may ask for this field's default.
+    pub fn defaulted(&self,field: usize) -> bool { self.marked.get(field).is_some_and(|d| d.is_some()) }
 
     /// The type that this field's binary form is read as.
     pub fn wire(&self,field: usize) -> u32 {
@@ -46,12 +86,9 @@ impl Engine {
         let mut slots = Vec::new();
         if let Some(list) = list {
             for id in list {
-                let i = table.column_index(&id.name).ok_or_else(|| SqlError::new("42703",
-                    format!("column \"{}\" of relation \"{}\" does not exist", id.name, table.name)))?;
+                let i = table.column_index(&id.name).ok_or_else(|| absent(&id.name,Some(&table.name)))?;
                 if table.columns.get(i).map_or(false,|c|c.generated.is_some()) { return Err(generated(&id.name)); }
-                if slots.contains(&i) {
-                    return Err(SqlError::new("42701", format!("column \"{}\" specified more than once", id.name)));
-                }
+                if slots.contains(&i) { return Err(twice(&id.name)); }
                 slots.push(i);
             }
         } else {
@@ -62,14 +99,73 @@ impl Engine {
         Ok((table,slots))
     }
 
-    /// The columns that each row of COPY FROM has a field for.
-    pub fn copy_names(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<Vec<String>, SqlError> {
+    /// The columns that each row of COPY FROM has a field for. All that can
+    /// be wrong with the statement is reported here.
+    pub fn copy_names(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>, spec: &sql::CopyStatement) -> Result<Vec<String>, SqlError> {
         let (table,slots) = self.copy_slots(name,list)?;
+        self.copy_filter(name,table,spec)?;
+        forced(table,&slots,&spec.force_not_null,"FORCE_NOT_NULL")?;
+        forced(table,&slots,&spec.force_null,"FORCE_NULL")?;
         Ok(slots.iter().filter_map(|&i| table.columns.get(i)).map(|c| c.name.clone()).collect())
     }
 
-    pub fn copy_target(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>) -> Result<CopyTarget, SqlError> {
+    fn copy_filter(&self, name: &QualifiedName, table: &Table, spec: &sql::CopyStatement) -> Result<Option<Bound>, SqlError> {
+        let Some(expr) = &spec.filter else { return Ok(None); };
+        let r = sql::TableRef { sample: None, column_types:Vec::new(), item_columns: Vec::new(), lateral:false, rows_from:Vec::new(), name: name.clone(), alias:None,
+            function:None, derived:None, columns:Vec::new(), system_columns:0, known: Vec::new(), only: false, nested: None };
+        let scope = Scope::table(table,&r)?;
+        let mut binder = Binder::query(self,Some(&scope),FILTER);
+        let bound = binder.bind(expr)?;
+        let bound = binder.require_bool(bound,"WHERE")?;
+        let read = constraints::references(&bound);
+        if let Some(c) = read.iter().filter_map(|&i| table.columns.get(i)).find(|c| c.generated.is_some()) {
+            return Err(SqlError::new("42P10","generated columns are not supported in COPY FROM WHERE conditions".to_string())
+                .with_detail(format!("Column \"{}\" is a generated column.",c.name)));
+        }
+        Ok(Some(bound))
+    }
+
+    /// The columns that COPY TO quotes in every row.
+    pub fn copy_quoted(&self, spec: &sql::CopyStatement, columns: &[Column]) -> Result<Vec<bool>, SqlError> {
+        let mut quoted = vec![false; columns.len()];
+        let Some(names) = &spec.force_quote else { return Ok(quoted); };
+        if names.is_empty() { quoted.fill(true); }
+        let table = match &spec.source {
+            sql::CopySource::Table(name,_) => Some(self.lookup(name)?),
+            sql::CopySource::Query(_) => None,
+        };
+        for id in names {
+            if let Some(table) = table {
+                let c = table.column_index(&id.name).and_then(|i| table.columns.get(i)).ok_or_else(|| absent(&id.name,Some(&table.name)))?;
+                if c.generated.is_some() { return Err(generated(&id.name)); }
+            }
+            let slot = columns.iter().position(|c| c.name == id.name).and_then(|i| quoted.get_mut(i))
+                .ok_or_else(|| if table.is_some() { unreferenced("FORCE_QUOTE",&id.name) } else { absent(&id.name,None) })?;
+            if *slot { return Err(twice(&id.name)); }
+            *slot = true;
+        }
+        Ok(quoted)
+    }
+
+    /// Tells the client about rows that ON_ERROR ignore leaves out.
+    pub fn copy_notice(&self, message: String, context: Option<String>) {
+        let mut error = SqlError::new("00000",message);
+        error.context = context;
+        self.inform(error);
+    }
+
+    pub fn copy_target(&mut self, name: &QualifiedName, list: &Option<Vec<sql::Ident>>, spec: &sql::CopyStatement) -> Result<CopyTarget, SqlError> {
         let (table,slots) = self.copy_slots(name,list)?;
+        let filter = self.copy_filter(name,table,spec)?;
+        let force_null = forced(table,&slots,&spec.force_null,"FORCE_NULL")?;
+        let force_not_null = forced(table,&slots,&spec.force_not_null,"FORCE_NOT_NULL")?;
+        let mut marked = Vec::new();
+        if spec.default.is_some() {
+            for c in slots.iter().filter_map(|&i| table.columns.get(i)) {
+                let b = self.column_default(c)?;
+                marked.push(if matches!(b.kind,Kind::Const(Value::Null)) { None } else { Some(b) });
+            }
+        }
         let mut defaults = Vec::new();
         for (i,c) in table.columns.iter().enumerate() {
             defaults.push(if slots.contains(&i) { None } else { Some(self.column_default(c)?) });
@@ -91,7 +187,7 @@ impl Engine {
                 return Err(result.err().unwrap_or_else(refused));
             }
         };
-        Ok(CopyTarget { mark, announced, queued, session, events, defaults, columns, slots,domains,invalid_field: None })
+        Ok(CopyTarget { mark, announced, queued, session, events, defaults, marked, filter, force_null, force_not_null, columns, slots,domains,invalid_field: None })
     }
 
     /// Roll back every frame, including writes already evicted from the pool.
@@ -114,13 +210,17 @@ impl Engine {
         Ok(())
     }
 
-    pub fn copy_row(&mut self, target: &mut CopyTarget, values: Vec<Value>) -> Result<bool, SqlError> {
+    /// Writes a row, unless the WHERE clause or a trigger drops it. A field
+    /// that is `None` gets its column's default.
+    pub fn copy_row(&mut self, target: &mut CopyTarget, values: Vec<Option<Value>>) -> Result<bool, SqlError> {
         self.check_cancel()?;
         let mut row = vec![Value::Null; target.defaults.len()];
-        for (slot, default) in row.iter_mut().zip(&target.defaults) {
-            if let Some(b) = default { *slot = eval(&Execution::new(self), b, &[], &[])?; }
-        }
-        for (field,(&i, mut value)) in target.slots.iter().zip(values).enumerate() {
+        let mut open = Vec::new();
+        for (field,(&i, value)) in target.slots.iter().zip(values).enumerate() {
+            let Some(mut value) = value else {
+                open.push((field,i));
+                continue;
+            };
             if let Some(&id) = target.domains.get(field) {
                 if id != 0 {
                     target.invalid_field = Some(field);
@@ -134,6 +234,19 @@ impl Engine {
                 }
             }
             if let Some(slot) = row.get_mut(i) { *slot = value; }
+        }
+        // A field's error comes before the defaults, whose functions may have
+        // effects.
+        for (slot, default) in row.iter_mut().zip(&target.defaults) {
+            if let Some(b) = default { *slot = eval(&Execution::new(self), b, &[], &[])?; }
+        }
+        for (field,i) in open {
+            if let (Some(slot),Some(Some(b))) = (row.get_mut(i),target.marked.get(field)) { *slot = eval(&Execution::new(self), b, &[], &[])?; }
+        }
+        if let Some(b) = &target.filter {
+            if !is_true(&eval(&Execution::new(self),b,&row,&[])?) {
+                return if self.snapshot_denied() { Err(refused()) } else { Ok(false) };
+            }
         }
         let written = target.events.write(self,None,None,Some(row))?;
         // A trigger may have caught the refusal.
@@ -170,7 +283,7 @@ impl Engine {
                     for id in list {
                         if table.columns.iter().any(|c|c.name==id.name && c.generated.is_some()) { return Err(generated(&id.name)); }
                         if !seen.insert(id.name.clone()) {
-                            return Err(SqlError::new("42701", format!("column \"{}\" specified more than once", id.name)));
+                            return Err(twice(&id.name));
                         }
                         let kind = ExprKind::Column { table: None, name: id.name.clone() };
                         let expr = sql::Expr { kind, position: id.position, height: 1 };

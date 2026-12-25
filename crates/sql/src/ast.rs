@@ -1065,20 +1065,38 @@ impl ExprKind {
     }
 }
 
-/// COPY retains identifiers for column lookup and diagnostics. None for a
-/// force list means no forced quoting, an empty list means all columns.
+/// COPY retains identifiers for column lookup and diagnostics. An empty list
+/// after one of the FORCE options means all columns.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CopyStatement {
     pub source: CopySource,
     pub input: bool,
     pub binary: bool,
     pub csv: bool,
-    pub header: bool,
+    pub header: CopyHeader,
     pub delimiter: u8,
     pub quote: u8,
     pub escape: u8,
     pub null: String,
-    pub force: Option<Vec<Ident>>,
+    pub force_quote: Option<Vec<Ident>>,
+    pub force_null: Option<Vec<Ident>>,
+    pub force_not_null: Option<Vec<Ident>>,
+    /// What stands for a column's default in the data.
+    pub default: Option<String>,
+    /// The name of the data's encoding, and where the option is.
+    pub encoding: Option<(String, usize)>,
+    /// ON_ERROR ignore: skip a row with a value that its type refuses.
+    pub ignore: bool,
+    pub verbose: bool,
+    pub filter: Option<Expr>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CopyHeader {
+    No,
+    Yes,
+    /// The names in it must be those of the columns.
+    Match,
 }
 
 #[derive(Debug, Clone, PartialEq)]

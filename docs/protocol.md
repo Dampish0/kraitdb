@@ -145,15 +145,20 @@ widths for direct projection. Operations on them use the engine types.
 Numeric parameter binary input is outside the results-only numeric scope.
 
 COPY accepts table columns for STDIN and STDOUT, or a SELECT for STDOUT.
-Text and CSV support HEADER, DELIMITER and NULL. CSV also accepts QUOTE,
-ESCAPE and FORCE_QUOTE on output. COPY FROM accepts FREEZE
-as a no-op because the store has no tuple ages. It assembles one logical
+All options of PostgreSQL 17 work, in parentheses and in the older syntax:
+HEADER (also MATCH), DELIMITER, NULL, DEFAULT, ENCODING, ON_ERROR,
+LOG_VERBOSITY, and QUOTE, ESCAPE and the three FORCE options for CSV. FREEZE
+does nothing, because the store keeps no age of a row. `COPY FROM ... WHERE`
+drops the rows that don't match before they reach a trigger. COPY FROM assembles one logical
 record at a time across CopyData boundaries and inserts into the session's
 heap transaction under one statement mark. CopyFail, bad fields, constraints
 and disconnect roll back the load. COPY TO reads through the same transaction,
 materializes the query and emits one CopyData per record. Server
-files and programs are unsupported, and so are the options and the WHERE
-clause that [compat.md](compat.md) lists.
+files and programs are unsupported.
+
+ON_ERROR ignore skips a row when a type refuses one of its values or a
+domain's constraint does, and ends with a notice of how many. Any other
+error, such as a missing column or a duplicate key, still ends the COPY.
 
 `COPY ... BINARY`, `WITH BINARY` and `(FORMAT binary)` use PostgreSQL's
 binary file layout in both directions: the signature, flags and header

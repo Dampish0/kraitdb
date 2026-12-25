@@ -5,6 +5,8 @@ use super::*;
 use batch::Batch;
 use protocol::{Failure, Response};
 use sql::{CopySource, CopyStatement};
+use engine::encoding::Encoding;
+use sql::CopyHeader;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use types::Value;
@@ -15,19 +17,42 @@ use types::Value;
 pub(super) fn receive(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch,
                       spec: &CopyStatement, context: &mut Option<String>) -> Result<Spool, Failure> {
     let (table, list) = source(spec)?;
-    let columns = batch.acquire()?.copy_names(table,list)?;
+    let latin1 = converts(batch,spec)?;
+    let columns = batch.acquire()?.copy_names(table,list,spec)?;
     wire::put_copy_response(out, true, columns.len(), spec.binary);
     stream.flush_batch(out,false)?;
     let path = format!("{}/copy_spool.{}", batch.settings.value("data_directory").unwrap_or("."), batch.settings.pid);
     let mut input = Input {
         spec, batch, context, name: &table.name, raw: Vec::new(),
         // One name for each session that the process serves.
-        spool: Spool { memory: Vec::new(), file: None, records: 0, path },
+        spool: Spool { memory: Vec::new(), file: None, records: 0, path, crlf: false },
+        latin1,
         quoted: false, escaped: false, cr: false, ended: false,
         columns, started: false, skip: 0,
     };
     input.read(stream)?;
     Ok(input.spool)
+}
+
+/// Whether the data is in LATIN1. The fields of the binary format have the
+/// session's encoding, whatever the option says.
+fn converts(batch: &Batch, spec: &CopyStatement) -> Result<bool, SqlError> {
+    let Some((name, at)) = &spec.encoding else { return Ok(encoding::latin1(&batch.settings)) };
+    let named = Encoding::parse(name).ok_or_else(||
+        SqlError::at("22023", String::from("argument to option \"encoding\" must be a valid encoding name"), *at))?;
+    Ok(if spec.binary { encoding::latin1(&batch.settings) } else { named == Encoding::Latin1 })
+}
+
+/// Text of the client's in a message, cut as PostgreSQL cuts it.
+fn shown(text: &str) -> String {
+    if text.len() <= 100 { return text.to_string(); }
+    let mut end = 0usize;
+    for (at, c) in text.char_indices() {
+        let next = at.saturating_add(c.len_utf8());
+        if next > 100 { break; }
+        end = next;
+    }
+    format!("{}...", text.get(..end).unwrap_or(""))
 }
 
 fn source(spec: &CopyStatement) -> Result<(&sql::QualifiedName,&Option<Vec<sql::Ident>>), SqlError> {
@@ -42,7 +67,7 @@ fn source(spec: &CopyStatement) -> Result<(&sql::QualifiedName,&Option<Vec<sql::
 pub(super) fn apply(batch: &mut Batch, spec: &CopyStatement, spool: &mut Spool,
                     context: &mut Option<String>) -> Result<usize, Failure> {
     let (table, list) = source(spec)?;
-    let mut target = batch.acquire()?.copy_target(table,list)?;
+    let mut target = batch.acquire()?.copy_target(table,list,spec)?;
     let result = rows(batch, spec, &table.name, &mut target, spool, context);
     if result.is_err() {
         batch.rollback_copy(&target)?;
@@ -60,6 +85,8 @@ pub(super) struct Spool {
     file: Option<File>,
     path: String,
     records: usize,
+    /// Whether the lines end in a carriage return.
+    crlf: bool,
 }
 
 fn spool_error(e: io::Error) -> SqlError {
@@ -118,6 +145,7 @@ struct Input<'a, 'b> {
     cr: bool,
     ended: bool,
     columns: Vec<String>,
+    latin1: bool,
     /// In the binary format: whether the header was read, and how much of
     /// its extension is still to come.
     started: bool,
@@ -141,10 +169,10 @@ fn header(raw: &[u8]) -> Result<Option<usize>, SqlError> {
 }
 
 /// A field, `None` if it is null, and what follows it.
-type Field<'a> = (Option<&'a [u8]>, &'a [u8]);
+type Bytes<'a> = (Option<&'a [u8]>, &'a [u8]);
 
 /// The binary field at the start of `raw`, or `None` if not all of it is there.
-fn field(raw: &[u8]) -> Result<Option<Field<'_>>, SqlError> {
+fn field(raw: &[u8]) -> Result<Option<Bytes<'_>>, SqlError> {
     let Some(length) = encoding::int(raw, 0) else { return Ok(None) };
     let rest = raw.get(4..).unwrap_or(&[]);
     if length == -1 { return Ok(Some((None, rest))); }
@@ -160,7 +188,7 @@ impl Input<'_, '_> {
         loop {
             let (tag, mut body) = protocol::frame(stream)?;
             self.batch.check_cancel()?;
-            if (tag == b'f' || (tag == b'd' && !self.spec.binary)) && encoding::latin1(&self.batch.settings) {
+            if (tag == b'd' && !self.spec.binary && self.latin1) || (tag == b'f' && encoding::latin1(&self.batch.settings)) {
                 body = encoding::request(tag, body);
             }
             match tag {
@@ -292,6 +320,7 @@ impl Input<'_, '_> {
             self.escaped = true;
         } else if !self.quoted && matches!(b, b'\n' | b'\r') {
             self.cr = b == b'\r';
+            self.spool.crlf |= self.cr;
             return self.record();
         }
         if self.raw.len() >= wire::MAX_MESSAGE_LENGTH as usize {
@@ -315,26 +344,99 @@ impl Input<'_, '_> {
 fn rows(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine::CopyTarget,
         spool: &mut Spool, context: &mut Option<String>) -> Result<usize, Failure> {
     let records = spool.records;
+    let end = if spool.crlf { b'\r' } else { b'\n' };
     let mut reader = spool.reader()?;
     let mut raw = Vec::new();
     let mut count = 0usize;
-    for line in 1..=records {
+    let mut skipped = 0usize;
+    let mut line = 0usize;
+    if records == 0 && spec.header == CopyHeader::Match {
+        *context = Some(format!("COPY {}, line 1: \"\"", name));
+        names(spec, &[], target)?;
+    }
+    for index in 0..records {
         batch.check_cancel()?;
         let mut length = [0u8;4];
         reader.read_exact(&mut length).map_err(spool_error)?;
         raw.resize(u32::from_le_bytes(length) as usize, 0);
         reader.read_exact(&mut raw).map_err(spool_error)?;
-        if row(batch, spec, name, target, line, &raw, context)? { count = count.saturating_add(1); }
+        line = line.saturating_add(1);
+        // The lines in quotes count. PostgreSQL learns from the first row
+        // how lines end, so it doesn't count those in it.
+        if spec.csv && (index != 0 || end == b'\r') {
+            line = line.saturating_add(raw.iter().filter(|&&b| b == end).count());
+        }
+        match row(batch, spec, name, target, (index == 0, line), &raw, context)? {
+            Row::Written => count = count.saturating_add(1),
+            Row::Skipped => skipped = skipped.saturating_add(1),
+            Row::Dropped => {}
+        }
     }
     *context = None;
+    if skipped != 0 {
+        batch.acquire()?.copy_notice(format!("{} {} skipped due to data type incompatibility", skipped,
+            if skipped == 1 { "row was" } else { "rows were" }), None);
+    }
     batch.acquire()?.copy_finish(target)?;
     Ok(count)
 }
 
-/// Parse and write one record. False for the header and for a row that a
-/// trigger dropped.
+/// What became of one record.
+enum Row {
+    Written,
+    /// The header, or a row that WHERE or a trigger dropped.
+    Dropped,
+    /// Left out by ON_ERROR ignore.
+    Skipped,
+}
+
+impl Row {
+    fn of(written: bool) -> Row { if written { Row::Written } else { Row::Dropped } }
+}
+
+/// Whether ON_ERROR ignore covers an error in a value: the type refuses it,
+/// or a domain's constraint does.
+fn soft(e: &SqlError, checked: bool) -> bool {
+    match e.code.get(..2) {
+        _ if checked => matches!(e.code, "23502" | "23514"),
+        Some("22" | "42") => true,
+        _ => false,
+    }
+}
+
+/// Reports the value that ON_ERROR ignore skips a row for.
+fn skip(batch: &mut Batch, spec: &CopyStatement, name: &str, line: usize, column: &str, value: Option<&str>) -> Result<Row, Failure> {
+    if spec.verbose {
+        let value = value.map_or_else(|| String::from("null input"), |v| format!("\"{}\"", shown(v)));
+        batch.acquire()?.copy_notice(format!("skipping row due to data type incompatibility at line {} for column \"{}\": {}", line, column, value),
+            Some(format!("COPY {}", name)));
+    }
+    Ok(Row::Skipped)
+}
+
+/// Checks a header against the names of the columns.
+fn names(spec: &CopyStatement, raw: &[u8], target: &engine::CopyTarget) -> Response {
+    let given = fields(spec, raw, usize::MAX)?;
+    let width = target.columns.len();
+    if given.len() != width {
+        return Err(bad(&format!("wrong number of fields in header line: got {}, expected {}", given.len(), width)).into());
+    }
+    for (i, (got, (column, _))) in given.iter().zip(&target.columns).enumerate() {
+        let got = match got {
+            Field::Value(v) if v == column => continue,
+            Field::Value(v) => format!("\"{}\"", v),
+            Field::Null => format!("null value (\"{}\")", spec.null),
+            Field::Default => format!("\"{}\"", spec.default.as_deref().unwrap_or("")),
+        };
+        return Err(bad(&format!("column name mismatch in header line field {}: got {}, expected \"{}\"", i.saturating_add(1), got, column)).into());
+    }
+    Ok(())
+}
+
+/// Parse and write one record. `place` says whether it is the first, and its line.
 fn row(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine::CopyTarget,
-       number: usize, raw: &[u8], context: &mut Option<String>) -> Result<bool, Failure> {
+       place: (bool, usize), raw: &[u8], context: &mut Option<String>) -> Result<Row, Failure> {
+    let (first, number) = place;
     let prefix = format!("COPY {}, line {}", name, number);
     if spec.binary {
         let row = received(batch, target, raw, &prefix, context)?;
@@ -345,42 +447,70 @@ fn row(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine:
                 }
                 Err(e.into())
             }
-            Ok(written) => Ok(written),
+            Ok(written) => Ok(Row::of(written)),
         };
     }
     let text = wire::binary::text(raw)?;
-    let line = format!("{}: \"{}\"", prefix, text.chars().take(100).collect::<String>());
+    let line = format!("{}: \"{}\"", prefix, shown(&text));
     *context = Some(line);
     // An unfinished quoted field runs to the end of the data.
     if spec.csv && unterminated(spec, raw) { return Err(bad("unterminated CSV quoted field").into()); }
-    if spec.header && number == 1 { return Ok(false); }
+    if first && spec.header != CopyHeader::No {
+        if spec.header == CopyHeader::Match { names(spec, raw, target)?; }
+        return Ok(Row::Dropped);
+    }
     let columns = &target.columns;
     let values = fields(spec, raw, columns.len())?;
-    if let Some((name, _)) = columns.get(values.len()) {
-        return Err(bad(&format!("missing data for column \"{}\"", name)).into());
+    if let Some((column, _)) = columns.get(values.len()) {
+        return Err(bad(&format!("missing data for column \"{}\"", column)).into());
     }
     let mut row = Vec::new();
-    for (i, ((name, ty), field)) in columns.iter().zip(&values).enumerate() {
-        row.push(match field {
+    let mut texts = Vec::new();
+    for (i, ((column, ty), field)) in columns.iter().zip(values).enumerate() {
+        let text = match field {
+            Field::Default if !target.defaulted(i) => return Err(bad("unexpected default marker in COPY data")
+                .with_detail(format!("Column \"{}\" has no default value.", column)).into()),
+            Field::Default => {
+                row.push(None);
+                texts.push(None);
+                continue;
+            }
+            Field::Null if target.force_not_null.get(i) == Some(&true) => Some(spec.null.clone()),
+            Field::Null => None,
+            Field::Value(v) if v == spec.null && target.force_null.get(i) == Some(&true) => None,
+            Field::Value(v) => Some(v),
+        };
+        row.push(Some(match &text {
             None => Value::Null,
             Some(value) if target.unparsed(i) => Value::Text(value.to_string()),
-            Some(value) => match types::parse_in(*ty, &value, batch.settings.clock()?) {
+            Some(value) => match types::parse_in(*ty, value, batch.settings.clock()?) {
                 Ok(v) => v,
+                Err(e) if spec.ignore && soft(&e, false) => {
+                    *context = None;
+                    return skip(batch, spec, name, number, column, Some(value));
+                }
                 Err(error) => {
-                    *context = Some(format!("{}, column {}: \"{}\"", prefix, name, value.chars().take(100).collect::<String>()));
+                    *context = Some(format!("{}, column {}: \"{}\"", prefix, column, shown(value)));
                     return Err(error.into());
                 }
             },
-        });
+        }));
+        texts.push(text);
     }
     // PostgreSQL reports only the line number during index insertion.
     let written = match batch.acquire()?.copy_row(target, row) {
         Err(e) => {
             if let Some(i) = target.invalid_field {
-                if let Some((name,_)) = target.columns.get(i) {
-                    let value = values.get(i).and_then(|v| v.as_ref()).map_or_else(|| "null input".to_string(),
-                        |s| format!("\"{}\"",s.chars().take(100).collect::<String>()));
-                    *context = Some(format!("{}, column {}: {}",prefix,name,value));
+                if let Some((column,_)) = target.columns.get(i) {
+                    let value = texts.get(i).and_then(|v| v.as_deref());
+                    if spec.ignore && soft(&e, !target.unparsed(i)) {
+                        *context = None;
+                        let skipped = skip(batch, spec, name, number, column, value);
+                        target.invalid_field = None;
+                        return skipped;
+                    }
+                    let value = value.map_or_else(|| "null input".to_string(), |s| format!("\"{}\"",shown(s)));
+                    *context = Some(format!("{}, column {}: {}",prefix,column,value));
                 }
             }
             if e.code == "23505" { *context = Some(prefix); }
@@ -389,12 +519,12 @@ fn row(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine:
         Ok(written) => written,
     };
     *context = None;
-    Ok(written)
+    Ok(Row::of(written))
 }
 
 /// The values of a row in the binary format.
 fn received(batch: &mut Batch, target: &engine::CopyTarget, raw: &[u8], prefix: &str,
-            context: &mut Option<String>) -> Result<Vec<Value>, Failure> {
+            context: &mut Option<String>) -> Result<Vec<Option<Value>>, Failure> {
     let latin1 = encoding::latin1(&batch.settings);
     let mut row = Vec::new();
     let mut rest = raw;
@@ -403,13 +533,13 @@ fn received(batch: &mut Batch, target: &engine::CopyTarget, raw: &[u8], prefix: 
         let Some((value, after)) = field(rest)? else { return Err(bad("unexpected EOF in COPY data").into()) };
         rest = after;
         let Some(bytes) = value else {
-            row.push(Value::Null);
+            row.push(Some(Value::Null));
             continue;
         };
         let oid = target.wire(i);
         let bytes = if latin1 { encoding::parameter(oid, 1, bytes)? } else { bytes.to_vec() };
         let value = protocol::parameter(oid, &bytes, 1, batch.settings.clock()?)?;
-        row.push(batch.acquire()?.client_value(oid, &value)?);
+        row.push(Some(batch.acquire()?.client_value(oid, &value)?));
     }
     *context = Some(prefix.to_string());
     Ok(row)
@@ -428,9 +558,16 @@ fn unterminated(s: &CopyStatement, raw: &[u8]) -> bool {
 
 fn bad(message: &str) -> SqlError { SqlError::new("22P04", String::from(message)) }
 
-/// Null markers are compared before de-escaping. CSV quotes always
-/// distinguish literal data from a matching null representation.
-fn fields(s: &CopyStatement, raw: &[u8], width: usize) -> Result<Vec<Option<String>>, Failure> {
+/// A field of the text formats.
+enum Field {
+    Null,
+    Default,
+    Value(String),
+}
+
+/// The markers of null and default are compared before de-escaping. CSV
+/// quotes always distinguish literal data from a marker.
+fn fields(s: &CopyStatement, raw: &[u8], width: usize) -> Result<Vec<Field>, Failure> {
     let mut result = Vec::new();
     if width == 0 && raw.is_empty() { return Ok(result); }
     let mut pos = 0usize;
@@ -462,9 +599,11 @@ fn fields(s: &CopyStatement, raw: &[u8], width: usize) -> Result<Vec<Option<Stri
         }
         if quoted { return Err(bad("unterminated CSV quoted field").into()); }
         if !literal && raw.get(start..pos) == Some(s.null.as_bytes()) {
-            result.push(None);
+            result.push(Field::Null);
+        } else if !literal && s.default.as_ref().is_some_and(|d| raw.get(start..pos) == Some(d.as_bytes())) {
+            result.push(Field::Default);
         } else {
-            result.push(Some(wire::binary::text(&bytes)?));
+            result.push(Field::Value(wire::binary::text(&bytes)?));
         }
         if pos >= raw.len() { break; }
         pos = pos.saturating_add(1);
@@ -521,19 +660,11 @@ fn encode(s: &CopyStatement, out: &mut Vec<u8>, value: &str, force: bool, single
 }
 
 pub(super) fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &CopyStatement) -> Result<usize, Failure> {
+    let latin1 = converts(batch, s)?;
     let result = batch.acquire()?.copy_source(&s.source, s.binary)?;
     let columns = result.columns.as_deref().unwrap_or_default();
-    let mut force = vec![false; columns.len()];
-    if let Some(names) = &s.force {
-        for id in names {
-            let slot = columns.iter().position(|c| c.name == id.name).and_then(|i| force.get_mut(i))
-                .ok_or_else(|| SqlError::new("42703", format!("column \"{}\" does not exist", id.name)))?;
-            *slot = true;
-        }
-        if names.is_empty() { for f in &mut force { *f = true; } }
-    }
+    let force = batch.acquire()?.copy_quoted(s, columns)?;
     wire::put_copy_response(out, false, columns.len(), s.binary);
-    let latin1 = encoding::latin1(&batch.settings);
     let mut line = Vec::new();
     if s.binary {
         line.extend_from_slice(SIGNATURE);
@@ -560,7 +691,7 @@ pub(super) fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batc
         wire::put_empty(out, b'c');
         return Ok(result.rows.len());
     }
-    if s.header {
+    if s.header != CopyHeader::No {
         for (i,c) in columns.iter().enumerate() {
             if i != 0 { line.push(s.delimiter); }
             encode(s, &mut line, &c.name, false, columns.len() == 1);

@@ -637,7 +637,8 @@ impl<'a> Binder<'a> {
             return Err(SqlError::at("0A000","cannot use subquery in trigger WHEN condition".to_string(),at));
         }
         let engine = self.engine.ok_or_else(|| SqlError::at(codes::FEATURE_NOT_SUPPORTED,
-            format!("cannot use subquery in {}", if self.clause=="statistics expressions" { "statistics expression" } else { self.clause }), at))?;
+            format!("cannot use subquery in {}", if self.clause=="statistics expressions" { "statistics expression" }
+                else if self.clause==crate::copy::FILTER { "COPY FROM WHERE condition" } else { self.clause }), at))?;
         let (mut plan, lifts) = engine.lifting(|| engine.plan(q,self.scope,None))?;
         for lift in lifts {
             plan.outer_slots.push(match lift {
