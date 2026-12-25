@@ -272,7 +272,7 @@ fn exclusion_operator(c: &Class, ty: Type, op: &str) -> Result<(),SqlError> {
     let range = matches!(c.intype,3831|4537);
     let geometry = matches!(c.intype,600|603|604|718);
     // PostgreSQL finds the operator, then checks commutativity, then membership.
-    let ok = if range { matches!(op,"="|"&&"|"-|-") }
+    let ok = if range { op == "=" || matches!(c.method,783|4000) && matches!(op,"&&"|"-|-") }
         else if geometry { op == "~=" || op == "&&" && c.intype != 600 }
         else if c.method == 4000 { op == "=" || c.intype == 869 && matches!(op,"<>"|"&&") }
         else { op == "=" && c.intype != 3614 || c.method == 783 && op == "<>" };
