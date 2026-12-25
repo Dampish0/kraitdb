@@ -575,6 +575,7 @@ fn not_exist_prefix(symbol: &str, ty: Type, position: usize) -> SqlError {
 
 pub(crate) fn not_exist_function(name: &str, args: &[Bound], position: usize) -> SqlError {
     let types: Vec<&str> = args.iter().map(|a| a.ty.name()).collect();
+    let name = name.strip_prefix("#ext").unwrap_or(name);
     SqlError::at(
         codes::UNDEFINED_FUNCTION,
         format!("function {}({}) does not exist", name, types.join(", ")),
