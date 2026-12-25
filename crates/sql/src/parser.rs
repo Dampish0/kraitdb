@@ -479,7 +479,7 @@ impl<'a> Parser<'a> {
         let skip = self.is_kw_n(1, "or");
         for _ in 0..=at { self.bump(); }
         let name = self.col_id()?.name;
-        Ok(Statement::Extension { create: true, names: vec![name], skip, schema: None, cascade: false })
+        Ok(Statement::Extension { create: true, names: vec![name], skip, schema: None, cascade: false, alter: false, version: None })
     }
 
     // ---- Statements ----
@@ -886,7 +886,7 @@ pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
 /// Like `parse`, for the source of a stored definition: it may name objects
 /// by OID, which `parse` refuses. Never for text that a user can write.
 pub fn parse_stored(src: &str) -> Result<Vec<Statement>, SqlError> {
-    statements(src, tokenize(src)?, None)
+    Ok(statements(src, tokenize(src)?, None)?.into_iter().map(|(_, s)| s).collect())
 }
 
 /// A query for the value of the variable `name`, or of the field `name` of
@@ -924,7 +924,7 @@ fn located<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<(usize, Sta
     statements(src, tokens, catalog)
 }
 
-fn statements<'a>(src: &'a str, tokens: Vec<Token>, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
+fn statements<'a>(src: &'a str, tokens: Vec<Token>, catalog: Option<&'a str>) -> Result<Vec<(usize, Statement)>, SqlError> {
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
     let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog, into: None, branches: 0, grouped: 0, system_columns: 0, untyped: false };
     let mut statements = Vec::new();

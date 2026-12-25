@@ -409,7 +409,7 @@ impl<'a> Reader<'a> {
     }
 
     fn operator(&self, symbol: &str, left: Option<Node>, right: Node, at: Option<usize>) -> Option<Node> {
-        let symbol = symbol.strip_prefix("pg_catalog.").unwrap_or(symbol).to_string();
+        let mut symbol = symbol.strip_prefix("pg_catalog.").unwrap_or(symbol).to_string();
         let kinds = (left.as_ref().map(|n| n.ty),right.ty);
         let args: Vec<Node> = left.into_iter().chain(Some(right)).collect();
         if let Some(noted) = at.and_then(|at| self.facts.call(at)) {

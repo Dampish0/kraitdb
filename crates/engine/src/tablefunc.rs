@@ -86,8 +86,9 @@ pub(crate) fn register(types: &mut BTreeMap<u32, named::Named>, schema: u32) {
     for n in 2..=4 {
         let fields = category_fields(n);
         let domains = vec![0; fields.len()];
+        let modifiers = vec![None; fields.len()];
         types.insert(row_type(n), named::Named { schema, name: format!("tablefunc_crosstab_{}", n),
-            history: Vec::new(), kind: named::Data::Composite(fields), domains });
+            history: Vec::new(), kind: named::Data::Composite(fields), domains, modifiers });
     }
 }
 
