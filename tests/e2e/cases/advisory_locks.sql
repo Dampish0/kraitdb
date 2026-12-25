@@ -103,3 +103,4 @@ select hashint4(0), hashint4(-1), hashint4(2147483647), hashint4extended(5, 0), 
 select pg_try_advisory_lock(hashtext('order:42'));
 select classid, objid, objsubid from pg_locks where locktype = 'advisory' and pid = pg_backend_pid();
 select pg_advisory_unlock(hashtext('order:42')), pg_try_advisory_xact_lock(hashtext('a'), hashtext('b'));
+SELECT pg_blocking_pids(0), pg_blocking_pids(-1), pg_blocking_pids(pg_backend_pid()), pg_blocking_pids(NULL), pg_typeof(pg_blocking_pids(1));

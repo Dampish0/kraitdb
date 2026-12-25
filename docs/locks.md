@@ -252,7 +252,9 @@ holders show no tuple row. The first waiter for a row holds the `tuple`
 lock (AccessShare, RowShare, Exclusive or AccessExclusive for the four
 strengths) and waits with ShareLock on a holder's `transactionid`; later
 waiters wait on the `tuple` lock. A unique-key waiter waits on the
-inserter's `transactionid`. Relation grants and requests are listed
+inserter's `transactionid`. `pg_blocking_pids(pid)` follows the same picture: the
+first waiter for a row is blocked by its holders, a later one by the waiters
+ahead of it, and a prepared transaction counts as 0. Relation grants and requests are listed
 with their modes; internal schema and writer admission are omitted.
 Tuple page holds the logical slot. Active `SERIALIZABLE` predicate
 locks appear with `mode = 'SIReadLock'` and `granted = true`.
