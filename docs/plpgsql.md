@@ -290,6 +290,10 @@ ORMs need this. `key_triggers.rs` owns it; `pg_trigger` doesn't list the
 internal triggers.
 DROP TABLE removes the table's triggers.
 
+`suppress_redundant_updates_trigger()` is the built-in BEFORE UPDATE trigger
+that skips a row that the update doesn't change; `search_triggers.rs` runs it,
+with the ones for `tsvector` columns.
+
 `ALTER TABLE ... ENABLE REPLICA TRIGGER` and `ENABLE ALWAYS TRIGGER` name one
 trigger, and `pg_trigger.tgenabled` shows `O`, `D`, `R` or `A`. A superuser
 sets `session_replication_role` to `origin` (the default), `local` or
@@ -342,7 +346,9 @@ EACH ROW [WHEN (...)] EXECUTE FUNCTION f()` makes a row trigger whose time
   TABLE`, all of them run again on the serialized path. Only that second run
   has any effect.
 * `TRUNCATE`, `DROP TABLE`, `ALTER TABLE` and `CREATE INDEX` fail with 55006
-  while events of the table wait.
+  while events of the table wait. A deferred foreign key that still has rows to
+  check doesn't stop them, as it does in PostgreSQL: it is checked at the commit,
+  also after `DISABLE TRIGGER ALL`.
 * `pg_constraint` has a row of type `t` for each. Only `DROP TRIGGER` removes it.
 
 `ALTER TRIGGER ... RENAME TO` and `ALTER TABLE ... RENAME CONSTRAINT` change

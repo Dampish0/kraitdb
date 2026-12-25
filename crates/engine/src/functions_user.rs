@@ -257,7 +257,7 @@ impl Catalog {
                 t.function_oid = self.functions.iter().find(|(_,f)| f.schema == 2200 &&
                     f.name == qualified(&t.function).name && f.args.is_empty()).map(|(&id,_)| id).ok_or_else(invalid)?;
             }
-            let builtin = matches!(t.function_oid, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN);
+            let builtin = crate::search_triggers::name(t.function_oid).is_some();
             if t.from_oid != 0 && !tables.values().any(|r| r.oid == t.from_oid) { return Err(invalid()); }
             if !tables.values().any(|r| r.oid == t.table_oid) ||
                 !builtin && !self.functions.get(&t.function_oid).map_or(false, |f| f.trigger) { return Err(invalid()); }
@@ -1132,7 +1132,7 @@ impl Engine {
     /// `within` is set for a call in the middle of a query.
     fn enter_routine(&self, id: u32, values: Row, types: Vec<Type>, extra: Vec<Var>,
         transitions: transition::Relations, within: bool, columns: Vec<plpgsql::Expected>, trigger: bool) -> Result<Vec<Row>, SqlError> {
-        if matches!(id, crate::search_triggers::UPDATE | crate::search_triggers::UPDATE_COLUMN) {
+        if crate::search_triggers::name(id).is_some() {
             return crate::search_triggers::run(self, id, &extra);
         }
         // The caller counts the rows of the result that it keeps.

@@ -1,19 +1,22 @@
-//! The built-in trigger functions that keep a `tsvector` column up to date:
+//! The built-in trigger functions. Two keep a `tsvector` column up to date:
 //! `tsvector_update_trigger(column, configuration, text...)`, and the `_column` form whose
-//! configuration is read from a column of the row.
+//! configuration is read from a column of the row. `suppress_redundant_updates_trigger()`
+//! skips an update that changes nothing.
 
 use super::*;
 use plpgsql::Var;
 
-/// `pg_proc`'s OIDs of the two functions.
+/// `pg_proc`'s OIDs of the functions.
 pub(crate) const UPDATE: u32 = 3752;
 pub(crate) const UPDATE_COLUMN: u32 = 3753;
+pub(crate) const REDUNDANT: u32 = 1291;
 
 /// The OID of the built-in trigger function that a name stands for.
 pub(crate) fn function(name: &str) -> Option<u32> {
     match name.strip_prefix("pg_catalog.").unwrap_or(name) {
         "tsvector_update_trigger" => Some(UPDATE),
         "tsvector_update_trigger_column" => Some(UPDATE_COLUMN),
+        "suppress_redundant_updates_trigger" => Some(REDUNDANT),
         _ => None,
     }
 }
@@ -23,6 +26,7 @@ pub(crate) fn name(oid: u32) -> Option<&'static str> {
     match oid {
         UPDATE => Some("tsvector_update_trigger"),
         UPDATE_COLUMN => Some("tsvector_update_trigger_column"),
+        REDUNDANT => Some("suppress_redundant_updates_trigger"),
         _ => None,
     }
 }
@@ -43,10 +47,31 @@ fn column<'a>(row: &'a [Var], name: &str) -> Result<(usize, &'a Var), SqlError> 
         .ok_or_else(|| wrong("42703", format!("column \"{name}\" does not exist")))
 }
 
-/// Runs a trigger over the variables that a trigger function is given, and returns the new row.
+/// Runs a trigger over the variables that a trigger function is given, and returns the new row,
+/// or none to skip it.
 pub(crate) fn run(db: &Engine, function: u32, vars: &[Var]) -> Result<Vec<Row>, SqlError> {
     let variable = |name: &str| vars.iter().find(|v| v.name == name);
     let is = |name: &str, wanted: &str| variable(name).and_then(text) == Some(wanted);
+    if function == REDUNDANT {
+        let must = |what: &str| wrong("39P01", format!("suppress_redundant_updates_trigger: must be called {what}"));
+        if !is("tg_op", "UPDATE") {
+            return Err(must("on update"));
+        }
+        if !is("tg_when", "BEFORE") {
+            return Err(must("before update"));
+        }
+        if !is("tg_level", "ROW") {
+            return Err(must("for each row"));
+        }
+        let row = |name: &str| variable(name).and_then(|v| v.fields.as_deref()).ok_or_else(scalar::bad);
+        let (old, new) = (row("old")?, row("new")?);
+        // Equal values such as 1.0 and 1.00 can still differ.
+        let same = |a: &Value, b: &Value| a == b && types::format_text(a) == types::format_text(b);
+        if old.len() == new.len() && old.iter().zip(new).all(|(a, b)| same(&a.value, &b.value)) {
+            return Ok(Vec::new());
+        }
+        return Ok(vec![new.iter().map(|v| v.value.clone()).collect()]);
+    }
     let name = if function == UPDATE { "tsvector_update_trigger" } else { "tsvector_update_trigger_column" };
     let fired = |what: &str| wrong("XX000", format!("{name}: must be fired {what}"));
     if !is("tg_level", "ROW") {

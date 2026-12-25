@@ -1,0 +1,26 @@
+-- suppress_redundant_updates_trigger() skips updates that change nothing.
+CREATE TABLE ru (id int PRIMARY KEY, n numeric, t text, a int[], j jsonb, f float8);
+INSERT INTO ru VALUES (1, 1.0, 'a', '{1,2}', '{"a":1}', 0), (2, NULL, NULL, NULL, NULL, NULL);
+CREATE TRIGGER z_min BEFORE UPDATE ON ru FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger();
+SELECT tgname, tgfoid::regproc::text, pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = 'ru'::regclass;
+UPDATE ru SET t = t;
+UPDATE ru SET n = 1.0, t = 'a', a = '{1,2}', j = '{"a": 1}', f = 0 WHERE id = 1;
+UPDATE ru SET n = 1.00 WHERE id = 1;
+UPDATE ru SET f = '-0' WHERE id = 1;
+UPDATE ru SET t = 'b' WHERE id = 1;
+UPDATE ru SET t = '' WHERE id = 2;
+UPDATE ru SET t = NULL;
+WITH u AS (UPDATE ru SET id = id RETURNING id) SELECT count(*) FROM u;
+SELECT * FROM ru ORDER BY id;
+INSERT INTO ru (id, t) VALUES (1, 'c') ON CONFLICT (id) DO UPDATE SET t = ru.t;
+INSERT INTO ru (id, t) VALUES (1, 'c') ON CONFLICT (id) DO UPDATE SET t = excluded.t;
+DROP TRIGGER z_min ON ru;
+CREATE TRIGGER z_after AFTER UPDATE ON ru FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger();
+UPDATE ru SET t = 'd' WHERE id = 1;
+DROP TRIGGER z_after ON ru;
+CREATE TRIGGER z_ins BEFORE INSERT ON ru FOR EACH ROW EXECUTE FUNCTION pg_catalog.suppress_redundant_updates_trigger();
+INSERT INTO ru (id) VALUES (3);
+DROP TRIGGER z_ins ON ru;
+CREATE TRIGGER z_all BEFORE UPDATE ON ru FOR EACH STATEMENT EXECUTE FUNCTION suppress_redundant_updates_trigger();
+UPDATE ru SET t = 'd' WHERE id = 1;
+DROP TABLE ru;

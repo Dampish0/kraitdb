@@ -1,0 +1,134 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TABLE ru (id int PRIMARY KEY, n numeric, t text, a int[], j jsonb, f float8);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+INSERT INTO ru VALUES (1, 1.0, 'a', '{1,2}', '{"a":1}', 0), (2, NULL, NULL, NULL, NULL, NULL);
+--
+tag: INSERT 0 2
+
+=== #3 (line 4)
+CREATE TRIGGER z_min BEFORE UPDATE ON ru FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger();
+--
+tag: CREATE TRIGGER
+
+=== #4 (line 5)
+SELECT tgname, tgfoid::regproc::text, pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = 'ru'::regclass;
+--
+columns: tgname (name 19) | tgfoid (text 25) | pg_get_triggerdef (text 25)
+row: z_min | suppress_redundant_updates_trigger | CREATE TRIGGER z_min BEFORE UPDATE ON public.ru FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()
+tag: SELECT 1
+
+=== #5 (line 6)
+UPDATE ru SET t = t;
+--
+tag: UPDATE 0
+
+=== #6 (line 7)
+UPDATE ru SET n = 1.0, t = 'a', a = '{1,2}', j = '{"a": 1}', f = 0 WHERE id = 1;
+--
+tag: UPDATE 0
+
+=== #7 (line 8)
+UPDATE ru SET n = 1.00 WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #8 (line 9)
+UPDATE ru SET f = '-0' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #9 (line 10)
+UPDATE ru SET t = 'b' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #10 (line 11)
+UPDATE ru SET t = '' WHERE id = 2;
+--
+tag: UPDATE 1
+
+=== #11 (line 12)
+UPDATE ru SET t = NULL;
+--
+tag: UPDATE 2
+
+=== #12 (line 13)
+WITH u AS (UPDATE ru SET id = id RETURNING id) SELECT count(*) FROM u;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #13 (line 14)
+SELECT * FROM ru ORDER BY id;
+--
+columns: id (int4 23) | n (numeric 1700) | t (text 25) | a (? 1007) | j (? 3802) | f (float8 701)
+row: 1 | 1.00 | NULL | {1,2} | "{\"a\": 1}" | -0
+row: 2 | NULL | NULL | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #14 (line 15)
+INSERT INTO ru (id, t) VALUES (1, 'c') ON CONFLICT (id) DO UPDATE SET t = ru.t;
+--
+tag: INSERT 0 0
+
+=== #15 (line 16)
+INSERT INTO ru (id, t) VALUES (1, 'c') ON CONFLICT (id) DO UPDATE SET t = excluded.t;
+--
+tag: INSERT 0 1
+
+=== #16 (line 17)
+DROP TRIGGER z_min ON ru;
+--
+tag: DROP TRIGGER
+
+=== #17 (line 18)
+CREATE TRIGGER z_after AFTER UPDATE ON ru FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger();
+--
+tag: CREATE TRIGGER
+
+=== #18 (line 19)
+UPDATE ru SET t = 'd' WHERE id = 1;
+--
+ERROR 39P01 suppress_redundant_updates_trigger: must be called before update
+
+=== #19 (line 20)
+DROP TRIGGER z_after ON ru;
+--
+tag: DROP TRIGGER
+
+=== #20 (line 21)
+CREATE TRIGGER z_ins BEFORE INSERT ON ru FOR EACH ROW EXECUTE FUNCTION pg_catalog.suppress_redundant_updates_trigger();
+--
+tag: CREATE TRIGGER
+
+=== #21 (line 22)
+INSERT INTO ru (id) VALUES (3);
+--
+ERROR 39P01 suppress_redundant_updates_trigger: must be called on update
+
+=== #22 (line 23)
+DROP TRIGGER z_ins ON ru;
+--
+tag: DROP TRIGGER
+
+=== #23 (line 24)
+CREATE TRIGGER z_all BEFORE UPDATE ON ru FOR EACH STATEMENT EXECUTE FUNCTION suppress_redundant_updates_trigger();
+--
+tag: CREATE TRIGGER
+
+=== #24 (line 25)
+UPDATE ru SET t = 'd' WHERE id = 1;
+--
+ERROR 39P01 suppress_redundant_updates_trigger: must be called for each row
+
+=== #25 (line 26)
+DROP TABLE ru;
+--
+tag: DROP TABLE
