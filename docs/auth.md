@@ -25,7 +25,7 @@ EOF
 
 Connect from a second terminal with `psql -h 127.0.0.1 -U alice -d demo -W -c 'SELECT 1'`. The example listener accepts IPv4. The second rule also permits a loopback connection if you bind an IPv6 listener.
 
-Both files are read once before binding. Restart to pick up edits. Unreadable files, invalid records and duplicate usernames stop startup. Record errors include a path and line number. Keep both files under administrator control and protect verifiers like passwords.
+Unreadable files, invalid records and duplicate usernames stop startup. After an edit, send SIGHUP or call `pg_reload_conf()` as a superuser: new connections then follow the new files, and established sessions stay. If either file can't be loaded, both keep their previous contents, the log says why, and `pg_reload_conf()` returns false. A user who wasn't in the users file at the start needs a restart, because the server reserves those names before it accepts connections. Record errors include a path and line number. Keep both files under administrator control and protect verifiers like passwords.
 
 ## Access rules
 
@@ -46,6 +46,13 @@ Use one record per line. A TCP record has five fields, `host DATABASE USER ADDRE
 | `password` | Send a cleartext password request and check against either verifier type. Anyone observing the connection can read the password. |
 
 Failed authentication never falls through to another rule. Wrong passwords, unknown users and incompatible verifiers give `FATAL 28P01` for a completed exchange. Absent or unusable SCRAM credentials get a mock exchange with a per-user salt stable until restart. Missing users under `md5` also negotiate SCRAM. Mixed verifier types and nondefault iteration counts can therefore be visible during negotiation. Use consistent SCRAM settings for all users.
+
+`pg_hba_file_rules` shows the file given to `--hba` as it is now, which after
+an edit isn't necessarily what the server has loaded. Only superusers read it
+(42501). A line that doesn't parse has its number and `error`, in rattleDB's
+words, and NULL elsewhere. Without `--hba` the server trusts every connection
+and the view has no rows. A file that can't be read is 58P01. The rules hold
+no secrets, and broken lines aren't echoed.
 
 ## Client authentication
 
@@ -97,6 +104,23 @@ The optional UTF-8 users file bootstraps credentials before SQL configuration. E
 - The legacy MD5 field is `md5` followed by lowercase hexadecimal MD5 of the password bytes followed by the username bytes. A renamed user needs a new MD5 verifier.
 - `--authentication-timeout SECONDS` sets one budget for startup and login, from 1 to 600 seconds, default 60. A stalled connection is closed. Each frontend password or SASL response body is capped at 1000 bytes. Invalid authentication framing and malformed SCRAM messages give `08P01`.
 
+## Connection limit
+
+`--max-connections N` sets how many sessions there can be at once, 100 by
+default, and it must be more than 3. The last 3 are kept for superusers
+(`superuser_reserved_connections`, which is fixed). Past the limit a login
+fails after authentication with FATAL `53300`, `sorry, too many clients
+already`, and in the reserved slots a role that is no superuser gets `remaining
+connection slots are reserved for roles with the SUPERUSER attribute`. A
+slot is free again as soon as the session has ended, however it ended.
+Cancel requests and replication connections need no slot.
+
+Sockets that have not logged in are counted apart, so they can't use up the
+slots of sessions: at most 2 x N wait at once, each on a small stack. When one
+more arrives, the one that has waited longest is told `53300` and closed, so
+a flood of silent sockets does not keep a real client out.
+`--authentication-timeout` closes the rest.
+
 ## Settings at login
 
 A client can send settings in the startup packet, either by name
@@ -107,6 +131,6 @@ named parameters, both over the settings of the role and database, and
 `RESET` returns to them. The other server switches (`-S`, `-d`) are refused
 with `42601`.
 
-A setting that `SET` would reject ends the login with a FATAL error. This
-includes PostgreSQL settings rattleDB doesn't have yet, such as `work_mem`
-(`42704`), so a client never runs without a setting it asked for.
+A setting that `SET` would reject ends the login with a FATAL error, so a
+client never runs without a setting it asked for. See
+[Settings](settings.md) for the values rattleDB accepts.

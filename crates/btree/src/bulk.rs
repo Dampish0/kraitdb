@@ -16,6 +16,22 @@ impl Btree {
     /// The leaf fillfactor defaults to 90. Inner pages use a 70% target.
     pub fn bulk_build(&self, entries: &[(Vec<Value>, Tid)], fillfactor: Option<u8>,
         append: &mut Append<'_>) -> Result<(), SqlError> {
+        // Only a key without NULL can clash with another.
+        let encoded = entries.iter().map(|(values, tid)| {
+            Ok((self.spec.key(values)?, *tid, !values.iter().any(|v| v.is_null())))
+        });
+        self.load(encoded, fillfactor, append)
+    }
+
+    /// The same from keys as `range` gives them, for a rewrite that moves
+    /// the rows of an index that exists. Its keys were checked when they were
+    /// first inserted, so equal keys are accepted.
+    pub fn rebuild(&self, entries: Vec<(Vec<u8>, Tid)>, append: &mut Append<'_>) -> Result<(), SqlError> {
+        self.load(entries.into_iter().map(|(key, tid)| Ok((key, tid, false))), None, append)
+    }
+
+    fn load<I>(&self, entries: I, fillfactor: Option<u8>, append: &mut Append<'_>) -> Result<(), SqlError>
+    where I: Iterator<Item = Result<(Vec<u8>, Tid, bool), SqlError>> {
         let factor = fillfactor.unwrap_or(90);
         if factor < 10 || factor > 100 {
             return Err(invalid("btree fillfactor must be between 10 and 100"));
@@ -32,11 +48,11 @@ impl Btree {
         let mut block = self.allocate()?;
         let mut node = Node::empty(0, 0);
         let mut used = 0;
-        for (values, tid) in entries {
-            let k = key::physical(self.spec.key(values)?, *tid);
+        for entry in entries {
+            let (logical, tid, alone) = entry?;
+            let k = key::physical(logical, tid);
             if let Some(prev) = node.items.last() {
-                if self.spec.unique && !values.iter().any(|v| v.is_null())
-                    && key::unpack(&prev.key)?.0 == key::unpack(&k)?.0 {
+                if self.spec.unique && alone && key::unpack(&prev.key)?.0 == key::unpack(&k)?.0 {
                     return Err(SqlError::new("23505", format!(
                         "could not create unique index \"{}\"", self.spec.name)));
                 }

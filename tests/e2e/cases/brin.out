@@ -1,0 +1,1087 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS br_t, br_m, br_p, br_like;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+SELECT amname, amhandler, amtype FROM pg_am WHERE amname IN ('brin','spgist') ORDER BY 1;
+--
+columns: amname (name 19) | amhandler (? 24) | amtype (char 18)
+row: brin | brinhandler | i
+row: spgist | spghandler | i
+tag: SELECT 2
+
+=== #3 (line 5)
+SELECT c.opcname, c.opcintype, c.opcdefault, c.opckeytype, f.opfname FROM pg_opclass c JOIN pg_opfamily f ON f.oid = c.opcfamily WHERE c.opcmethod = 3580 AND c.opcintype NOT IN (18,19,26,27,3220) ORDER BY c.oid;
+--
+columns: opcname (name 19) | opcintype (oid 26) | opcdefault (bool 16) | opckeytype (oid 26) | opfname (name 19)
+row: bytea_minmax_ops | 17 | t | 17 | bytea_minmax_ops
+row: bytea_bloom_ops | 17 | f | 17 | bytea_bloom_ops
+row: int8_minmax_ops | 20 | t | 20 | integer_minmax_ops
+row: int8_minmax_multi_ops | 20 | f | 20 | integer_minmax_multi_ops
+row: int8_bloom_ops | 20 | f | 20 | integer_bloom_ops
+row: int2_minmax_ops | 21 | t | 21 | integer_minmax_ops
+row: int2_minmax_multi_ops | 21 | f | 21 | integer_minmax_multi_ops
+row: int2_bloom_ops | 21 | f | 21 | integer_bloom_ops
+row: int4_minmax_ops | 23 | t | 23 | integer_minmax_ops
+row: int4_minmax_multi_ops | 23 | f | 23 | integer_minmax_multi_ops
+row: int4_bloom_ops | 23 | f | 23 | integer_bloom_ops
+row: text_minmax_ops | 25 | t | 25 | text_minmax_ops
+row: text_bloom_ops | 25 | f | 25 | text_bloom_ops
+row: float4_minmax_ops | 700 | t | 700 | float_minmax_ops
+row: float4_minmax_multi_ops | 700 | f | 700 | float_minmax_multi_ops
+row: float4_bloom_ops | 700 | f | 700 | float_bloom_ops
+row: float8_minmax_ops | 701 | t | 701 | float_minmax_ops
+row: float8_minmax_multi_ops | 701 | f | 701 | float_minmax_multi_ops
+row: float8_bloom_ops | 701 | f | 701 | float_bloom_ops
+row: macaddr_minmax_ops | 829 | t | 829 | macaddr_minmax_ops
+row: macaddr_minmax_multi_ops | 829 | f | 829 | macaddr_minmax_multi_ops
+row: macaddr_bloom_ops | 829 | f | 829 | macaddr_bloom_ops
+row: macaddr8_minmax_ops | 774 | t | 774 | macaddr8_minmax_ops
+row: macaddr8_minmax_multi_ops | 774 | f | 774 | macaddr8_minmax_multi_ops
+row: macaddr8_bloom_ops | 774 | f | 774 | macaddr8_bloom_ops
+row: inet_minmax_ops | 869 | f | 869 | network_minmax_ops
+row: inet_minmax_multi_ops | 869 | f | 869 | network_minmax_multi_ops
+row: inet_bloom_ops | 869 | f | 869 | network_bloom_ops
+row: inet_inclusion_ops | 869 | t | 869 | network_inclusion_ops
+row: bpchar_minmax_ops | 1042 | t | 1042 | bpchar_minmax_ops
+row: bpchar_bloom_ops | 1042 | f | 1042 | bpchar_bloom_ops
+row: time_minmax_ops | 1083 | t | 1083 | time_minmax_ops
+row: time_minmax_multi_ops | 1083 | f | 1083 | time_minmax_multi_ops
+row: time_bloom_ops | 1083 | f | 1083 | time_bloom_ops
+row: date_minmax_ops | 1082 | t | 1082 | datetime_minmax_ops
+row: date_minmax_multi_ops | 1082 | f | 1082 | datetime_minmax_multi_ops
+row: date_bloom_ops | 1082 | f | 1082 | datetime_bloom_ops
+row: timestamp_minmax_ops | 1114 | t | 1114 | datetime_minmax_ops
+row: timestamp_minmax_multi_ops | 1114 | f | 1114 | datetime_minmax_multi_ops
+row: timestamp_bloom_ops | 1114 | f | 1114 | datetime_bloom_ops
+row: timestamptz_minmax_ops | 1184 | t | 1184 | datetime_minmax_ops
+row: timestamptz_minmax_multi_ops | 1184 | f | 1184 | datetime_minmax_multi_ops
+row: timestamptz_bloom_ops | 1184 | f | 1184 | datetime_bloom_ops
+row: interval_minmax_ops | 1186 | t | 1186 | interval_minmax_ops
+row: interval_minmax_multi_ops | 1186 | f | 1186 | interval_minmax_multi_ops
+row: interval_bloom_ops | 1186 | f | 1186 | interval_bloom_ops
+row: timetz_minmax_ops | 1266 | t | 1266 | timetz_minmax_ops
+row: timetz_minmax_multi_ops | 1266 | f | 1266 | timetz_minmax_multi_ops
+row: timetz_bloom_ops | 1266 | f | 1266 | timetz_bloom_ops
+row: bit_minmax_ops | 1560 | t | 1560 | bit_minmax_ops
+row: varbit_minmax_ops | 1562 | t | 1562 | varbit_minmax_ops
+row: numeric_minmax_ops | 1700 | t | 1700 | numeric_minmax_ops
+row: numeric_minmax_multi_ops | 1700 | f | 1700 | numeric_minmax_multi_ops
+row: numeric_bloom_ops | 1700 | f | 1700 | numeric_bloom_ops
+row: uuid_minmax_ops | 2950 | t | 2950 | uuid_minmax_ops
+row: uuid_minmax_multi_ops | 2950 | f | 2950 | uuid_minmax_multi_ops
+row: uuid_bloom_ops | 2950 | f | 2950 | uuid_bloom_ops
+row: range_inclusion_ops | 3831 | t | 3831 | range_inclusion_ops
+row: box_inclusion_ops | 603 | t | 603 | box_inclusion_ops
+tag: SELECT 59
+
+=== #4 (line 6)
+SELECT count(*), sum(a.amopopr::int8), sum(a.amopstrategy) FROM pg_amop a JOIN pg_opfamily f ON f.oid = a.amopfamily WHERE f.opfmethod = 3580 AND f.opfname NOT IN ('char_minmax_ops','char_bloom_ops','name_minmax_ops','name_bloom_ops','oid_minmax_ops','oid_minmax_multi_ops','oid_bloom_ops','tid_minmax_ops','tid_bloom_ops','tid_minmax_multi_ops','pg_lsn_minmax_ops','pg_lsn_minmax_multi_ops','pg_lsn_bloom_ops');
+--
+columns: count (int8 20) | sum (numeric 1700) | sum (int8 20)
+row: 377 | 572396 | 1332
+tag: SELECT 1
+
+=== #5 (line 7)
+SELECT count(*), sum(p.amprocnum) FROM pg_amproc p JOIN pg_opfamily f ON f.oid = p.amprocfamily WHERE f.opfmethod = 3580 AND f.opfname NOT IN ('char_minmax_ops','char_bloom_ops','name_minmax_ops','name_bloom_ops','oid_minmax_ops','oid_minmax_multi_ops','oid_bloom_ops','tid_minmax_ops','tid_bloom_ops','tid_minmax_multi_ops','pg_lsn_minmax_ops','pg_lsn_minmax_multi_ops','pg_lsn_bloom_ops');
+--
+columns: count (int8 20) | sum (int8 20)
+row: 314 | 1248
+tag: SELECT 1
+
+=== #6 (line 8)
+CREATE TABLE br_t (id int, i int, s text, ts timestamp, n numeric, u uuid, a inet, r int4range, b box, v varchar(20), c char(5));
+--
+tag: CREATE TABLE
+
+=== #7 (line 9)
+INSERT INTO br_t SELECT g, g % 97, 'w' || (g % 53), timestamp '2024-01-01' + g * interval '1 hour', (g % 41) * 1.5, ('00000000-0000-0000-0000-' || lpad((g % 29)::text, 12, '0'))::uuid, ('10.0.' || (g % 7) || '.' || (g % 250))::inet, int4range(g % 61, g % 61 + 1 + g % 5), box(point(g % 13, g % 11), point(g % 13 + 2, g % 11 + 2)), 'v' || (g % 31), 'c' || (g % 17) FROM generate_series(1, 400) g;
+--
+tag: INSERT 0 400
+
+=== #8 (line 10)
+INSERT INTO br_t (id) VALUES (401), (402);
+--
+tag: INSERT 0 2
+
+=== #9 (line 11)
+CREATE INDEX br_i ON br_t USING brin (i);
+--
+tag: CREATE INDEX
+
+=== #10 (line 12)
+CREATE INDEX br_multi ON br_t USING brin (s, ts timestamp_minmax_multi_ops, n numeric_bloom_ops) WITH (pages_per_range = 4, autosummarize = on);
+--
+tag: CREATE INDEX
+
+=== #11 (line 13)
+CREATE INDEX br_u ON br_t USING brin (u uuid_bloom_ops (false_positive_rate = 0.05, n_distinct_per_range = 100));
+--
+tag: CREATE INDEX
+
+=== #12 (line 14)
+CREATE INDEX br_a ON br_t USING brin (a);
+--
+tag: CREATE INDEX
+
+=== #13 (line 15)
+CREATE INDEX br_r ON br_t USING brin (r range_inclusion_ops);
+--
+tag: CREATE INDEX
+
+=== #14 (line 16)
+CREATE INDEX br_b ON br_t USING brin (b);
+--
+tag: CREATE INDEX
+
+=== #15 (line 17)
+CREATE INDEX br_vc ON br_t USING brin (v text_minmax_ops, c bpchar_minmax_ops);
+--
+tag: CREATE INDEX
+
+=== #16 (line 18)
+SELECT pg_get_indexdef(c.oid) FROM pg_class c JOIN pg_index x ON x.indexrelid = c.oid WHERE x.indrelid = 'br_t'::regclass ORDER BY c.relname;
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX br_a ON public.br_t USING brin (a)
+row: CREATE INDEX br_b ON public.br_t USING brin (b)
+row: CREATE INDEX br_i ON public.br_t USING brin (i)
+row: CREATE INDEX br_multi ON public.br_t USING brin (s, ts timestamp_minmax_multi_ops, n numeric_bloom_ops) WITH (pages_per_range='4', autosummarize='on')
+row: CREATE INDEX br_r ON public.br_t USING brin (r)
+row: CREATE INDEX br_u ON public.br_t USING brin (u uuid_bloom_ops (false_positive_rate='0.05', n_distinct_per_range='100'))
+row: CREATE INDEX br_vc ON public.br_t USING brin (v, c)
+tag: SELECT 7
+
+=== #17 (line 19)
+SELECT relname, reloptions FROM pg_class WHERE relname IN ('br_multi','br_u','br_v2') ORDER BY 1;
+--
+columns: relname (name 19) | reloptions (? 1009)
+row: br_multi | {pages_per_range=4,autosummarize=on}
+row: br_u | NULL
+tag: SELECT 2
+
+=== #18 (line 20)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #19 (line 21)
+SELECT count(*), sum(id) FROM br_t WHERE i = 5;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 995
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT count(*), sum(id) FROM br_t WHERE i < 3;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 14 | 2925
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT count(*), sum(id) FROM br_t WHERE i <= 3;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 19 | 3910
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT count(*), sum(id) FROM br_t WHERE i > 94;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1928
+tag: SELECT 1
+
+=== #23 (line 25)
+SELECT count(*), sum(id) FROM br_t WHERE i >= 94;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 12 | 2886
+tag: SELECT 1
+
+=== #24 (line 26)
+SELECT count(*), sum(id) FROM br_t WHERE i BETWEEN 10 AND 12;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 15 | 3075
+tag: SELECT 1
+
+=== #25 (line 27)
+SELECT count(*), sum(id) FROM br_t WHERE i IN (1, 50, 96, NULL);
+--
+columns: count (int8 20) | sum (int8 20)
+row: 13 | 2723
+tag: SELECT 1
+
+=== #26 (line 28)
+SELECT count(*), sum(id) FROM br_t WHERE i = NULL;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #27 (line 29)
+SELECT count(*), sum(id) FROM br_t WHERE 5 = i;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 995
+tag: SELECT 1
+
+=== #28 (line 30)
+SELECT count(*), sum(id) FROM br_t WHERE 90 < i;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 24 | 5736
+tag: SELECT 1
+
+=== #29 (line 31)
+SELECT count(*), sum(id) FROM br_t WHERE i = 5 AND s = 'w5';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 5
+tag: SELECT 1
+
+=== #30 (line 32)
+SELECT count(*), sum(id) FROM br_t WHERE i = 1000;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #31 (line 33)
+SELECT count(*), sum(id) FROM br_t WHERE s = 'w7';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1540
+tag: SELECT 1
+
+=== #32 (line 34)
+SELECT count(*), sum(id) FROM br_t WHERE s < 'w1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 7 | 1484
+tag: SELECT 1
+
+=== #33 (line 35)
+SELECT count(*), sum(id) FROM br_t WHERE s <= 'w1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 15 | 2976
+tag: SELECT 1
+
+=== #34 (line 36)
+SELECT count(*), sum(id) FROM br_t WHERE s > 'w8';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1556
+tag: SELECT 1
+
+=== #35 (line 37)
+SELECT count(*), sum(id) FROM br_t WHERE s >= 'w8';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 16 | 3104
+tag: SELECT 1
+
+=== #36 (line 38)
+SELECT count(*), sum(id) FROM br_t WHERE s IN ('w1','w2');
+--
+columns: count (int8 20) | sum (int8 20)
+row: 16 | 2992
+tag: SELECT 1
+
+=== #37 (line 39)
+SELECT count(*), sum(id) FROM br_t WHERE ts = '2024-01-02 00:00';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 24
+tag: SELECT 1
+
+=== #38 (line 40)
+SELECT count(*), sum(id) FROM br_t WHERE ts < '2024-01-01 05:00';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 4 | 10
+tag: SELECT 1
+
+=== #39 (line 41)
+SELECT count(*), sum(id) FROM br_t WHERE ts > '2024-01-17 00:00';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 16 | 6280
+tag: SELECT 1
+
+=== #40 (line 42)
+SELECT count(*), sum(id) FROM br_t WHERE ts BETWEEN '2024-01-05' AND '2024-01-06';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 25 | 2700
+tag: SELECT 1
+
+=== #41 (line 43)
+SELECT count(*), sum(id) FROM br_t WHERE ts >= '2024-01-17' AND ts <= '2024-01-17 03:00';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 4 | 1542
+tag: SELECT 1
+
+=== #42 (line 44)
+SELECT count(*), sum(id) FROM br_t WHERE n = 3;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 10 | 1865
+tag: SELECT 1
+
+=== #43 (line 45)
+SELECT count(*), sum(id) FROM br_t WHERE n = 3.0;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 10 | 1865
+tag: SELECT 1
+
+=== #44 (line 46)
+SELECT count(*), sum(id) FROM br_t WHERE n < 3;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 19 | 3700
+tag: SELECT 1
+
+=== #45 (line 47)
+SELECT count(*), sum(id) FROM br_t WHERE n > 55;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 36 | 7290
+tag: SELECT 1
+
+=== #46 (line 48)
+SELECT count(*), sum(id) FROM br_t WHERE u = '00000000-0000-0000-0000-000000000007';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 14 | 2737
+tag: SELECT 1
+
+=== #47 (line 49)
+SELECT count(*), sum(id) FROM br_t WHERE u IN ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002');
+--
+columns: count (int8 20) | sum (int8 20)
+row: 28 | 5320
+tag: SELECT 1
+
+=== #48 (line 50)
+SELECT count(*), sum(id) FROM br_t WHERE a = '10.0.1.8';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 8
+tag: SELECT 1
+
+=== #49 (line 51)
+SELECT count(*), sum(id) FROM br_t WHERE a < '10.0.0.20';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 798
+tag: SELECT 1
+
+=== #50 (line 52)
+SELECT count(*), sum(id) FROM br_t WHERE a > '10.0.6.200';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 7 | 1561
+tag: SELECT 1
+
+=== #51 (line 53)
+SELECT count(*), sum(id) FROM br_t WHERE a << '10.0.3.0/24';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 57 | 11343
+tag: SELECT 1
+
+=== #52 (line 54)
+SELECT count(*), sum(id) FROM br_t WHERE a <<= '10.0.3.0/24';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 57 | 11343
+tag: SELECT 1
+
+=== #53 (line 55)
+SELECT count(*), sum(id) FROM br_t WHERE a >> '10.0.3.10';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 0 | NULL
+tag: SELECT 1
+
+=== #54 (line 56)
+SELECT count(*), sum(id) FROM br_t WHERE a >>= '10.0.3.10';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 10
+tag: SELECT 1
+
+=== #55 (line 57)
+SELECT count(*), sum(id) FROM br_t WHERE a && '10.0.2.0/24';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 57 | 11286
+tag: SELECT 1
+
+=== #56 (line 58)
+SELECT count(*), sum(id) FROM br_t WHERE r = '[3,5)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 1 | 186
+tag: SELECT 1
+
+=== #57 (line 59)
+SELECT count(*), sum(id) FROM br_t WHERE r && '[10,12)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 28 | 5383
+tag: SELECT 1
+
+=== #58 (line 60)
+SELECT count(*), sum(id) FROM br_t WHERE r @> '[10,11)'::int4range;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 21 | 4025
+tag: SELECT 1
+
+=== #59 (line 61)
+SELECT count(*), sum(id) FROM br_t WHERE r @> 10;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 21 | 4025
+tag: SELECT 1
+
+=== #60 (line 62)
+SELECT count(*), sum(id) FROM br_t WHERE r <@ '[10,20)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 56 | 11011
+tag: SELECT 1
+
+=== #61 (line 63)
+SELECT count(*), sum(id) FROM br_t WHERE r << '[5,9)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 20 | 3871
+tag: SELECT 1
+
+=== #62 (line 64)
+SELECT count(*), sum(id) FROM br_t WHERE r >> '[55,58)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 18 | 3807
+tag: SELECT 1
+
+=== #63 (line 65)
+SELECT count(*), sum(id) FROM br_t WHERE r &< '[5,9)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 48 | 9119
+tag: SELECT 1
+
+=== #64 (line 66)
+SELECT count(*), sum(id) FROM br_t WHERE r &> '[55,58)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 36 | 7560
+tag: SELECT 1
+
+=== #65 (line 67)
+SELECT count(*), sum(id) FROM br_t WHERE r -|- '[5,9)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 14 | 2641
+tag: SELECT 1
+
+=== #66 (line 68)
+SELECT count(*), sum(id) FROM br_t WHERE '[10,12)'::int4range && r;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 28 | 5383
+tag: SELECT 1
+
+=== #67 (line 69)
+SELECT count(*), sum(id) FROM br_t WHERE r < '[2,3)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 13 | 2569
+tag: SELECT 1
+
+=== #68 (line 70)
+SELECT count(*), sum(id) FROM br_t WHERE r >= '[60,61)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 6 | 1275
+tag: SELECT 1
+
+=== #69 (line 71)
+SELECT count(*), sum(id) FROM br_t WHERE b && box '((0,0),(1,1))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 11 | 2151
+tag: SELECT 1
+
+=== #70 (line 72)
+SELECT count(*), sum(id) FROM br_t WHERE b @> box '((1,1),(2,2))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 11 | 2151
+tag: SELECT 1
+
+=== #71 (line 73)
+SELECT count(*), sum(id) FROM br_t WHERE b <@ box '((0,0),(4,4))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 25 | 4757
+tag: SELECT 1
+
+=== #72 (line 74)
+SELECT count(*), sum(id) FROM br_t WHERE b << box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 92 | 18228
+tag: SELECT 1
+
+=== #73 (line 75)
+SELECT count(*), sum(id) FROM br_t WHERE b >> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37234
+tag: SELECT 1
+
+=== #74 (line 76)
+SELECT count(*), sum(id) FROM br_t WHERE b &< box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 154 | 30535
+tag: SELECT 1
+
+=== #75 (line 77)
+SELECT count(*), sum(id) FROM br_t WHERE b &> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 246 | 49665
+tag: SELECT 1
+
+=== #76 (line 78)
+SELECT count(*), sum(id) FROM br_t WHERE b <<| box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 110 | 22089
+tag: SELECT 1
+
+=== #77 (line 79)
+SELECT count(*), sum(id) FROM br_t WHERE b |>> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 144 | 28944
+tag: SELECT 1
+
+=== #78 (line 80)
+SELECT count(*), sum(id) FROM br_t WHERE b &<| box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 184 | 37000
+tag: SELECT 1
+
+=== #79 (line 81)
+SELECT count(*), sum(id) FROM br_t WHERE b |&> box '((5,5),(6,6))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 216 | 43200
+tag: SELECT 1
+
+=== #80 (line 82)
+SELECT count(*), sum(id) FROM br_t WHERE b ~= box '((0,0),(2,2))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 2 | 429
+tag: SELECT 1
+
+=== #81 (line 83)
+SELECT count(*), sum(id) FROM br_t WHERE b @> point '(1,1)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 11 | 2151
+tag: SELECT 1
+
+=== #82 (line 84)
+SELECT count(*), sum(id) FROM br_t WHERE v = 'v3';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 13 | 2457
+tag: SELECT 1
+
+=== #83 (line 85)
+SELECT count(*), sum(id) FROM br_t WHERE v > 'v7';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 26 | 5057
+tag: SELECT 1
+
+=== #84 (line 86)
+SELECT count(*), sum(id) FROM br_t WHERE c = 'c3';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 24 | 4764
+tag: SELECT 1
+
+=== #85 (line 87)
+SELECT count(*), sum(id) FROM br_t WHERE c < 'c1';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 23 | 4692
+tag: SELECT 1
+
+=== #86 (line 88)
+SELECT count(*), sum(id) FROM br_t WHERE i IS NULL;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 2 | 803
+tag: SELECT 1
+
+=== #87 (line 89)
+SELECT count(*), sum(id) FROM br_t WHERE i IS NOT NULL AND i < 2;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 9 | 1945
+tag: SELECT 1
+
+=== #88 (line 90)
+SELECT count(*), sum(id) FROM br_t WHERE i <> 5 AND i < 8;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 34 | 6905
+tag: SELECT 1
+
+=== #89 (line 91)
+SELECT count(*), sum(id) FROM br_t WHERE i = 5 OR i = 7;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 10 | 2000
+tag: SELECT 1
+
+=== #90 (line 92)
+EXPLAIN (COSTS OFF) SELECT * FROM br_t WHERE i = 5;
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on br_t
+row: "  Recheck Cond: (i = 5)"
+row: "  ->  Bitmap Index Scan on br_i"
+row: "        Index Cond: (i = 5)"
+tag: EXPLAIN
+
+=== #91 (line 93)
+EXPLAIN (COSTS OFF) SELECT * FROM br_t WHERE i > 94 AND i < 96;
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on br_t
+row: "  Recheck Cond: ((i > 94) AND (i < 96))"
+row: "  ->  Bitmap Index Scan on br_i"
+row: "        Index Cond: ((i > 94) AND (i < 96))"
+tag: EXPLAIN
+
+=== #92 (line 94)
+EXPLAIN (COSTS OFF) SELECT * FROM br_t WHERE s = 'w7';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on br_t
+row: "  Recheck Cond: (s = 'w7'::text)"
+row: "  ->  Bitmap Index Scan on br_multi"
+row: "        Index Cond: (s = 'w7'::text)"
+tag: EXPLAIN
+
+=== #93 (line 95)
+EXPLAIN (COSTS OFF) SELECT * FROM br_t WHERE u = '00000000-0000-0000-0000-000000000007';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on br_t
+row: "  Recheck Cond: (u = '00000000-0000-0000-0000-000000000007'::uuid)"
+row: "  ->  Bitmap Index Scan on br_u"
+row: "        Index Cond: (u = '00000000-0000-0000-0000-000000000007'::uuid)"
+tag: EXPLAIN
+
+=== #94 (line 96)
+EXPLAIN (COSTS OFF) SELECT * FROM br_t WHERE r && '[10,12)'::int4range;
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on br_t
+row: "  Recheck Cond: (r && '[10,12)'::int4range)"
+row: "  ->  Bitmap Index Scan on br_r"
+row: "        Index Cond: (r && '[10,12)'::int4range)"
+tag: EXPLAIN
+
+=== #95 (line 97)
+CREATE INDEX br_v2 ON br_t USING brin (i int4_minmax_multi_ops (values_per_range = 16), s text_bloom_ops);
+--
+tag: CREATE INDEX
+
+=== #96 (line 98)
+SELECT pg_get_indexdef('br_v2'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX br_v2 ON public.br_t USING brin (i int4_minmax_multi_ops (values_per_range='16'), s text_bloom_ops)
+tag: SELECT 1
+
+=== #97 (line 99)
+UPDATE br_t SET i = 500, s = 'zz', r = '[900,901)' WHERE id % 50 = 0;
+--
+tag: UPDATE 8
+
+=== #98 (line 100)
+UPDATE br_t SET i = NULL, b = NULL WHERE id % 71 = 0;
+--
+tag: UPDATE 5
+
+=== #99 (line 101)
+DELETE FROM br_t WHERE id % 13 = 0;
+--
+tag: DELETE 30
+
+=== #100 (line 102)
+SELECT count(*), sum(id) FROM br_t WHERE i = 500;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #101 (line 103)
+SELECT count(*), sum(id) FROM br_t WHERE i = 5;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 5 | 995
+tag: SELECT 1
+
+=== #102 (line 104)
+SELECT count(*), sum(id) FROM br_t WHERE s = 'zz';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #103 (line 105)
+SELECT count(*), sum(id) FROM br_t WHERE r && '[900,901)';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #104 (line 106)
+SELECT count(*), sum(id) FROM br_t WHERE b && box '((0,0),(1,1))';
+--
+columns: count (int8 20) | sum (int8 20)
+row: 6 | 1059
+tag: SELECT 1
+
+=== #105 (line 107)
+SELECT brin_summarize_new_values('br_i'), brin_summarize_range('br_i', 0), brin_summarize_range('br_i', 4294967294);
+--
+columns: brin_summarize_new_values (int4 23) | brin_summarize_range (int4 23) | brin_summarize_range (int4 23)
+row: 0 | 0 | 0
+tag: SELECT 1
+
+=== #106 (line 108)
+SELECT brin_desummarize_range('br_i', 0);
+--
+columns: brin_desummarize_range (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #107 (line 109)
+SELECT brin_summarize_new_values(NULL), brin_summarize_range('br_i', NULL);
+--
+columns: brin_summarize_new_values (int4 23) | brin_summarize_range (int4 23)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #108 (line 110)
+SELECT brin_summarize_range('br_i', -1);
+--
+ERROR 22003 block number out of range: -1
+
+=== #109 (line 111)
+SELECT brin_desummarize_range('br_i', 4294967295);
+--
+ERROR 22003 block number out of range: 4294967295
+
+=== #110 (line 112)
+SELECT brin_desummarize_range('br_i', -1);
+--
+ERROR 22003 block number out of range: -1
+
+=== #111 (line 113)
+SELECT brin_summarize_new_values('br_t');
+--
+ERROR 42809 "br_t" is not an index
+
+=== #112 (line 114)
+SELECT brin_summarize_new_values('br_nothing');
+--
+ERROR 42P01 relation "br_nothing" does not exist [position 34]
+
+=== #113 (line 115)
+REINDEX INDEX br_i;
+--
+tag: REINDEX
+
+=== #114 (line 116)
+REINDEX TABLE br_t;
+--
+tag: REINDEX
+
+=== #115 (line 117)
+SELECT count(*), sum(id) FROM br_t WHERE i = 500;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #116 (line 118)
+CREATE INDEX br_btree ON br_t (id);
+--
+tag: CREATE INDEX
+
+=== #117 (line 119)
+SELECT brin_summarize_new_values('br_btree');
+--
+ERROR 42809 "br_btree" is not a BRIN index
+
+=== #118 (line 120)
+SELECT brin_summarize_range('br_btree', 0);
+--
+ERROR 42809 "br_btree" is not a BRIN index
+
+=== #119 (line 121)
+SELECT brin_desummarize_range('br_btree', 0);
+--
+ERROR 42809 "br_btree" is not a BRIN index
+
+=== #120 (line 122)
+CREATE ROLE br_other;
+--
+tag: CREATE ROLE
+
+=== #121 (line 123)
+GRANT ALL ON br_t TO br_other;
+--
+tag: GRANT
+
+=== #122 (line 124)
+SET ROLE br_other;
+--
+tag: SET
+
+=== #123 (line 125)
+SELECT brin_summarize_new_values('br_i');
+--
+ERROR 42501 must be owner of index br_i
+
+=== #124 (line 126)
+SELECT brin_summarize_range('br_i', 0);
+--
+ERROR 42501 must be owner of index br_i
+
+=== #125 (line 127)
+SELECT brin_desummarize_range('br_i', 0);
+--
+ERROR 42501 must be owner of index br_i
+
+=== #126 (line 128)
+SELECT brin_summarize_range('br_i', -1);
+--
+ERROR 22003 block number out of range: -1
+
+=== #127 (line 129)
+SELECT brin_summarize_new_values('br_btree');
+--
+ERROR 42809 "br_btree" is not a BRIN index
+
+=== #128 (line 130)
+RESET ROLE;
+--
+tag: RESET
+
+=== #129 (line 131)
+REVOKE ALL ON br_t FROM br_other;
+--
+tag: REVOKE
+
+=== #130 (line 132)
+DROP ROLE br_other;
+--
+tag: DROP ROLE
+
+=== #131 (line 133)
+CREATE TABLE br_like (LIKE br_t INCLUDING INDEXES);
+--
+tag: CREATE TABLE
+
+=== #132 (line 134)
+SELECT indexdef FROM pg_indexes WHERE tablename = 'br_like' ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX br_like_a_idx ON public.br_like USING brin (a)
+row: CREATE INDEX br_like_b_idx ON public.br_like USING brin (b)
+row: CREATE INDEX br_like_i_idx ON public.br_like USING brin (i)
+row: CREATE INDEX br_like_i_s_idx ON public.br_like USING brin (i int4_minmax_multi_ops (values_per_range='16'), s text_bloom_ops)
+row: CREATE INDEX br_like_id_idx ON public.br_like USING btree (id)
+row: CREATE INDEX br_like_r_idx ON public.br_like USING brin (r)
+row: CREATE INDEX br_like_s_ts_n_idx ON public.br_like USING brin (s, ts timestamp_minmax_multi_ops, n numeric_bloom_ops) WITH (pages_per_range='4', autosummarize='on')
+row: CREATE INDEX br_like_u_idx ON public.br_like USING brin (u uuid_bloom_ops (false_positive_rate='0.05', n_distinct_per_range='100'))
+row: CREATE INDEX br_like_v_c_idx ON public.br_like USING brin (v, c)
+tag: SELECT 9
+
+=== #133 (line 135)
+CREATE INDEX br_bad ON br_t USING brin (i) WITH (pages_per_range = 0);
+--
+ERROR 22023 value 0 out of bounds for option "pages_per_range"
+
+=== #134 (line 136)
+CREATE INDEX br_bad ON br_t USING brin (i) WITH (pages_per_range = 'x');
+--
+ERROR 22023 invalid value for integer option "pages_per_range": x
+
+=== #135 (line 137)
+CREATE INDEX br_bad ON br_t USING brin (i) WITH (autosummarize = 'x');
+--
+ERROR 22023 invalid value for boolean option "autosummarize": x
+
+=== #136 (line 138)
+CREATE INDEX br_bad ON br_t USING brin (i) WITH (fillfactor = 50);
+--
+ERROR 22023 unrecognized parameter "fillfactor"
+
+=== #137 (line 139)
+CREATE UNIQUE INDEX br_bad ON br_t USING brin (i);
+--
+ERROR 0A000 access method "brin" does not support unique indexes
+
+=== #138 (line 140)
+CREATE INDEX br_bad ON br_t USING brin (i DESC);
+--
+ERROR 0A000 access method "brin" does not support ASC/DESC options
+
+=== #139 (line 141)
+CREATE INDEX br_bad ON br_t USING brin (i NULLS FIRST);
+--
+ERROR 0A000 access method "brin" does not support NULLS FIRST/LAST options
+
+=== #140 (line 142)
+CREATE INDEX br_bad ON br_t USING brin (i) INCLUDE (s);
+--
+ERROR 0A000 access method "brin" does not support included columns
+
+=== #141 (line 143)
+CREATE INDEX br_bad ON br_t USING brin (b box_minmax_ops);
+--
+ERROR 42704 operator class "box_minmax_ops" does not exist for access method "brin"
+
+=== #142 (line 144)
+CREATE INDEX br_bad ON br_t USING brin ((point(i, i)));
+--
+ERROR 42704 data type point has no default operator class for access method "brin"
+
+=== #143 (line 145)
+CREATE INDEX br_bad ON br_t USING brin (i text_minmax_ops);
+--
+ERROR 42804 operator class "text_minmax_ops" does not accept data type integer
+
+=== #144 (line 146)
+CREATE TABLE br_x (i int, EXCLUDE USING brin (i WITH =));
+--
+ERROR 0A000 access method "brin" does not support exclusion constraints
+
+=== #145 (line 147)
+CREATE INDEX br_bad ON br_t USING brin (i int4_bloom_ops (false_positive_rate = 0.5));
+--
+ERROR 22023 value 0.5 out of bounds for option "false_positive_rate"
+
+=== #146 (line 148)
+CREATE INDEX br_bad ON br_t USING brin (i int4_bloom_ops (n_distinct_per_range = -2));
+--
+ERROR 22023 value -2 out of bounds for option "n_distinct_per_range"
+
+=== #147 (line 149)
+CREATE INDEX br_bad ON br_t USING brin (i int4_minmax_multi_ops (values_per_range = 4));
+--
+ERROR 22023 value 4 out of bounds for option "values_per_range"
+
+=== #148 (line 150)
+CREATE INDEX br_bad ON br_t USING brin (i int4_minmax_multi_ops (foo = 4));
+--
+ERROR 22023 unrecognized parameter "foo"
+
+=== #149 (line 151)
+CREATE INDEX br_bad ON br_t USING brin (i int4_minmax_ops (values_per_range = 4));
+--
+ERROR 22023 operator class int4_minmax_ops has no options
+
+=== #150 (line 152)
+CLUSTER br_t USING br_i;
+--
+ERROR 0A000 cannot cluster on index "br_i" because access method does not support clustering
+
+=== #151 (line 153)
+CREATE TABLE br_p (id int, i int) PARTITION BY RANGE (id);
+--
+tag: CREATE TABLE
+
+=== #152 (line 154)
+CREATE TABLE br_p1 PARTITION OF br_p FOR VALUES FROM (0) TO (100);
+--
+tag: CREATE TABLE
+
+=== #153 (line 155)
+CREATE INDEX br_p_i ON br_p USING brin (i);
+--
+tag: CREATE INDEX
+
+=== #154 (line 156)
+CREATE TABLE br_p2 PARTITION OF br_p FOR VALUES FROM (100) TO (200);
+--
+tag: CREATE TABLE
+
+=== #155 (line 157)
+INSERT INTO br_p SELECT g, g % 9 FROM generate_series(0, 199) g;
+--
+tag: INSERT 0 200
+
+=== #156 (line 158)
+SELECT indexdef FROM pg_indexes WHERE tablename IN ('br_p','br_p1','br_p2') ORDER BY indexname;
+--
+columns: indexdef (text 25)
+row: CREATE INDEX br_p1_i_idx ON public.br_p1 USING brin (i)
+row: CREATE INDEX br_p2_i_idx ON public.br_p2 USING brin (i)
+row: CREATE INDEX br_p_i ON ONLY public.br_p USING brin (i)
+tag: SELECT 3
+
+=== #157 (line 159)
+SELECT count(*), sum(id) FROM br_p WHERE i = 4;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 22 | 2167
+tag: SELECT 1
+
+=== #158 (line 160)
+ALTER TABLE br_t ALTER COLUMN i TYPE bigint;
+--
+ERROR 42804 operator class "int4_minmax_multi_ops" does not accept data type bigint
+
+=== #159 (line 161)
+SELECT count(*), sum(id) FROM br_t WHERE i = 500;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 8 | 1800
+tag: SELECT 1
+
+=== #160 (line 163)
+-- setup
+DROP TABLE br_t, br_p, br_like;
+--
+(setup: output not checked)

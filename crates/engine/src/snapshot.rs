@@ -28,14 +28,14 @@ impl Engine {
             let mut writer = self.store()?.begin_as(early)?;
             let old = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             if !old.read_view() { return Err(no_transaction()); }
-            let mut marks: Vec<_> = self.savepoints.iter().map(|(_,m,_,_)|*m).collect();
+            let mut marks: Vec<_> = self.savepoints.iter().map(|(_,m,_,_,_)|*m).collect();
             if let Err(e) = old.replay(&mut writer,&mut marks) {
                 writer.abort()?;
                 return Err(e);
             }
             writer.temp = std::mem::take(&mut old.temp);
             writer.attach_ssi(old.ssi_session());
-            for ((_,mark,_,_),physical) in self.savepoints.iter_mut().zip(marks) { *mark = physical; }
+            for ((_,mark,_,_,_),physical) in self.savepoints.iter_mut().zip(marks) { *mark = physical; }
             *old = writer;
         }
         Ok(())
@@ -107,6 +107,7 @@ impl Engine {
         self.mount(&local);
         self.temporary = local;
         self.restore_counters();
+        self.current();
         self.stale = false;
         self.changed_catalog = false;
     }
@@ -118,16 +119,24 @@ impl Engine {
 const EFFECTS: &[&str] = &["insert","update","delete","merge","truncate","create","drop","alter",
     "grant","revoke","comment","refresh","lock","share","vacuum","analyze","reindex","cluster",
     "execute","call","do","copy","notify","listen","unlisten","nextval","setval","pg_switch_wal","pg_create_restore_point","pg_promote",
-    "pg_create_physical_replication_slot","pg_drop_replication_slot"];
+    "pg_create_physical_replication_slot","pg_drop_replication_slot",
+    "lo_creat","lo_create","lo_from_bytea","lo_import","lo_put","lo_truncate","lo_truncate64","lo_unlink","lowrite"];
 
 /// Effectful built-in calls that a stored domain expression could make.
 const CALLS: &[&str] = &["nextval","setval","pg_switch_wal","pg_create_restore_point","pg_promote","pg_create_physical_replication_slot",
-    "pg_drop_replication_slot"];
+    "pg_drop_replication_slot",
+    "lo_creat","lo_create","lo_from_bytea","lo_import","lo_put","lo_truncate","lo_truncate64","lo_unlink","lowrite"];
 
 fn words(text: &str) -> Option<BTreeSet<String>> {
+    use sql::lexer::TokenKind;
     let tokens = sql::lexer::tokenize(text).ok()?;
-    Some(tokens.into_iter().filter_map(|t| match t.kind {
-        sql::lexer::TokenKind::Word { text, .. } => Some(text),
+    let is = |n: usize, word: &str| matches!(tokens.get(n).map(|t| &t.kind), Some(TokenKind::Word { text, .. }) if text == word);
+    // EXPLAIN's option ANALYZE is not the statement; what it explains counts.
+    let options = if !is(0,"explain") { 0 }
+        else if is(1,"analyze") || is(1,"analyse") { 2 }
+        else { tokens.iter().position(|t| matches!(t.kind,TokenKind::RParen)).unwrap_or(0) };
+    Some(tokens.into_iter().enumerate().filter_map(|(n,t)| match t.kind {
+        TokenKind::Word { text, .. } if n >= options || !matches!(text.as_str(),"analyze" | "analyse") => Some(text),
         _ => None,
     }).collect())
 }
@@ -142,19 +151,33 @@ fn unqualified(name: &str) -> String { name.rsplit('.').next().unwrap_or(name).t
 /// effectful policy taints every statement.
 pub struct Effects {
     names: BTreeSet<String>,
+    /// Tables whose defaults, checks, generated columns or index keys can
+    /// reach a write: reading them is safe, but writing rows is not.
+    written: BTreeSet<String>,
     global: bool,
     cache: std::sync::Mutex<BTreeMap<String,bool>>,
 }
 
 impl Schema {
+    /// The names of the user functions that a stored expression calls.
+    fn called(&self, e: &sql::Expr) -> Vec<String> {
+        literals::calls(e).iter().filter_map(|id| self.0.objects.functions.get(id)).map(|f| unqualified(&f.name)).collect()
+    }
+
     /// Overloads share a name, so one effectful overload taints them all.
     /// Unknown or untokenizable text counts as effectful.
     pub fn effects(&self) -> Effects {
         let db = &self.0;
         let mut nodes: Vec<(String,BTreeSet<String>,bool)> = Vec::new();
-        for f in db.objects.functions.values() {
+        for (oid,f) in db.objects.functions.iter() {
             let mut all = BTreeSet::new();
             let mut direct = false;
+            // An aggregate does what its support functions do.
+            if let Some(a) = db.objects.aggregates.get(oid) {
+                all.extend(a.support.iter().filter_map(|id| db.objects.functions.get(id)).map(|f| unqualified(&f.name)));
+                nodes.push((unqualified(&f.name),all,direct));
+                continue;
+            }
             for text in std::iter::once(&f.body).chain(f.args.iter().map(|a| &a.default)) {
                 match words(text) {
                     Some(w) => all.extend(w),
@@ -173,6 +196,7 @@ impl Schema {
                     let text = format!("{:?}",e);
                     all.extend(text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
                         .filter(|w| !w.is_empty()).map(str::to_string));
+                    all.extend(self.called(e));
                 }
                 let direct = all.iter().any(|w| CALLS.contains(&w.as_str()));
                 nodes.push((unqualified(&t.name),all,direct));
@@ -201,11 +225,22 @@ impl Schema {
             }
             if !grew { break; }
         }
-        let global = db.objects.security.policies.values().any(|p| match words(&p.using) {
-            Some(w) => w.iter().any(|x| effect_word(x) || names.contains(x)),
+        // Policies name their functions by pins.
+        let policy = |c: &policies::Clause| match words(&c.src) {
+            Some(w) => c.calls.iter().filter_map(|id| db.objects.functions.get(id)).any(|f| names.contains(&unqualified(&f.name))) || w.iter().any(|x| effect_word(x) || names.contains(x) || names.contains(&db.called_name(x))),
             None => true,
-        });
-        Effects { names, global, cache: std::sync::Mutex::new(BTreeMap::new()) }
+        };
+        // An operator or a cast runs its function without naming it, so an
+        // effectful one taints every statement.
+        let run = db.objects.operators.values().map(|o| o.function).chain(db.objects.casts.values().map(|c| c.function));
+        let hidden = run.filter_map(|id| db.objects.functions.get(&id)).any(|f| names.contains(&unqualified(&f.name)));
+        let global = hidden || db.objects.security.policies.values().any(|p| p.clauses().into_iter().any(policy));
+        let mut written = BTreeSet::new();
+        for t in db.tables.values() {
+            let domains = t.columns.iter().filter_map(|c| db.objects.types.get(&c.domain)).any(|d| names.contains(&unqualified(&d.name)));
+            if domains || t.expressions().any(|e| self.called(e).iter().any(|f| names.contains(f))) { written.insert(unqualified(&t.name)); }
+        }
+        Effects { names, written, global, cache: std::sync::Mutex::new(BTreeMap::new()) }
     }
 }
 
@@ -217,7 +252,7 @@ impl Effects {
     /// DO (a DO statement is not a data statement and never gets here).
     pub fn private_safe(&self,source:&str) -> bool {
         !self.global && words(source).map_or(false, |w| !w.is_empty() && !w.iter().any(|x|
-            self.names.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"share"|"lock"|"nextval"|"setval"|"do"))))
+            self.names.contains(x) || self.written.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"merge"|"copy"|"share"|"lock"|"nextval"|"setval"|"do"))))
     }
 
     /// Decide before evaluating anything whether a statement can run on a

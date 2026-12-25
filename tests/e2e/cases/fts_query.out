@@ -1,0 +1,276 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w18_fts CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+CREATE SCHEMA w18_fts;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+SET search_path = w18_fts;
+--
+tag: SET
+
+=== #4 (line 7)
+SELECT to_tsquery('english', '(the | a) <-> cat <-> of <-> (dog & the)');
+--
+columns: to_tsquery (? 3615)
+row: 'cat' <2> 'dog'
+tag: SELECT 1
+
+=== #5 (line 8)
+SELECT to_tsquery('english', 'foo-bar:A & ''two words'' & x:*');
+--
+columns: to_tsquery (? 3615)
+row: 'foo-bar':A <-> 'foo':A <-> 'bar':A & 'two' <-> 'word' & 'x':*
+tag: SELECT 1
+
+=== #6 (line 9)
+SELECT to_tsquery('english', 'fat & (the | !rats:AB) & !a'), to_tsquery('simple', 'The <-> Rats'), to_tsquery('Cats & !dogs');
+--
+columns: to_tsquery (? 3615) | to_tsquery (? 3615) | to_tsquery (? 3615)
+row: 'fat' & !'rat':AB | 'the' <-> 'rats' | 'cat' & !'dog'
+tag: SELECT 1
+
+=== #7 (line 10)
+SELECT to_tsquery('english', 'the');
+--
+notice: NOTICE 00000 text-search query contains only stop words or doesn't contain lexemes, ignored
+columns: to_tsquery (? 3615)
+row: ""
+tag: SELECT 1
+
+=== #8 (line 11)
+SELECT to_tsquery('');
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: ""
+columns: to_tsquery (? 3615)
+row: ""
+tag: SELECT 1
+
+=== #9 (line 12)
+SELECT to_tsquery('a b');
+--
+ERROR 42601 syntax error in tsquery: "a b"
+
+=== #10 (line 13)
+SELECT plainto_tsquery('english', 'The Fat & Rats'), phraseto_tsquery('english', 'The Fat and the Rats'), plainto_tsquery(''), phraseto_tsquery('simple', 'a-b c');
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: ""
+columns: plainto_tsquery (? 3615) | phraseto_tsquery (? 3615) | plainto_tsquery (? 3615) | phraseto_tsquery (? 3615)
+row: 'fat' & 'rat' | 'fat' <3> 'rat' | "" | 'a-b' <-> 'a' <-> 'b' <-> 'c'
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT websearch_to_tsquery('english', '"fat rat" or cat -dog the -"big cheese"');
+--
+columns: websearch_to_tsquery (? 3615)
+row: "'fat' <-> 'rat' | 'cat' & !'dog' & !( 'big' <-> 'chees' )"
+tag: SELECT 1
+
+=== #12 (line 15)
+SELECT websearch_to_tsquery('english', 'a & b | c <-> d :* (e) OR or "or" - - x');
+--
+columns: websearch_to_tsquery (? 3615)
+row: "'b' & 'c' & 'd' & 'e' | !!'x'"
+tag: SELECT 1
+
+=== #13 (line 16)
+SELECT websearch_to_tsquery('simple', 'cat or'), websearch_to_tsquery('simple', 'or cat'), websearch_to_tsquery('simple', 'cat or or dog'), websearch_to_tsquery('simple', 'cat "or" dog'), websearch_to_tsquery('simple', 'cat OR, dog');
+--
+columns: websearch_to_tsquery (? 3615) | websearch_to_tsquery (? 3615) | websearch_to_tsquery (? 3615) | websearch_to_tsquery (? 3615) | websearch_to_tsquery (? 3615)
+row: 'cat' & 'or' | 'or' & 'cat' | "'cat' | 'or' & 'dog'" | 'cat' & 'or' & 'dog' | "'cat' | 'dog'"
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT websearch_to_tsquery('simple', '"a b" c -d "e'), websearch_to_tsquery('simple', 'x-"y z"'), websearch_to_tsquery('simple', '(a) | b! <c>'), websearch_to_tsquery('simple', '"a -b or c" d'), websearch_to_tsquery('simple', '- or -'), websearch_to_tsquery('simple', $$it's "x""y"$$);
+--
+columns: websearch_to_tsquery (? 3615) | websearch_to_tsquery (? 3615) | websearch_to_tsquery (? 3615) | websearch_to_tsquery (? 3615) | websearch_to_tsquery (? 3615) | websearch_to_tsquery (? 3615)
+row: 'a' <-> 'b' & 'c' & !'d' & 'e' | 'x' & 'y' <-> 'z' | 'a' & 'b' & 'c' | 'a' <-> 'b' <-> 'or' <-> 'c' & 'd' | !'or' | 'it' <-> 's' & 'x' & 'y'
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT 'a:1 b:2'::tsvector @@ 'a<->b', 'a b'::tsvector @@ to_tsquery('a'), to_tsquery('cat') @@ to_tsvector('cat'), 'a'::tsvector @@ 'a', 'a'::tsquery @@ 'a'::tsvector;
+--
+notice: NOTICE 00000 text-search query contains only stop words or doesn't contain lexemes, ignored
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | t | t
+tag: SELECT 1
+
+=== #16 (line 19)
+SELECT 'a fat cats' @@ to_tsquery('english', 'cat'), 'a fat cats' @@ 'cats', 'a b c' @@ 'a & b'::tsquery, NULL::tsvector @@ 'a';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f | NULL
+tag: SELECT 1
+
+=== #17 (line 20)
+SELECT strip('a:1 b:2') @@ 'a<->b', strip('a:1 b:2') @@ '!(a<->b)', strip('a:1 b:2') @@ '(a<->b)|c', 'a b'::tsvector @@ 'a:A', 'a b'::tsvector @@ 'a:A <-> b', 'a b'::tsvector @@ '!a:A', ''::tsvector @@ '!a';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | f | t | f | f | t
+tag: SELECT 1
+
+=== #18 (line 21)
+SELECT v, q, v::tsvector @@ q::tsquery FROM (VALUES ('a:1 b:2 c:3', 'a <-> b <-> c'), ('a:1 b:3', 'a <2> b'), ('a:1 b:3', 'a <-> !b'), ('a:1 b:2', '!b <-> b'), ('a:1A b:2', 'a:A <-> b:D'), ('abc:1 abd:2', 'ab:* <-> abd'), ('a:1 b:2 a:3', '(a <-> b) <-> a'), ('a:1 b:2 c:5', 'a <-> (b | c)'), ('a:2 b:1', 'a <0> b'), ('a:1 b:1', 'a <0> b'), ('x:1 y:4', '!a <-> y'), ('x:1 y:4', 'x <3> (y & !z)'), ('a:1,5 b:6 c:7', '(a | z) <-> b <-> c')) t(v, q);
+--
+columns: v (text 25) | q (text 25) | ?column? (bool 16)
+row: a:1 b:2 c:3 | a <-> b <-> c | t
+row: a:1 b:3 | a <2> b | t
+row: a:1 b:3 | a <-> !b | t
+row: a:1 b:2 | !b <-> b | t
+row: a:1A b:2 | a:A <-> b:D | t
+row: abc:1 abd:2 | ab:* <-> abd | t
+row: a:1 b:2 a:3 | "(a <-> b) <-> a" | t
+row: a:1 b:2 c:5 | "a <-> (b | c)" | t
+row: a:2 b:1 | a <0> b | f
+row: a:1 b:1 | a <0> b | t
+row: x:1 y:4 | !a <-> y | t
+row: x:1 y:4 | x <3> (y & !z) | t
+row: a:1,5 b:6 c:7 | "(a | z) <-> b <-> c" | t
+tag: SELECT 13
+
+=== #19 (line 22)
+SELECT 'a'::tsvector || 'b', 'a:1 b:2'::tsvector || 'a:1 c:2', 'a & b'::tsquery || 'd', 'a|b'::tsquery && 'c', !!'a&b'::tsquery, 'a|b'::tsquery <-> 'c <-> d', tsquery_phrase('a', 'b', 3), tsquery_phrase('a', 'b');
+--
+columns: ?column? (? 3614) | ?column? (? 3614) | ?column? (? 3615) | ?column? (? 3615) | ?column? (? 3615) | ?column? (? 3615) | tsquery_phrase (? 3615) | tsquery_phrase (? 3615)
+row: 'a' 'b' | 'a':1,3 'b':2 'c':4 | "'a' & 'b' | 'd'" | "( 'a' | 'b' ) & 'c'" | !( 'a' & 'b' ) | "( 'a' | 'b' ) <-> ( 'c' <-> 'd' )" | 'a' <3> 'b' | 'a' <-> 'b'
+tag: SELECT 1
+
+=== #20 (line 23)
+SELECT 'a'::tsquery && '', ''::tsquery || 'b', !!''::tsquery;
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 24]
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 28]
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 50]
+columns: ?column? (? 3615) | ?column? (? 3615) | ?column? (? 3615)
+row: 'a' | 'b' | ""
+tag: SELECT 1
+
+=== #21 (line 24)
+SELECT 'a & b'::tsquery @> 'a', 'a'::tsquery <@ 'a|b', 'a'::tsquery @> 'b';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT setweight('a:1 b:2,3'::tsvector, 'A'), setweight('a:1 b:2,3'::tsvector, 'b', '{b}'), strip('a:1 b'), length('a b c'::tsvector), length('abcd');
+--
+columns: setweight (? 3614) | setweight (? 3614) | strip (? 3614) | length (int4 23) | length (int4 23)
+row: 'a':1A 'b':2A,3A | 'a':1 'b':2B,3B | 'a' 'b' | 3 | 4
+tag: SELECT 1
+
+=== #23 (line 26)
+SELECT setweight('a:1', 'x');
+--
+ERROR 22023 unrecognized weight: "x"
+
+=== #24 (line 27)
+SELECT numnode('a & (b | !c)'), numnode(''), querytree('a & !b'), querytree('!a'), querytree('a | !b'), querytree(''), querytree('a <-> !b');
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 41]
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 115]
+columns: numnode (int4 23) | numnode (int4 23) | querytree (text 25) | querytree (text 25) | querytree (text 25) | querytree (text 25) | querytree (text 25)
+row: 6 | 0 | 'a' | T | T | "" | 'a'
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT ts_delete('a b c', 'a'), ts_delete('a b c', ARRAY['a','c']), ts_filter('a:1A b:2B c:3', '{a,b}'), array_to_tsvector(ARRAY['b','a','b']), tsvector_to_array('b a'::tsvector);
+--
+columns: ts_delete (? 3614) | ts_delete (? 3614) | ts_filter (? 3614) | array_to_tsvector (? 3614) | tsvector_to_array (? 1009)
+row: 'b' 'c' | 'b' | 'a':1A 'b':2B | 'a' 'b' | {a,b}
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT array_to_tsvector(ARRAY['b', NULL]);
+--
+ERROR 22004 lexeme array may not contain nulls
+
+=== #27 (line 30)
+SELECT ts_delete('a', ARRAY['a', NULL]);
+--
+columns: ts_delete (? 3614)
+row: ""
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT ts_filter('a', '{x}');
+--
+ERROR 22023 unrecognized weight: "x"
+
+=== #29 (line 32)
+SELECT ts_rewrite('a & b & c', 'a & c', 'x'), ts_rewrite('a & b', 'a', 'foo|bar'), ts_rewrite('c & a & b', 'a', ''), ts_rewrite('b <-> a', 'a', 'c & d');
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 113]
+columns: ts_rewrite (? 3615) | ts_rewrite (? 3615) | ts_rewrite (? 3615) | ts_rewrite (? 3615)
+row: 'b' & 'x' | "'b' & ( 'foo' | 'bar' )" | 'b' & 'c' | 'b' <-> ( 'c' & 'd' )
+tag: SELECT 1
+
+=== #30 (line 33)
+SELECT ts_rewrite('z & y & x & w & v & u | a & b', 'q', 'r'), ts_rewrite('(a | b) & (c <-> d) & !e & f', 'q', 'r');
+--
+columns: ts_rewrite (? 3615) | ts_rewrite (? 3615)
+row: "'b' & 'a' | 'y' & 'w' & 'z' & 'v' & 'u' & 'x'" | "!'e' & 'f' & ( 'b' | 'a' ) & 'c' <-> 'd'"
+tag: SELECT 1
+
+=== #31 (line 34)
+SELECT * FROM unnest('a:1A,3 b c:2'::tsvector);
+--
+columns: lexeme (text 25) | positions (? 1005) | weights (? 1009)
+row: a | {1,3} | {A,D}
+row: b | NULL | NULL
+row: c | {2} | {D}
+tag: SELECT 3
+
+=== #32 (line 35)
+SELECT word, ndoc, nentry FROM ts_stat('select to_tsvector(''simple'', v) from (values (''a b a''), (''b c'')) t(v)') ORDER BY word;
+--
+columns: word (text 25) | ndoc (int4 23) | nentry (int4 23)
+row: a | 1 | 2
+row: b | 2 | 2
+row: c | 1 | 1
+tag: SELECT 3
+
+=== #33 (line 36)
+CREATE TABLE s (v tsvector);
+--
+tag: CREATE TABLE
+
+=== #34 (line 37)
+INSERT INTO s VALUES ('a:1A,2 b:3'), ('a:4B'), (NULL), ('');
+--
+tag: INSERT 0 4
+
+=== #35 (line 38)
+SELECT * FROM ts_stat('SELECT v FROM s') ORDER BY word;
+--
+columns: word (text 25) | ndoc (int4 23) | nentry (int4 23)
+row: a | 2 | 3
+row: b | 1 | 1
+tag: SELECT 2
+
+=== #36 (line 39)
+SELECT * FROM ts_stat('SELECT v FROM s', 'ab') ORDER BY word;
+--
+columns: word (text 25) | ndoc (int4 23) | nentry (int4 23)
+row: a | 2 | 2
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT * FROM ts_stat('SELECT 1');
+--
+ERROR 22023 ts_stat query must return one tsvector column
+
+=== #38 (line 41)
+DROP SCHEMA w18_fts CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table s
+tag: DROP SCHEMA

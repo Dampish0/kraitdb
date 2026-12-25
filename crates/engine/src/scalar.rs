@@ -46,6 +46,24 @@ pub(super) fn operator(op: &str, a: Type, b: Type) -> Option<Signature> {
             let t = if a == Timestamptz || b == Timestamptz { Timestamptz } else { Timestamp };
             (vec![t,t],Interval)
         }
+        ("+",Date,Timetz) | ("+",Timetz,Date) => same(Timestamptz),
+        // A time counts as an interval where only that has an operator.
+        ("+" | "-",Timestamp | Timestamptz | Timetz,Time) => (vec![a,Interval],a),
+        ("+",Time,Timestamp | Timestamptz | Timetz) => (vec![Interval,b],b),
+        ("-",Date,Time) => (vec![a,Interval],Timestamp),
+        ("-",Interval,Time) => (vec![a,Interval],a),
+        ("*" | "/",Time,_) if b.is_numeric() || b == Unknown => (vec![Interval,Float8],Interval),
+        ("*",_,Time) if a.is_numeric() || a == Unknown => (vec![Float8,Interval],Interval),
+        ("+" | "-",Timetz,Interval) => same(Timetz),
+        ("+",Interval,Timetz) => same(Timetz),
+        ("+",Time | Timetz | Timestamp | Timestamptz,Unknown) => (vec![a,Interval],a),
+        ("+",Unknown,Time | Timetz | Timestamp | Timestamptz) => (vec![Interval,b],b),
+        ("-",Timetz,Unknown) => (vec![a,Interval],a),
+        // Otherwise an untyped literal takes the type of the other side.
+        ("-",Date,Unknown) | ("-",Unknown,Date) => (vec![Date,Date],Int4),
+        ("-",Time | Timestamp | Timestamptz,Unknown) => (vec![a,a],Interval),
+        ("-",Unknown,Time | Timestamp | Timestamptz) => (vec![b,b],Interval),
+        ("+" | "-",Interval,Unknown) | ("+" | "-",Unknown,Interval) => (vec![Interval,Interval],Interval),
         ("+" | "-",_,Interval) if a.temporal().is_some() => same(if a == Date { Timestamp } else { a }),
         ("+",Interval,_) if b.temporal().is_some() => same(if b == Date { Timestamp } else { b }),
         ("*" | "/",Interval,_) => (vec![Interval,Float8],Interval),
@@ -84,13 +102,26 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("trim_scale",1) => (vec![Numeric],Numeric),
         ("width_bucket",4) => (vec![Numeric,Numeric,Numeric,Int4],Int4),
         ("pg_sleep",1) => (vec![Float8],Text),
+        ("random",0) => (vec![],Float8),
+        ("random",2) if ty(0) == Numeric || ty(1) == Numeric => (vec![Numeric,Numeric],Numeric),
+        ("random",2) => {
+            let t = if ty(0) == Int8 || ty(1) == Int8 { Int8 } else { Int4 };
+            (vec![t,t],t)
+        }
+        ("random_normal",0..=2) => (vec![Float8;n],Float8),
+        ("setseed",1) => (vec![Float8],Text),
+        _ if crate::signals::volatile(name) => return crate::signals::signature(name,n),
+        _ if crate::lo_functions::is_function(name) => return crate::lo_functions::signature(name,n),
         ("now" | "current_timestamp" | "clock_timestamp" | "transaction_timestamp" | "statement_timestamp",0) => (vec![],Timestamptz),
         ("localtimestamp",0) => (vec![],Timestamp),
         ("current_date",0) => (vec![],Date),
         ("localtime",0) => (vec![],Time),
         ("current_time",0) => (vec![],Timetz),
-        ("timezone",2) => (vec![Text,stamp(ty(1))],if ty(1) == Timestamp { Timestamptz } else { Timestamp }),
+        ("timezone",2) if matches!(ty(1),Time | Timetz) => (vec![if ty(0) == Interval { Interval } else { Text },Timetz],Timetz),
+        ("timezone",2) => (vec![if ty(0) == Interval { Interval } else { Text },stamp(ty(1))],if ty(1) == Timestamp { Timestamptz } else { Timestamp }),
         ("extract" | "date_part",2) => (vec![Text,ty(1)], if name == "extract" { Numeric } else { Float8 }),
+        // A `time` is cast to `interval`; there is no three-argument form.
+        ("date_trunc",2) if ty(1) == Time => (vec![Text,Interval],Interval),
         ("date_trunc",2..=3) => {
             let t = if ty(1) == Interval { Interval } else { stamp(ty(1)) };
             optional(vec![Text,t,Text],t)
@@ -108,6 +139,8 @@ pub(super) fn signature(name: &str, args: &[Bound]) -> Option<Signature> {
         ("to_char",2) => (vec![match ty(0) { Date => Timestamptz, Int4 | Int8 => Numeric, t => t },Text],Text),
         ("justify_interval" | "justify_hours" | "justify_days",1) => (vec![Interval],Interval),
         ("isfinite",1) if ty(0).temporal().is_some() => (vec![ty(0)],Bool),
+        ("row_to_json",1 | 2) if matches!(ty(0),Named(_)) => (optional(vec![Unknown,Bool],Json)),
+        ("array_to_json",1 | 2) if ty(0).element().is_some() => (optional(vec![Unknown,Bool],Json)),
         ("json_build_object" | "json_build_array",_) | ("to_json",1) => (vec![],Json),
         ("jsonb_build_object" | "jsonb_build_array",_) | ("to_jsonb",1) => (vec![],Jsonb),
         ("json_object" | "jsonb_object",1..=2) => (vec![Array(25);n],if name == "json_object" { Json } else { Jsonb }),
@@ -128,11 +161,28 @@ pub(super) fn bad() -> SqlError { SqlError::new("42883","no matching function si
 
 pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
     use Value::*;
-    if let Some(op) = name.strip_prefix("#ext") { return crate::extras::apply(op,a,ty); }
+    if let Some(code) = name.strip_prefix("#ext#set@") { return crate::places::apply(db,code,a,ty); }
+    if crate::geometry::takes(name,a) { return crate::geometry::apply(name,a); }
+    if let Some(op) = name.strip_prefix("#ext") { return crate::extras::apply(op,a,ty,db.settings.zone); }
+    if let Some(f) = crate::search::called(name) { return crate::search::apply(db,f,a); }
+    if let Some(f) = name.strip_prefix("#x:") { return crate::extensions::apply(db,f,a); }
     if matches!(name,"array" | "#matrix") { return crate::arrays::apply(name,a,ty); }
+    if let ("json_populate_record" | "jsonb_populate_record",[base,doc,..]) = (name,a) {
+        // Not strict: a NULL row type value is how the columns are named.
+        let parsed;
+        let doc = match doc {
+            Json(j) => j,
+            Jsonb(j) => { parsed = json::Json::parse(&j.to_string())?; &parsed }
+            _ => return Ok(base.clone()),
+        };
+        let columns = db.row_columns(ty.oid()).ok_or_else(bad)?;
+        let base = match base { Record(_,parts,_) => Some(parts.as_slice()), _ => None };
+        let values = db.populate_row(doc,&columns,base)?;
+        return Ok(Record(ty.oid(),columns.iter().map(|c| c.ty).zip(values).collect(),None));
+    }
     if name.starts_with("json_build_") || name.starts_with("jsonb_build_") {
-        let strings: Vec<String> = a.iter().map(|v| types::format_in(v,db.settings.zone).unwrap_or_default()).collect();
-        let items: Vec<_> = a.iter().zip(&strings).map(|(v,s)| input(v,s)).collect();
+        let data = a.iter().map(|v| db.datum(v)).collect::<Result<Vec<_>,_>>()?;
+        let items: Vec<_> = a.iter().zip(&data).map(|(v,d)| d.input(v)).collect();
         return Ok(match name {
             "json_build_array" => Json(json::Json::build_array(&items)?),
             "json_build_object" => Json(json::Json::build_object(&items)?),
@@ -140,8 +190,11 @@ pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value
             _ => Jsonb(json::Jsonb::build_object(&items)?),
         });
     }
+    if crate::signals::volatile(name) { return db.signal_function(name,a); }
     if a.iter().enumerate().any(|(i,v)| v.is_null() && !(name == "jsonb_set_lax" && i == 2)) { return Ok(Null); }
+    if crate::lo_functions::is_function(name) { return db.large_object_function(name,a); }
     match (name,a) {
+        ("random" | "random_normal" | "setseed",_) => db.random_function(name,a),
         ("pg_sleep",[Float8(seconds)]) => {
             if !seconds.is_finite() { return Err(SqlError::new("22003","sleep duration out of range".to_string())); }
             let mut left = (*seconds * 1000000.0) as u64;
@@ -180,7 +233,8 @@ pub(super) fn apply(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value
         ("to_char",[Number(x),Text(fmt)]) => Ok(Text(x.to_char(fmt)?)),
         ("~" | "~*" | "!~" | "!~*" | "similar" | "!similar" | "substring",_) => pattern(db,name,a),
         _ if name.starts_with("regexp_") => pattern(db,name,a),
-        _ if name.starts_with("json") || name.starts_with("to_json") || matches!(a.first(),Some(Json(_) | Jsonb(_))) =>
+        _ if name.starts_with("json") || name.starts_with("to_json") || matches!(name,"row_to_json" | "array_to_json")
+            || matches!(a.first(),Some(Json(_) | Jsonb(_))) =>
             document(db,name,a),
         _ => temporal(db,name,a,ty),
     }
@@ -203,12 +257,23 @@ fn temporal(db: &Engine, name: &str, a: &[Value], ty: Type) -> Res<Value> {
         ("statement_timestamp",[]) => types::Clock::new(z,db.stmt_start)?.parse(types::TimeKind::Timestamptz,"now")?,
         ("+",[Temporal(x),Int4(n)]) | ("+",[Int4(n),Temporal(x)]) => x.add_days(*n)?,
         ("-",[Temporal(x),Int4(n)]) => x.sub_days(*n)?,
+        ("+",[Temporal(d),Timetz(t,zone)]) | ("+",[Timetz(t,zone),Temporal(d)]) => {
+            if ty == Type::Timetz { return Ok(Timetz(t.add(*d,z)?,*zone)); }
+            return Ok(d.add(*t,*zone)?.cast(types::TimeKind::Timestamptz,*zone)?.map(Temporal).unwrap_or(Null));
+        }
+        ("-",[Timetz(t,zone),Temporal(d)]) => return Ok(Timetz(t.sub(*d,z)?,*zone)),
         ("+",[Temporal(x),Temporal(y)]) => x.add(*y,z)?,
         ("-",[Temporal(x),Temporal(y)]) if ty == Type::Int4 => return Ok(Int4(x.days_since(*y)?)),
         ("-",[Temporal(x),Temporal(y)]) => x.sub(*y,z)?,
         ("*",[Temporal(x),Float8(n)]) | ("*",[Float8(n),Temporal(x)]) => x.mul(*n)?,
         ("/",[Temporal(x),Float8(n)]) => x.div(*n)?,
+        ("timezone",[zone,Timetz(x,from)]) => {
+            let zone = match zone { Text(name) => named_zone(db,name)?, Temporal(step) => step.displacement()?, _ => return Err(bad()) };
+            let (x,zone) = x.timetz_in(*from,zone,db.clock()?)?;
+            return Ok(Timetz(x,zone));
+        }
         ("timezone",[Text(zone),Temporal(x)]) => x.timezone(named_zone(db,zone)?)?,
+        ("timezone",[Temporal(step),Temporal(x)]) => x.timezone(step.displacement()?)?,
         ("age",[Temporal(x)]) => db.clock()?.age(*x)?,
         ("age",[Temporal(x),Temporal(y)]) => x.age(*y,z)?,
         ("date_bin",[Temporal(step),Temporal(x),Temporal(origin)]) => x.date_bin(*step,*origin)?,
@@ -262,10 +327,9 @@ fn document(db: &Engine, name: &str, a: &[Value]) -> Res<Value> {
     let keys: Vec<&str> = path.iter().filter_map(|s| *s).collect();
     let option = |i: usize,default| match a.get(i) { Some(Bool(v)) => *v, _ => default };
     Ok(match (name,a) {
-        ("to_json" | "to_jsonb",[v]) => {
-            let s = types::format_in(v,db.settings.zone).unwrap_or_default();
-            if name == "to_json" { Json(input(v,&s).to_json()?) } else { Jsonb(input(v,&s).to_jsonb()?) }
-        }
+        ("to_json",[v]) => Json(db.json_value(v,false)?),
+        ("to_jsonb",[v]) => Jsonb(json::Jsonb::parse(db.json_value(v,false)?.as_str())?),
+        ("row_to_json" | "array_to_json",[v,..]) => Json(db.json_value(v,option(1,false))?),
         ("json_object" | "jsonb_object",[Array(_,k),..]) => {
             let values = if a.len() == 2 { Some(path.as_slice()) } else { None };
             if name == "json_object" { Json(json::Json::object(&refs(k),values)?) }

@@ -4,6 +4,17 @@
 
 The engine binds int2, float4, bytea and uuid with their native widths and OIDs. It uses this crate for arithmetic, integer bitwise operations, text, bytea, UUID and math functions. Bytea output uses hex. Bit strings (bit and varbit) have no standalone value implementation.
 
+## Named notation
+
+Built-in functions take `name => value` and `name := value` for the parameters
+that PostgreSQL 17 names in `pg_proc` (`make_interval`, `make_date`,
+`jsonb_set`, `jsonb_path_query`, `parse_ident`, ...). The names, default counts
+and modes are `syscat/src/argnames.rs`, which also fills `pg_proc.proargnames`,
+`proargmodes`, `proallargtypes` and `pronargdefaults`. A named call binds as
+the positional call with the left-out defaults written in. As in PostgreSQL 17,
+`regexp_replace` and the other regular expression functions have no parameter
+names (42883). Variadic functions take no names here.
+
 ## Library boundary
 
 Only `sqlbase::SqlError` crosses the crate boundary. No SQL parser, Value, catalog or session state is involved.
@@ -84,6 +95,8 @@ fn sha224(b: &[u8]) -> Vec<u8>;
 fn sha256(b: &[u8]) -> Vec<u8>;
 fn sha384(b: &[u8]) -> Vec<u8>;
 fn sha512(b: &[u8]) -> Vec<u8>;
+fn lookup3(b: &[u8]) -> u32;                      // hashtext, hashint4
+fn lookup3_seeded(b: &[u8], seed: u64) -> u64;    // hashtextextended
 // uuid
 trait Entropy { fn fill(&mut self, b: &mut [u8]) -> Result<()>; }
 struct Urandom;
@@ -143,3 +156,31 @@ sqrt and div. Keep existing int4/int8 arithmetic. The shared input parser covers
 Optional erf and erfc are omitted because std lacks them. The diagnostic comparison covers primary messages
 and SQLSTATE. Run `python crates/builtins/record.py` against rattledb-ref-lib to rebuild the embedded fixtures.
 The recorded set has 5,245 cases (913 errors). Digest vectors and random round-trips run separately.
+
+## Bit strings
+
+`bit(n)` and `bit varying(n)` (`varbit`), with `B'...'` and `X'...'`
+literals. Text and binary input and output, length modifiers, casts to and
+from `int4`, `int8` and text, `||`, `&`, `|`, `#`, `~`, `<<`, `>>`,
+comparisons, btree keys and indexes, arrays, `length`, `bit_length`,
+`octet_length`, `get_bit`, `set_bit`, `bit_count`, `substring`, `overlay`,
+`position` and the `bit_and`, `bit_or` and `bit_xor` aggregates behave as in
+PostgreSQL 17 (`tests/e2e/cases/bit_strings.sql`).
+
+Rows store them with tags 39 (`bit`) and 40 (`varbit`). Older servers cannot
+read such rows.
+
+Differences: an assignment type mismatch has no `HINT`, and the `CONTEXT` of
+a failed PL/pgSQL assignment lacks its `PL/pgSQL assignment` line.
+
+## money
+
+`money` (790, array 791) holds an int8 number of cents, read and written in
+the `C` / `en_US` form of `lc_monetary` (`$1,234.56`, `-$5.00`, `(5)`), the
+only one served. `+ - * /` with money, `int2`, `int4`, `int8`, `float4` and
+`float8`, `money / money`, comparisons, `sum`, `min`, `max`, `cash_words`,
+`cashlarger`, `cashsmaller`, `cash_cmp`, btree keys and indexes, arrays,
+binary protocol and `COPY` behave as in PostgreSQL 17. It casts from `int4`,
+`int8` and `numeric`, and to `numeric`. Overflow is 22003
+(`tests/e2e/cases/money.sql`). Rows store it with tag 42. Older servers
+cannot read such rows.

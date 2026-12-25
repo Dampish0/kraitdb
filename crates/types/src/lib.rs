@@ -3,22 +3,31 @@
 //! Every function here may get user input, so none of them panics: a bad input gives a `SqlError`.
 
 mod payload;
+pub mod search;
+pub use fts;
 pub mod spans;
+pub mod money;
+pub mod geometry;
 pub mod arrays;
 pub use builtins::uuid::Uuid;
+pub use builtins::bits::{Bits, fit as fit_bits, MAX_BITS};
+pub use builtins::hstore::Hstore;
 pub use net::{Inet, Kind as NetKind, MacAddr, MacAddr8};
 pub use array::Array;
 mod ops;
 mod text;
 
 pub use numeric::Numeric;
-pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Zone, set_zone_directory, zone_abbrevs, zone_names};
+pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Style, Dates, Order, Intervals, Zone, set_zone_directory, zone_abbrevs, zone_names};
+pub use datetime::{interval_fields, temporal_modify, from_unix_micros, INTERVAL_ALL_FIELDS, INTERVAL_ANY_PRECISION};
 pub use json::{Json, Jsonb, JsonPath};
 pub use sqlbase::{codes, SqlError, format_float8};
 pub use payload::{receive, send, record};
+pub use arrays::hstore_from_array;
 
 pub use ops::{timetz_key, round_half_even, arithmetic, cast, cast_in, type_of, compare, negate, ArithmeticOp};
-pub use text::{format_in, format_text, parse_in, parse_text};
+pub use text::{MAX_TEXT, printable, sized, within, format_in, format_json, format_text, parse_in, parse_text, settled};
+pub use text::parse_interval_of;
 
 /// A SQL type that a value or an expression can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +74,39 @@ pub enum Type {
     /// A named enum or composite. The catalog allocates its array OID next.
     Named(u32),
     Unknown,
+    /// A transaction id, as `xmin` shows it.
+    Xid,
+    /// A row's physical address, as `ctid` shows it.
+    Tid,
+    /// The citext extension's case-insensitive string.
+    Citext,
+    /// A document prepared for full-text search.
+    TsVector,
+    /// A full-text search query.
+    TsQuery,
+    /// A text search configuration, by name.
+    Regconfig,
+    /// A text search dictionary, by name.
+    Regdictionary,
+    /// `bit(n)`, a string of exactly `n` bits.
+    Bit,
+    /// `bit varying(n)`.
+    Varbit,
+    /// The hstore extension's set of key and value pairs.
+    Hstore,
+    /// A currency amount in cents.
+    Money,
+    Point,
+    /// A line segment.
+    Lseg,
+    /// An open or closed chain of points.
+    Path,
+    /// `box`, under a name that does not hide `Box`.
+    Rect,
+    Polygon,
+    /// An infinite line.
+    Line,
+    Circle,
 }
 
 // Scalar and array metadata from pg_type. Keep the two OIDs together so
@@ -76,10 +118,24 @@ impl Type {
         match self {
             Type::Bool => (16, 1000, 1, "bool", "boolean", "_bool", "boolean[]"),
             Type::Bytea => (17, 1001, -1, "bytea", "bytea", "_bytea", "bytea[]"),
+            Type::Tid => (27, 1010, 6, "tid", "tid", "_tid", "tid[]"),
+            Type::Xid => (28, 1011, 4, "xid", "xid", "_xid", "xid[]"),
+            Type::Bit => (1560, 1561, -1, "bit", "bit", "_bit", "bit[]"),
+            Type::Varbit => (1562, 1563, -1, "varbit", "bit varying", "_varbit", "bit varying[]"),
+            Type::Point => (600, 1017, 16, "point", "point", "_point", "point[]"),
+            Type::Lseg => (601, 1018, 32, "lseg", "lseg", "_lseg", "lseg[]"),
+            Type::Path => (602, 1019, -1, "path", "path", "_path", "path[]"),
+            Type::Rect => (603, 1020, 32, "box", "box", "_box", "box[]"),
+            Type::Polygon => (604, 1027, -1, "polygon", "polygon", "_polygon", "polygon[]"),
+            Type::Line => (628, 629, 24, "line", "line", "_line", "line[]"),
+            Type::Circle => (718, 719, 24, "circle", "circle", "_circle", "circle[]"),
+            Type::Money => (790, 791, 8, "money", "money", "_money", "money[]"),
             Type::Int8 => (20, 1016, 8, "int8", "bigint", "_int8", "bigint[]"),
             Type::Int2 => (21, 1005, 2, "int2", "smallint", "_int2", "smallint[]"),
             Type::Int4 => (23, 1007, 4, "int4", "integer", "_int4", "integer[]"),
             Type::Text => (25, 1009, -1, "text", "text", "_text", "text[]"),
+            Type::Citext => (15500, 15501, -1, "citext", "citext", "_citext", "citext[]"),
+            Type::Hstore => (15502, 15503, -1, "hstore", "hstore", "_hstore", "hstore[]"),
             Type::Json => (114, 199, -1, "json", "json", "_json", "json[]"),
             Type::Cidr => (650, 651, -1, "cidr", "cidr", "_cidr", "cidr[]"),
             Type::Float4 => (700, 1021, 4, "float4", "real", "_float4", "real[]"),
@@ -97,6 +153,10 @@ impl Type {
             Type::Timetz => (1266, 1270, 12, "timetz", "time with time zone", "_timetz", "time with time zone[]"),
             Type::Numeric => (1700, 1231, -1, "numeric", "numeric", "_numeric", "numeric[]"),
             Type::Uuid => (2950, 2951, 16, "uuid", "uuid", "_uuid", "uuid[]"),
+            Type::TsVector => (3614, 3643, -1, "tsvector", "tsvector", "_tsvector", "tsvector[]"),
+            Type::TsQuery => (3615, 3645, -1, "tsquery", "tsquery", "_tsquery", "tsquery[]"),
+            Type::Regconfig => (3734, 3735, 4, "regconfig", "regconfig", "_regconfig", "regconfig[]"),
+            Type::Regdictionary => (3769, 3770, 4, "regdictionary", "regdictionary", "_regdictionary", "regdictionary[]"),
             Type::Jsonb => (3802, 3807, -1, "jsonb", "jsonb", "_jsonb", "jsonb[]"),
             Type::Int4Range => (3904, 3905, -1, "int4range", "int4range", "_int4range", "int4range[]"),
             Type::NumRange => (3906, 3907, -1, "numrange", "numrange", "_numrange", "numrange[]"),
@@ -141,8 +201,12 @@ impl Type {
             21 => Type::Int2,
             23 => Type::Int4,
             25 => Type::Text,
+            27 => Type::Tid,
+            28 => Type::Xid,
             114 => Type::Json,
             650 => Type::Cidr,
+            // Anonymous rows, so that `record[]` has an element type.
+            2249 => Type::Named(2249),
             700 => Type::Float4,
             701 => Type::Float8,
             774 => Type::Macaddr8,
@@ -156,8 +220,24 @@ impl Type {
             1184 => Type::Timestamptz,
             1186 => Type::Interval,
             1266 => Type::Timetz,
+            790 => Type::Money,
+            600 => Type::Point,
+            601 => Type::Lseg,
+            602 => Type::Path,
+            603 => Type::Rect,
+            604 => Type::Polygon,
+            628 => Type::Line,
+            718 => Type::Circle,
+            1560 => Type::Bit,
+            1562 => Type::Varbit,
             1700 => Type::Numeric,
             2950 => Type::Uuid,
+            15500 => Type::Citext,
+            15502 => Type::Hstore,
+            3614 => Type::TsVector,
+            3615 => Type::TsQuery,
+            3734 => Type::Regconfig,
+            3769 => Type::Regdictionary,
             3802 => Type::Jsonb,
             3904 => Type::Int4Range,
             3906 => Type::NumRange,
@@ -192,6 +272,9 @@ impl Type {
         match oid {
             16 | 20 | 23 | 25 | 701 | 1042 | 1043 => None,
             1000 => Some(Type::Array(16)),
+            1010 => Some(Type::Array(27)),
+            1011 => Some(Type::Array(28)),
+            2287 => Some(Type::Array(2249)),
             1001 => Some(Type::Array(17)),
             1016 => Some(Type::Array(20)),
             1005 => Some(Type::Array(21)),
@@ -212,10 +295,26 @@ impl Type {
             1185 => Some(Type::Array(1184)),
             1187 => Some(Type::Array(1186)),
             1270 => Some(Type::Array(1266)),
+            791 => Some(Type::Array(790)),
+            1017 => Some(Type::Array(600)),
+            1018 => Some(Type::Array(601)),
+            1019 => Some(Type::Array(602)),
+            1020 => Some(Type::Array(603)),
+            1027 => Some(Type::Array(604)),
+            629 => Some(Type::Array(628)),
+            719 => Some(Type::Array(718)),
+            1561 => Some(Type::Array(1560)),
+            1563 => Some(Type::Array(1562)),
             1231 => Some(Type::Array(1700)),
             2951 => Some(Type::Array(2950)),
+            3643 => Some(Type::Array(3614)),
+            3645 => Some(Type::Array(3615)),
+            3735 => Some(Type::Array(3734)),
+            3770 => Some(Type::Array(3769)),
             3807 => Some(Type::Array(3802)),
             3905 => Some(Type::Array(3904)),
+            15501 => Some(Type::Array(15500)),
+            15503 => Some(Type::Array(15502)),
             3907 => Some(Type::Array(3906)),
             3909 => Some(Type::Array(3908)),
             3911 => Some(Type::Array(3910)),
@@ -235,8 +334,11 @@ impl Type {
 
     /// Whether values of the type are character strings.
     pub fn is_text(self) -> bool {
-        matches!(self, Type::Text | Type::Varchar | Type::Bpchar | Type::Unknown)
+        matches!(self, Type::Text | Type::Varchar | Type::Bpchar | Type::Citext | Type::Unknown)
     }
+
+    /// Whether the type is `bit` or `bit varying`.
+    pub fn is_bits(self) -> bool { matches!(self, Type::Bit | Type::Varbit) }
 
     /// Whether the type is a number.
     pub fn is_numeric(self) -> bool {
@@ -264,6 +366,9 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "bigint" | "int8" => Type::Int8,
         "double precision" | "float8" | "float" => Type::Float8,
         "text" => Type::Text,
+        // The engine hides it until the extension is installed.
+        "citext" => Type::Citext,
+        "hstore" => Type::Hstore,
         "character" | "char" | "bpchar" => Type::Bpchar,
         "varchar" | "character varying" => Type::Varchar,
         "numeric" | "decimal" => Type::Numeric,
@@ -276,6 +381,12 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "json" => Type::Json,
         "jsonb" => Type::Jsonb,
         "jsonpath" => Type::JsonPath,
+        "tsvector" => Type::TsVector,
+        "tsquery" => Type::TsQuery,
+        "regconfig" => Type::Regconfig,
+        "regdictionary" => Type::Regdictionary,
+        "xid" => Type::Xid,
+        "tid" => Type::Tid,
         "smallint" | "int2" => Type::Int2,
         "real" | "float4" => Type::Float4,
         "bytea" => Type::Bytea,
@@ -284,6 +395,16 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "macaddr" => Type::Macaddr,
         "inet" => Type::Inet,
         "uuid" => Type::Uuid,
+        "money" => Type::Money,
+        "point" => Type::Point,
+        "lseg" => Type::Lseg,
+        "path" => Type::Path,
+        "box" => Type::Rect,
+        "polygon" => Type::Polygon,
+        "line" => Type::Line,
+        "circle" => Type::Circle,
+        "bit" => Type::Bit,
+        "bit varying" | "varbit" => Type::Varbit,
         "int4range" => Type::Int4Range,
         "numrange" => Type::NumRange,
         "tsrange" => Type::TsRange,
@@ -296,14 +417,17 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "tstzmultirange" => Type::TstzMulti,
         "datemultirange" => Type::DateMulti,
         "int8multirange" => Type::Int8Multi,
-        "serial" | "bigserial" | "smallserial" | "money" | "bit" | "bit varying" | "varbit"
-        | "xml" | "point" | "oid" | "name" => {
+        "serial" | "bigserial" | "smallserial"
+        | "xml" | "oid" | "name" => {
             return Err(SqlError::new(codes::FEATURE_NOT_SUPPORTED, format!("type {} is not supported yet", name)));
         }
         _ => return Ok(None),
     };
     Ok(Some(if array { ty.array() } else { ty }))
 }
+
+/// The field names of an anonymous record; `None` shows as `f1`, `f2`, ...
+pub type FieldNames = Option<std::sync::Arc<[String]>>;
 
 /// A SQL value.
 #[derive(Debug, Clone, PartialEq)]
@@ -317,6 +441,10 @@ pub enum Value {
     Text(String),
     /// Storage keeps trailing spaces. Comparisons and casts to text ignore them.
     Bpchar(String),
+    /// Stored as written; comparisons ignore case.
+    Citext(String),
+    TsVector(Box<fts::Vector>),
+    TsQuery(Box<fts::Query>),
     Number(Numeric),
     Temporal(Temporal),
     Timetz(Temporal, Zone),
@@ -331,6 +459,15 @@ pub enum Value {
     Cidr(Inet),
     Macaddr(MacAddr),
     Macaddr8(MacAddr8),
+    Bit(Bits),
+    Varbit(Bits),
+    Hstore(Hstore),
+    /// Cents.
+    Money(i64),
+    Geo(Box<builtins::geo::Geo>),
+    Xid(u32),
+    /// Block and 1-based line pointer.
+    Tid(u32,u16),
     Range(Type, Box<spans::Span>),
     Array(Type, Box<Array<Value>>),
     /// Executor-only anonymous record for recursive SEARCH and CYCLE.
@@ -338,7 +475,9 @@ pub enum Value {
     SearchRecord(Vec<Value>),
     /// Declaration order is independent of the label's lexical order.
     Enum(u32,u32,String),
-    Record(u32,Vec<(Type,Value)>),
+    /// A composite value: its type oid, its fields and, only for an anonymous
+    /// record that has them, the field names JSON shows.
+    Record(u32,Vec<(Type,Value)>,FieldNames),
 }
 
 impl Value {

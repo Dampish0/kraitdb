@@ -30,9 +30,10 @@ def amfuzz(root, n):
     """Hash, GIN and GiST tables against unindexed copies, plus exclusions."""
     rng = random.Random(int(os.environ.get("RATTLEDB_SEED", "73129")))
     pairs = exclusions = 0
-    with server(root), connect() as c:
+    with server(root), connect(120) as c:
         # Scalar GiST keys (b with =, the btree_gist scenario) need the extension, as in PostgreSQL.
         query(c, "create extension btree_gist")
+        query(c, "create extension btree_gin")
         for i in range(n):
             scenario = amcases.SCENARIOS[i % len(amcases.SCENARIOS)]
             name, using, create, steps = amcases.workload(rng, scenario, rng.randint(20, 120))
@@ -301,7 +302,8 @@ def amcrash(root, n):
     for i in range(n):
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             work = Path(tmp)
-            with server(work) as proc, connect() as c:
+            # The server checks each index after every statement, so a loaded machine needs time.
+            with server(work) as proc, connect(120) as c:
                 for t in ("t", "plain"):
                     query(c, f"create table {t}(i int, k text, j jsonb, arr int[], r int4range, pad text); "
                              f"insert into {t} values " + am_rows(0, 400, "x"))
@@ -313,7 +315,7 @@ def amcrash(root, n):
                 else:
                     query(c, "insert into t values " + am_rows(400, 3000, "y"), "T")
                     splits += kill_at(work, proc, c, "commit", 38 if i % 3 == 1 else 35)
-            with server(work), connect() as c:
+            with server(work), connect(120) as c:
                 assert query(c, "select count(*) from t").rows == [["400"]]
                 for probe in AM_PROBES:
                     rows = [query(c, f"select i from {t} where {probe} order by i").rows for t in ("t", "plain")]

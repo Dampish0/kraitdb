@@ -54,6 +54,7 @@ def main():
     for c in conns:
         run(c, "set enable_seqscan = off")
         run(c, "create extension if not exists btree_gist")
+        run(c, "create extension if not exists btree_gin")
         run(c, "drop table if exists amd_t")
     queries = failures = reference = 0
     for i in range(args.rounds):

@@ -1,0 +1,434 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w18_fts CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+CREATE SCHEMA w18_fts;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+SET search_path = w18_fts;
+--
+tag: SET
+
+=== #4 (line 7)
+CREATE TABLE doc (id int PRIMARY KEY, title text, body text, search tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(body, ''))) STORED);
+--
+tag: CREATE TABLE
+
+=== #5 (line 8)
+INSERT INTO doc (id, title, body) VALUES (1, 'Fat cats', 'The fat cat sat on the mat'), (2, 'Rats', 'A fat rat ran past the cat'), (3, 'Dogs', 'Dogs bark at night'), (4, NULL, NULL), (5, 'the', 'of and'), (6, 'Category', 'catalogue of catastrophes'), (7, 'Order', 'rat fat the mat');
+--
+tag: INSERT 0 7
+
+=== #6 (line 9)
+CREATE INDEX doc_search ON doc USING gin (search);
+--
+tag: CREATE INDEX
+
+=== #7 (line 10)
+CREATE INDEX doc_title ON doc USING gin (to_tsvector('english', title));
+--
+tag: CREATE INDEX
+
+=== #8 (line 11)
+CREATE INDEX doc_ops ON doc USING gin (search tsvector_ops);
+--
+tag: CREATE INDEX
+
+=== #9 (line 12)
+DROP INDEX doc_ops;
+--
+tag: DROP INDEX
+
+=== #10 (line 13)
+CREATE INDEX doc_bad ON doc USING gin (id tsvector_ops);
+--
+ERROR 42804 operator class "tsvector_ops" does not accept data type integer
+
+=== #11 (line 14)
+CREATE INDEX doc_bad ON doc USING gin (title);
+--
+ERROR 42704 data type text has no default operator class for access method "gin"
+
+=== #12 (line 15)
+CREATE INDEX doc_bad ON doc USING gin (to_tsvector(title));
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #13 (line 16)
+SELECT pg_get_indexdef('doc_search'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX doc_search ON w18_fts.doc USING gin (search)
+tag: SELECT 1
+
+=== #14 (line 17)
+SELECT pg_get_indexdef('doc_title'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX doc_title ON w18_fts.doc USING gin (to_tsvector('english'::regconfig, title))
+tag: SELECT 1
+
+=== #15 (line 18)
+SELECT opcname, amname, opcdefault, opckeytype::regtype FROM pg_opclass c JOIN pg_am a ON a.oid = c.opcmethod WHERE opcname = 'tsvector_ops' AND amname = 'gin';
+--
+columns: opcname (name 19) | amname (name 19) | opcdefault (bool 16) | opckeytype (? 2206)
+row: tsvector_ops | gin | t | text
+tag: SELECT 1
+
+=== #16 (line 19)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #17 (line 20)
+EXPLAIN (COSTS OFF) SELECT id FROM doc WHERE search @@ to_tsquery('english', 'cat');
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on doc
+row: "  Recheck Cond: (search @@ '''cat'''::tsquery)"
+row: "  ->  Bitmap Index Scan on doc_search"
+row: "        Index Cond: (search @@ '''cat'''::tsquery)"
+tag: EXPLAIN
+
+=== #18 (line 21)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', 'cat') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #19 (line 22)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', 'fat & cat') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #20 (line 23)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', 'dog | rat') ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+row: 7
+tag: SELECT 3
+
+=== #21 (line 24)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', 'fat & !rat') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #22 (line 25)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', '!rat') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+row: 4
+row: 5
+row: 6
+tag: SELECT 5
+
+=== #23 (line 26)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', 'cat:*') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 6
+tag: SELECT 3
+
+=== #24 (line 27)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', 'cata:* | zz') ORDER BY id;
+--
+columns: id (int4 23)
+row: 6
+tag: SELECT 1
+
+=== #25 (line 28)
+SELECT id FROM doc WHERE search @@ phraseto_tsquery('english', 'fat rat') ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', 'rat <-> fat | dog') ORDER BY id;
+--
+columns: id (int4 23)
+row: 3
+row: 7
+tag: SELECT 2
+
+=== #27 (line 30)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', 'cat:A') ORDER BY id;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #28 (line 31)
+SELECT id FROM doc WHERE search @@ ''::tsquery;
+--
+notice: NOTICE 00000 text-search query doesn't contain lexemes: "" [position 36]
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #29 (line 32)
+SELECT id FROM doc WHERE search @@ NULL::tsquery;
+--
+columns: id (int4 23)
+tag: SELECT 0
+
+=== #30 (line 33)
+SELECT id FROM doc WHERE to_tsquery('english', 'mat') @@ search ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 7
+tag: SELECT 2
+
+=== #31 (line 34)
+SELECT id FROM doc WHERE to_tsvector('english', title) @@ plainto_tsquery('english', 'cats') ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #32 (line 35)
+EXPLAIN (COSTS OFF) SELECT id FROM doc WHERE to_tsvector('english', title) @@ plainto_tsquery('english', 'cats');
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on doc
+row: "  Recheck Cond: (to_tsvector('english'::regconfig, title) @@ '''cat'''::tsquery)"
+row: "  ->  Bitmap Index Scan on doc_title"
+row: "        Index Cond: (to_tsvector('english'::regconfig, title) @@ '''cat'''::tsquery)"
+tag: EXPLAIN
+
+=== #33 (line 36)
+UPDATE doc SET body = 'now about llamas' WHERE id = 3;
+--
+tag: UPDATE 1
+
+=== #34 (line 37)
+DELETE FROM doc WHERE id = 1;
+--
+tag: DELETE 1
+
+=== #35 (line 38)
+SELECT id FROM doc WHERE search @@ to_tsquery('english', 'llama | cat | bark') ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #36 (line 39)
+INSERT INTO doc (id, title, body) SELECT g, 'bulk ' || g, 'word' || (g % 50) || ' common' FROM generate_series(100, 700) g;
+--
+tag: INSERT 0 601
+
+=== #37 (line 40)
+SELECT count(*), min(id), max(id) FROM doc WHERE search @@ to_tsquery('word7 & common');
+--
+columns: count (int8 20) | min (int4 23) | max (int4 23)
+row: 12 | 107 | 657
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT count(*) FROM doc WHERE search @@ to_tsquery('word4:* & !word4');
+--
+columns: count (int8 20)
+row: 120
+tag: SELECT 1
+
+=== #39 (line 42)
+CREATE TABLE tr (id int, t text, b text, v tsvector);
+--
+tag: CREATE TABLE
+
+=== #40 (line 43)
+CREATE TRIGGER tr_v BEFORE INSERT OR UPDATE ON tr FOR EACH ROW EXECUTE FUNCTION tsvector_update_trigger(v, 'pg_catalog.english', t, b);
+--
+tag: CREATE TRIGGER
+
+=== #41 (line 44)
+INSERT INTO tr VALUES (1, 'Fat cats', 'sat on mats', NULL), (2, NULL, 'rats', 'junk');
+--
+tag: INSERT 0 2
+
+=== #42 (line 45)
+SELECT id, v FROM tr ORDER BY id;
+--
+columns: id (int4 23) | v (? 3614)
+row: 1 | 'cat':2 'fat':1 'mat':5 'sat':3
+row: 2 | 'rat':1
+tag: SELECT 2
+
+=== #43 (line 46)
+UPDATE tr SET b = 'ran' WHERE id = 1 RETURNING v;
+--
+columns: v (? 3614)
+row: 'cat':2 'fat':1 'ran':3
+tag: UPDATE 1
+
+=== #44 (line 47)
+CREATE TABLE tc (t text, c regconfig, v tsvector);
+--
+tag: CREATE TABLE
+
+=== #45 (line 48)
+CREATE TRIGGER tc_v BEFORE INSERT ON tc FOR EACH ROW EXECUTE PROCEDURE tsvector_update_trigger_column(v, c, t);
+--
+tag: CREATE TRIGGER
+
+=== #46 (line 49)
+INSERT INTO tc VALUES ('the cats', 'simple', NULL), ('the cats', 'english', NULL);
+--
+tag: INSERT 0 2
+
+=== #47 (line 50)
+SELECT * FROM tc ORDER BY c::text;
+--
+columns: t (text 25) | c (? 3734) | v (? 3614)
+row: the cats | english | 'cat':2
+row: the cats | simple | 'cats':2 'the':1
+tag: SELECT 2
+
+=== #48 (line 51)
+CREATE TRIGGER bad BEFORE INSERT ON tc FOR EACH ROW EXECUTE FUNCTION tsvector_update_trigger(v, 'english', t);
+--
+tag: CREATE TRIGGER
+
+=== #49 (line 52)
+INSERT INTO tc VALUES ('x', 'simple', NULL);
+--
+ERROR 22023 text search configuration name "english" must be schema-qualified
+
+=== #50 (line 53)
+DROP TRIGGER bad ON tc;
+--
+tag: DROP TRIGGER
+
+=== #51 (line 54)
+CREATE TRIGGER bad BEFORE INSERT ON tc FOR EACH ROW EXECUTE FUNCTION tsvector_update_trigger(nope, 'pg_catalog.english', t);
+--
+tag: CREATE TRIGGER
+
+=== #52 (line 55)
+INSERT INTO tc VALUES ('x', 'simple', NULL);
+--
+ERROR 42703 tsvector column "nope" does not exist
+
+=== #53 (line 56)
+DROP TRIGGER bad ON tc;
+--
+tag: DROP TRIGGER
+
+=== #54 (line 57)
+CREATE TRIGGER bad BEFORE INSERT ON tc FOR EACH ROW EXECUTE FUNCTION tsvector_update_trigger(t, 'pg_catalog.english', t);
+--
+tag: CREATE TRIGGER
+
+=== #55 (line 58)
+INSERT INTO tc VALUES ('x', 'simple', NULL);
+--
+ERROR 42804 column "t" is not of tsvector type
+
+=== #56 (line 59)
+DROP TRIGGER bad ON tc;
+--
+tag: DROP TRIGGER
+
+=== #57 (line 60)
+CREATE TRIGGER bad BEFORE INSERT ON tc FOR EACH ROW EXECUTE FUNCTION tsvector_update_trigger_column(v, t, t);
+--
+tag: CREATE TRIGGER
+
+=== #58 (line 61)
+INSERT INTO tc VALUES ('x', 'simple', NULL);
+--
+ERROR 42804 column "t" is not of regconfig type
+
+=== #59 (line 62)
+DROP TRIGGER bad ON tc;
+--
+tag: DROP TRIGGER
+
+=== #60 (line 63)
+CREATE TRIGGER bad BEFORE INSERT ON tc FOR EACH ROW EXECUTE FUNCTION tsvector_update_trigger(v, 'pg_catalog.english');
+--
+tag: CREATE TRIGGER
+
+=== #61 (line 64)
+INSERT INTO tc VALUES ('x', 'simple', NULL);
+--
+ERROR XX000 tsvector_update_trigger: arguments must be tsvector_field, ts_config, text_field1, ...)
+
+=== #62 (line 65)
+DROP TRIGGER bad ON tc;
+--
+tag: DROP TRIGGER
+
+=== #63 (line 66)
+CREATE TRIGGER bad AFTER INSERT ON tc FOR EACH ROW EXECUTE FUNCTION tsvector_update_trigger(v, 'pg_catalog.english', t);
+--
+tag: CREATE TRIGGER
+
+=== #64 (line 67)
+INSERT INTO tc VALUES ('x', 'simple', NULL);
+--
+ERROR XX000 tsvector_update_trigger: must be fired BEFORE event
+
+=== #65 (line 68)
+DROP TRIGGER bad ON tc;
+--
+tag: DROP TRIGGER
+
+=== #66 (line 69)
+SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname IN ('tr_v', 'tc_v') ORDER BY tgname;
+--
+columns: pg_get_triggerdef (text 25)
+row: CREATE TRIGGER tc_v BEFORE INSERT ON w18_fts.tc FOR EACH ROW EXECUTE FUNCTION tsvector_update_trigger_column('v', 'c', 't')
+row: CREATE TRIGGER tr_v BEFORE INSERT OR UPDATE ON w18_fts.tr FOR EACH ROW EXECUTE FUNCTION tsvector_update_trigger('v', 'pg_catalog.english', 't', 'b')
+tag: SELECT 2
+
+=== #67 (line 70)
+CREATE FUNCTION fill() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.v := setweight(to_tsvector('english', coalesce(NEW.t, '')), 'A') || setweight(to_tsvector('english', coalesce(NEW.b, '')), 'D'); RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #68 (line 71)
+CREATE TABLE tp (t text, b text, v tsvector);
+--
+tag: CREATE TABLE
+
+=== #69 (line 72)
+CREATE TRIGGER tp_v BEFORE INSERT ON tp FOR EACH ROW EXECUTE FUNCTION fill();
+--
+tag: CREATE TRIGGER
+
+=== #70 (line 73)
+INSERT INTO tp VALUES ('cat', 'the dog and the cat') RETURNING v;
+--
+columns: v (? 3614)
+row: 'cat':1A,6 'dog':3
+tag: INSERT 0 1
+
+=== #71 (line 74)
+DROP SCHEMA w18_fts CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 5 other objects
+tag: DROP SCHEMA

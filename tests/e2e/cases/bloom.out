@@ -1,0 +1,295 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE TABLE bl (i int, t text, v varchar(10), j int8, c char(4));
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+CREATE INDEX ON bl USING bloom (i);
+--
+ERROR 42704 access method "bloom" does not exist
+
+=== #3 (line 4)
+CREATE EXTENSION bloom;
+--
+tag: CREATE EXTENSION
+
+=== #4 (line 5)
+INSERT INTO bl SELECT g, 'r' || g, 'v' || (g % 5), g, 'c' FROM generate_series(1, 200) g;
+--
+tag: INSERT 0 200
+
+=== #5 (line 6)
+INSERT INTO bl VALUES (NULL, NULL, NULL, NULL, NULL);
+--
+tag: INSERT 0 1
+
+=== #6 (line 7)
+CREATE INDEX bl_i ON bl USING bloom (i, t) WITH (length = 80, col1 = 2, col2 = 4);
+--
+tag: CREATE INDEX
+
+=== #7 (line 8)
+SELECT pg_get_indexdef('bl_i'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX bl_i ON public.bl USING bloom (i, t) WITH (length='80', col1='2', col2='4')
+tag: SELECT 1
+
+=== #8 (line 9)
+SELECT reloptions FROM pg_class WHERE relname = 'bl_i';
+--
+columns: reloptions (? 1009)
+row: {length=80,col1=2,col2=4}
+tag: SELECT 1
+
+=== #9 (line 10)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #10 (line 11)
+EXPLAIN (COSTS OFF) SELECT * FROM bl WHERE i = 7 AND t = 'r7';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bl
+row: "  Recheck Cond: ((i = 7) AND (t = 'r7'::text))"
+row: "  ->  Bitmap Index Scan on bl_i"
+row: "        Index Cond: ((i = 7) AND (t = 'r7'::text))"
+tag: EXPLAIN
+
+=== #11 (line 12)
+EXPLAIN (COSTS OFF) SELECT * FROM bl WHERE t = 'r7';
+--
+columns: "QUERY PLAN" (text 25)
+row: Bitmap Heap Scan on bl
+row: "  Recheck Cond: (t = 'r7'::text)"
+row: "  ->  Bitmap Index Scan on bl_i"
+row: "        Index Cond: (t = 'r7'::text)"
+tag: EXPLAIN
+
+=== #12 (line 13)
+EXPLAIN (COSTS OFF) SELECT * FROM bl WHERE i < 7;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on bl
+row: "  Filter: (i < 7)"
+tag: EXPLAIN
+
+=== #13 (line 14)
+SELECT i, t, v FROM bl WHERE i = 7 AND t = 'r7';
+--
+columns: i (int4 23) | t (text 25) | v (varchar 1043)
+row: 7 | r7 | v2
+tag: SELECT 1
+
+=== #14 (line 15)
+SELECT i, t FROM bl WHERE t = 'r9';
+--
+columns: i (int4 23) | t (text 25)
+row: 9 | r9
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT count(*) FROM bl WHERE i = 7 OR i = 8;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #16 (line 17)
+UPDATE bl SET t = 'seven' WHERE i = 7;
+--
+tag: UPDATE 1
+
+=== #17 (line 18)
+DELETE FROM bl WHERE i = 8;
+--
+tag: DELETE 1
+
+=== #18 (line 19)
+SELECT i, t FROM bl WHERE t = 'seven';
+--
+columns: i (int4 23) | t (text 25)
+row: 7 | seven
+tag: SELECT 1
+
+=== #19 (line 20)
+SELECT count(*) FROM bl WHERE i = 8;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT count(*) FROM bl WHERE i IS NULL;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #21 (line 22)
+CREATE INDEX bl_v ON bl USING bloom (v);
+--
+tag: CREATE INDEX
+
+=== #22 (line 23)
+SELECT count(*) FROM bl WHERE v = 'v1';
+--
+columns: count (int8 20)
+row: 40
+tag: SELECT 1
+
+=== #23 (line 24)
+CREATE INDEX ON bl USING bloom (j);
+--
+ERROR 42704 data type bigint has no default operator class for access method "bloom"
+
+=== #24 (line 25)
+CREATE INDEX ON bl USING bloom (c);
+--
+ERROR 42704 data type character has no default operator class for access method "bloom"
+
+=== #25 (line 26)
+CREATE INDEX ON bl USING bloom (i) WITH (length = 0);
+--
+ERROR 22023 value 0 out of bounds for option "length"
+
+=== #26 (line 27)
+CREATE INDEX ON bl USING bloom (i) WITH (length = 5000);
+--
+ERROR 22023 value 5000 out of bounds for option "length"
+
+=== #27 (line 28)
+CREATE INDEX ON bl USING bloom (i) WITH (col1 = 0);
+--
+ERROR 22023 value 0 out of bounds for option "col1"
+
+=== #28 (line 29)
+CREATE INDEX ON bl USING bloom (i) WITH (col1 = 5000);
+--
+ERROR 22023 value 5000 out of bounds for option "col1"
+
+=== #29 (line 30)
+CREATE INDEX ON bl USING bloom (i) WITH (col33 = 3);
+--
+ERROR 22023 unrecognized parameter "col33"
+
+=== #30 (line 31)
+CREATE INDEX ON bl USING bloom (i) WITH (fillfactor = 50);
+--
+ERROR 22023 unrecognized parameter "fillfactor"
+
+=== #31 (line 32)
+CREATE INDEX ON bl USING bloom (i) WITH (length = abc);
+--
+ERROR 22023 invalid value for integer option "length": abc
+
+=== #32 (line 33)
+CREATE UNIQUE INDEX ON bl USING bloom (i);
+--
+ERROR 0A000 access method "bloom" does not support unique indexes
+
+=== #33 (line 34)
+CREATE INDEX ON bl USING bloom (i DESC);
+--
+ERROR 0A000 access method "bloom" does not support ASC/DESC options
+
+=== #34 (line 35)
+CREATE INDEX ON bl USING bloom (i) INCLUDE (t);
+--
+ERROR 0A000 access method "bloom" does not support included columns
+
+=== #35 (line 36)
+CREATE INDEX ON bl USING bloom (i text_ops);
+--
+ERROR 42804 operator class "text_ops" does not accept data type integer
+
+=== #36 (line 37)
+ALTER TABLE bl ADD EXCLUDE USING bloom (i WITH =);
+--
+ERROR 0A000 access method "bloom" does not support exclusion constraints
+
+=== #37 (line 38)
+CLUSTER bl USING bl_i;
+--
+ERROR 0A000 cannot cluster on index "bl_i" because access method does not support clustering
+
+=== #38 (line 39)
+CREATE INDEX bl_e ON bl USING bloom ((i + 1), lower(t)) WHERE i > 0;
+--
+tag: CREATE INDEX
+
+=== #39 (line 40)
+SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'bl' ORDER BY 1;
+--
+columns: indexname (name 19) | indexdef (text 25)
+row: bl_e | CREATE INDEX bl_e ON public.bl USING bloom (((i + 1)), lower(t)) WHERE (i > 0)
+row: bl_i | CREATE INDEX bl_i ON public.bl USING bloom (i, t) WITH (length='80', col1='2', col2='4')
+row: bl_v | CREATE INDEX bl_v ON public.bl USING bloom (v)
+tag: SELECT 3
+
+=== #40 (line 41)
+SELECT amname, amtype, amhandler FROM pg_am WHERE amname = 'bloom';
+--
+columns: amname (name 19) | amtype (char 18) | amhandler (? 24)
+row: bloom | i | blhandler
+tag: SELECT 1
+
+=== #41 (line 42)
+SELECT opcname, opfname, opcintype::regtype, opcdefault, opckeytype FROM pg_opclass o JOIN pg_am a ON a.oid = opcmethod JOIN pg_opfamily f ON f.oid = opcfamily WHERE amname = 'bloom' ORDER BY 1;
+--
+columns: opcname (name 19) | opfname (name 19) | opcintype (? 2206) | opcdefault (bool 16) | opckeytype (oid 26)
+row: int4_ops | int4_ops | integer | t | 0
+row: text_ops | text_ops | text | t | 0
+tag: SELECT 2
+
+=== #42 (line 43)
+SELECT amopstrategy, amoplefttype::regtype, amopopr FROM pg_amop o JOIN pg_am a ON a.oid = amopmethod WHERE amname = 'bloom' ORDER BY 2;
+--
+columns: amopstrategy (int2 21) | amoplefttype (? 2206) | amopopr (oid 26)
+row: 1 | integer | 96
+row: 1 | text | 98
+tag: SELECT 2
+
+=== #43 (line 44)
+SELECT amprocnum, amproc FROM pg_amproc p JOIN pg_opfamily f ON f.oid = amprocfamily JOIN pg_am a ON a.oid = opfmethod WHERE amname = 'bloom' ORDER BY f.opfname;
+--
+columns: amprocnum (int2 21) | amproc (? 24)
+row: 1 | hashint4
+row: 1 | hashtext
+tag: SELECT 2
+
+=== #44 (line 45)
+RESET enable_seqscan;
+--
+tag: RESET
+
+=== #45 (line 46)
+DROP EXTENSION bloom;
+--
+ERROR 2BP01 cannot drop extension bloom because other objects depend on it
+
+=== #46 (line 47)
+DROP INDEX bl_i, bl_v, bl_e;
+--
+tag: DROP INDEX
+
+=== #47 (line 48)
+DROP EXTENSION bloom;
+--
+tag: DROP EXTENSION
+
+=== #48 (line 49)
+SELECT count(*) FROM pg_am WHERE amname = 'bloom';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #49 (line 50)
+DROP TABLE bl;
+--
+tag: DROP TABLE

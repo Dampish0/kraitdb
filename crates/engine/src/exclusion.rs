@@ -1,4 +1,4 @@
-//! Exclusion constraints on hash and GiST indexes (btree all-`=` ones are
+//! Exclusion constraints on hash, GiST and SP-GiST indexes (btree all-`=` ones are
 //! unique indexes and stay in `index.rs`). A new row conflicts with a
 //! stored row when every key column satisfies its operator.
 //!
@@ -24,12 +24,27 @@ use store::Tid;
 /// Physical spans that hold every row which could conflict with `key`.
 fn candidates(access: &Access, types: &[Type], key: &[Value]) -> Result<Option<methods::Probe>,SqlError> {
     if key.iter().any(Value::is_null) { return Ok(None); }
+    if access.entry_layout() {
+        // Only `=` narrows; any other operator reads its whole column.
+        let mut groups = Vec::new();
+        for (n,(v,op)) in key.iter().zip(&access.operators).enumerate() {
+            let class = access.classes.get(n).and_then(|c| methods::entry_class(*c)).ok_or_else(bad)?;
+            let column = Value::Int2(i16::try_from(n).map_err(|_| bad())?);
+            let entry = match class {
+                am::gin::Class::Scalar | am::gin::Class::Inet if op == "=" => am::gin::keys(class,n,v)?.pop(),
+                _ => None,
+            };
+            let span = entry.unwrap_or_else(|| vec![column]);
+            groups.push((false,vec![(span.clone(),span)]));
+        }
+        return Ok(Some(methods::Probe { groups }));
+    }
     let spans = match access.method {
         am::Method::Hash => {
             let (Some(ty),Some(v)) = (types.first(),key.first()) else { return Err(bad()); };
             am::hash_key(*ty,v)?.map(|k| vec![(k.clone(),k)]).unwrap_or_default()
         }
-        am::Method::Gist => {
+        am::Method::Gist | am::Method::Spgist => {
             let range = types.iter().position(|t| t.family().is_some());
             let n = range.unwrap_or(types.len());
             // Only an equality prefix narrows the scan; `<>` scans the rest.
@@ -51,7 +66,7 @@ fn candidates(access: &Access, types: &[Type], key: &[Value]) -> Result<Option<m
                 }
             }
         }
-        am::Method::Gin => return Err(bad()),
+        am::Method::Gin | am::Method::Bloom | am::Method::Brin => return Err(bad()),
     };
     Ok(Some(methods::Probe { groups: vec![(false,spans)] }))
 }
@@ -76,7 +91,7 @@ fn violation(db: &Engine, table: &Table, index: &Index, key: &[Value], other: &[
         else { format!("conflicting key value violates exclusion constraint \"{}\"",name) };
     let err = SqlError::new("23P01",message).with_constraint("",&table.name,name);
     if !visible.key(&index.keys) { return err; }
-    let names = system::index_columns(table,index,false).join(", ");
+    let names = system::index_columns(db,table,index,false,true).join(", ");
     let show = |k: &[Value]| k.iter().map(|v| db.settings.format(v).unwrap_or_else(|| "null".to_string())).collect::<Vec<_>>().join(", ");
     let existing = if building { "key" } else { "existing key" };
     err.with_detail(format!("Key ({})=({}) conflicts with {} ({})=({}).",names,show(key),existing,names,show(other)))

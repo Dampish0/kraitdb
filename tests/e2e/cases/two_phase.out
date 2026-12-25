@@ -1,0 +1,247 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 5)
+-- setup
+DROP SCHEMA IF EXISTS w18_twophase CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 6)
+CREATE SCHEMA w18_twophase;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 7)
+CREATE TABLE w18_twophase.t (i int);
+--
+tag: CREATE TABLE
+
+=== #4 (line 8)
+SHOW max_prepared_transactions;
+--
+columns: max_prepared_transactions (text 25)
+row: 0
+tag: SHOW
+
+=== #5 (line 9)
+SELECT name, setting, context, vartype, boot_val, min_val, max_val FROM pg_settings WHERE name = 'max_prepared_transactions';
+--
+columns: name (text 25) | setting (text 25) | context (text 25) | vartype (text 25) | boot_val (text 25) | min_val (text 25) | max_val (text 25)
+row: max_prepared_transactions | 0 | postmaster | integer | 0 | 0 | 262143
+tag: SELECT 1
+
+=== #6 (line 10)
+SELECT * FROM pg_prepared_xacts;
+--
+columns: transaction (? 28) | gid (text 25) | prepared (timestamptz 1184) | owner (name 19) | database (name 19)
+tag: SELECT 0
+
+=== #7 (line 12)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #8 (line 13)
+INSERT INTO w18_twophase.t VALUES (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #9 (line 14)
+PREPARE TRANSACTION 'a';
+--
+ERROR 55000 prepared transactions are disabled
+
+=== #10 (line 15)
+SELECT count(*) FROM w18_twophase.t;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #11 (line 16)
+ROLLBACK;
+--
+notice: WARNING 25P01 there is no transaction in progress
+tag: ROLLBACK
+
+=== #12 (line 18)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #13 (line 19)
+PREPARE TRANSACTION 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+--
+ERROR 55000 prepared transactions are disabled
+
+=== #14 (line 20)
+ROLLBACK;
+--
+notice: WARNING 25P01 there is no transaction in progress
+tag: ROLLBACK
+
+=== #15 (line 22)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #16 (line 23)
+SELECT 1/0;
+--
+ERROR 22012 division by zero
+transaction status: E
+
+=== #17 (line 24)
+PREPARE TRANSACTION 'a';
+--
+tag: ROLLBACK
+
+=== #18 (line 26)
+PREPARE TRANSACTION 'a';
+--
+notice: WARNING 25P01 there is no transaction in progress
+tag: ROLLBACK
+
+=== #19 (line 28)
+-- multi
+INSERT INTO w18_twophase.t VALUES (2);
+PREPARE TRANSACTION 'a';
+-- end
+--
+tag: INSERT 0 1
+notice: WARNING 25P01 there is no transaction in progress
+ERROR 55000 prepared transactions are disabled
+
+=== #20 (line 31)
+SELECT i FROM w18_twophase.t;
+--
+columns: i (int4 23)
+tag: SELECT 0
+
+=== #21 (line 32)
+COMMIT PREPARED 'a';
+--
+ERROR 42704 prepared transaction with identifier "a" does not exist
+
+=== #22 (line 33)
+ROLLBACK PREPARED 'a';
+--
+ERROR 42704 prepared transaction with identifier "a" does not exist
+
+=== #23 (line 34)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #24 (line 35)
+COMMIT PREPARED 'a';
+--
+ERROR 25001 COMMIT PREPARED cannot run inside a transaction block
+transaction status: E
+
+=== #25 (line 36)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #26 (line 37)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #27 (line 38)
+ROLLBACK PREPARED 'a';
+--
+ERROR 25001 ROLLBACK PREPARED cannot run inside a transaction block
+transaction status: E
+
+=== #28 (line 39)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #29 (line 40)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #30 (line 41)
+SELECT 1/0;
+--
+ERROR 22012 division by zero
+transaction status: E
+
+=== #31 (line 42)
+COMMIT PREPARED 'a';
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #32 (line 43)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #33 (line 45)
+-- multi
+SELECT 1;
+COMMIT PREPARED 'a';
+-- end
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+ERROR 25001 COMMIT PREPARED cannot run inside a transaction block
+
+=== #34 (line 49)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #35 (line 50)
+LISTEN w18;
+--
+tag: LISTEN
+transaction status: T
+
+=== #36 (line 51)
+PREPARE TRANSACTION 'a';
+--
+ERROR 55000 prepared transactions are disabled
+
+=== #37 (line 53)
+PREPARE transaction AS SELECT 7;
+--
+tag: PREPARE
+
+=== #38 (line 54)
+EXECUTE transaction;
+--
+columns: ?column? (int4 23)
+row: 7
+tag: SELECT 1
+
+=== #39 (line 55)
+DEALLOCATE transaction;
+--
+tag: DEALLOCATE
+
+=== #40 (line 56)
+COMMIT PREPARED;
+--
+ERROR 42601 syntax error at or near ";" [position 16]
+
+=== #41 (line 57)
+DROP SCHEMA w18_twophase CASCADE;
+--
+notice: NOTICE 00000 drop cascades to table w18_twophase.t
+tag: DROP SCHEMA

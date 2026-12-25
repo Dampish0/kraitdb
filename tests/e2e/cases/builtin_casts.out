@@ -1,0 +1,231 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+select c.oid, castsource::regtype, casttarget::regtype, p.proname, castcontext, castmethod
+  from pg_cast c left join pg_proc p on p.oid = c.castfunc
+  where castsource in ('int4'::regtype, 'text'::regtype, 'timestamptz'::regtype, 'jsonb'::regtype)
+    and c.oid < 16384 order by 2::text, 3::text;
+--
+columns: oid (oid 26) | castsource (? 2206) | casttarget (? 2206) | proname (name 19) | castcontext (char 18) | castmethod (char 18)
+row: 10010 | integer | bigint | int8 | i | f
+row: 10011 | integer | smallint | int2 | a | f
+row: 10012 | integer | real | float4 | i | f
+row: 10013 | integer | double precision | float8 | i | f
+row: 10014 | integer | numeric | numeric | i | f
+row: 10032 | integer | money | money | a | f
+row: 10034 | integer | boolean | bool | e | f
+row: 10039 | integer | oid | NULL | i | b
+row: 10046 | integer | regproc | NULL | i | b
+row: 10055 | integer | regprocedure | NULL | i | b
+row: 10062 | integer | regoper | NULL | i | b
+row: 10071 | integer | regoperator | NULL | i | b
+row: 10078 | integer | regclass | NULL | i | b
+row: 10085 | integer | regcollation | NULL | i | b
+row: 10092 | integer | regtype | NULL | i | b
+row: 10099 | integer | regconfig | NULL | i | b
+row: 10106 | integer | regdictionary | NULL | i | b
+row: 10109 | text | regclass | regclass | i | f
+row: 10115 | integer | regrole | NULL | i | b
+row: 10122 | integer | regnamespace | NULL | i | b
+row: 10125 | text | character | NULL | i | b
+row: 10126 | text | character varying | NULL | i | b
+row: 10137 | text | "\"char\"" | char | a | f
+row: 10140 | text | name | name | i | f
+row: 10144 | integer | "\"char\"" | char | e | f
+row: 10159 | timestamp with time zone | date | date | a | f
+row: 10160 | timestamp with time zone | time without time zone | time | a | f
+row: 10161 | timestamp with time zone | timestamp without time zone | timestamp | a | f
+row: 10162 | timestamp with time zone | time with time zone | timetz | a | f
+row: 10186 | integer | bit | bit | e | f
+row: 10193 | text | xml | xml | e | f
+row: 10208 | timestamp with time zone | timestamp with time zone | timestamptz | i | f
+row: 10215 | jsonb | json | NULL | a | i
+row: 10216 | jsonb | boolean | bool | e | f
+row: 10217 | jsonb | numeric | numeric | e | f
+row: 10218 | jsonb | smallint | int2 | e | f
+row: 10219 | jsonb | integer | int4 | e | f
+row: 10220 | jsonb | bigint | int8 | e | f
+row: 10221 | jsonb | real | float4 | e | f
+row: 10222 | jsonb | double precision | float8 | e | f
+tag: SELECT 40
+
+=== #2 (line 6)
+select count(*), count(distinct castsource) from pg_cast where oid < 16384;
+--
+columns: count (int8 20) | count (int8 20)
+row: 229 | 57
+tag: SELECT 1
+
+=== #3 (line 7)
+select count(*) from pg_cast c where c.oid < 16384 and castfunc <> 0
+  and not exists (select 1 from pg_proc p where p.oid = c.castfunc);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #4 (line 9)
+select o.oid, oprname, oprkind, oprcanmerge, oprcanhash, oprleft::regtype, oprright::regtype, oprresult::regtype,
+    oprcom, oprnegate, oprcode, oprrest, oprjoin
+  from pg_operator o where oprleft = 'int4'::regtype and oprright = 'int4'::regtype and o.oid < 16384 order by oid;
+--
+columns: oid (oid 26) | oprname (name 19) | oprkind (char 18) | oprcanmerge (bool 16) | oprcanhash (bool 16) | oprleft (? 2206) | oprright (? 2206) | oprresult (? 2206) | oprcom (oid 26) | oprnegate (oid 26) | oprcode (? 24) | oprrest (? 24) | oprjoin (? 24)
+row: 96 | = | b | t | t | integer | integer | boolean | 96 | 518 | int4eq | eqsel | eqjoinsel
+row: 97 | < | b | f | f | integer | integer | boolean | 521 | 525 | int4lt | scalarltsel | scalarltjoinsel
+row: 514 | * | b | f | f | integer | integer | integer | 514 | 0 | int4mul | - | -
+row: 518 | <> | b | f | f | integer | integer | boolean | 518 | 96 | int4ne | neqsel | neqjoinsel
+row: 521 | > | b | f | f | integer | integer | boolean | 97 | 523 | int4gt | scalargtsel | scalargtjoinsel
+row: 523 | <= | b | f | f | integer | integer | boolean | 525 | 521 | int4le | scalarlesel | scalarlejoinsel
+row: 525 | >= | b | f | f | integer | integer | boolean | 523 | 97 | int4ge | scalargesel | scalargejoinsel
+row: 528 | / | b | f | f | integer | integer | integer | 0 | 0 | int4div | - | -
+row: 530 | % | b | f | f | integer | integer | integer | 0 | 0 | int4mod | - | -
+row: 551 | + | b | f | f | integer | integer | integer | 551 | 0 | int4pl | - | -
+row: 555 | - | b | f | f | integer | integer | integer | 0 | 0 | int4mi | - | -
+row: 1880 | & | b | f | f | integer | integer | integer | 1880 | 0 | int4and | - | -
+row: 1881 | "|" | b | f | f | integer | integer | integer | 1881 | 0 | int4or | - | -
+row: 1882 | # | b | f | f | integer | integer | integer | 1882 | 0 | int4xor | - | -
+row: 1884 | << | b | f | f | integer | integer | integer | 0 | 0 | int4shl | - | -
+row: 1885 | >> | b | f | f | integer | integer | integer | 0 | 0 | int4shr | - | -
+tag: SELECT 16
+
+=== #5 (line 12)
+select oid, oprname, oprleft::regtype, oprright::regtype, oprcode from pg_operator
+  where oprname in ('||', '~~', '@>', '->>', '!!') and oid < 16384 order by oid;
+--
+columns: oid (oid 26) | oprname (name 19) | oprleft (? 2206) | oprright (? 2206) | oprcode (? 24)
+row: 349 | "||" | anycompatiblearray | anycompatible | array_append
+row: 374 | "||" | anycompatible | anycompatiblearray | array_prepend
+row: 375 | "||" | anycompatiblearray | anycompatiblearray | array_cat
+row: 433 | @> | box | point | box_contain_pt
+row: 490 | @> | polygon | polygon | poly_contain
+row: 498 | @> | box | box | box_contain
+row: 654 | "||" | text | text | textcat
+row: 755 | @> | path | point | path_contain_pt
+row: 757 | @> | polygon | point | poly_contain_pt
+row: 759 | @> | circle | point | circle_contain_pt
+row: 968 | @> | aclitem[] | aclitem | aclcontains
+row: 1207 | ~~ | name | text | namelike
+row: 1209 | ~~ | text | text | textlike
+row: 1211 | ~~ | character | text | bpcharlike
+row: 1511 | @> | circle | circle | circle_contain
+row: 1797 | "||" | bit varying | bit varying | bitcat
+row: 2016 | ~~ | bytea | bytea | bytealike
+row: 2018 | "||" | bytea | bytea | byteacat
+row: 2751 | @> | anyarray | anyarray | arraycontains
+row: 2779 | "||" | text | anynonarray | textanycat
+row: 2780 | "||" | anynonarray | text | anytextcat
+row: 2869 | @> | anymultirange | anyelement | multirange_contains_elem
+row: 2870 | @> | anymultirange | anyrange | multirange_contains_range
+row: 2871 | @> | anymultirange | anymultirange | multirange_contains_multirange
+row: 3246 | @> | jsonb | jsonb | jsonb_contains
+row: 3284 | "||" | jsonb | jsonb | jsonb_concat
+row: 3477 | ->> | jsonb | text | jsonb_object_field_text
+row: 3481 | ->> | jsonb | integer | jsonb_array_element_text
+row: 3633 | "||" | tsvector | tsvector | tsvector_concat
+row: 3681 | "||" | tsquery | tsquery | tsquery_or
+row: 3682 | !! | - | tsquery | tsquery_not
+row: 3693 | @> | tsquery | tsquery | tsq_mcontains
+row: 3889 | @> | anyrange | anyelement | range_contains_elem
+row: 3890 | @> | anyrange | anyrange | range_contains
+row: 3963 | ->> | json | text | json_object_field_text
+row: 3965 | ->> | json | integer | json_array_element_text
+row: 4539 | @> | anyrange | anymultirange | range_contains_multirange
+tag: SELECT 37
+
+=== #6 (line 14)
+select count(*) from pg_operator o where o.oid < 16384 and o.oprnamespace = 11
+  and not exists (select 1 from pg_proc p where p.oid = o.oprcode);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #7 (line 16)
+select n.nspname, o.oprname, format_type(o.oprleft, null), format_type(o.oprright, null), format_type(o.oprresult, null)
+  from pg_operator o left join pg_namespace n on n.oid = o.oprnamespace
+  where o.oprname = '##' and pg_operator_is_visible(o.oid) order by 1, 2, 3, 4;
+--
+columns: nspname (name 19) | oprname (name 19) | format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: pg_catalog | ## | line | lseg | point
+row: pg_catalog | ## | lseg | box | point
+row: pg_catalog | ## | lseg | lseg | point
+row: pg_catalog | ## | point | box | point
+row: pg_catalog | ## | point | line | point
+row: pg_catalog | ## | point | lseg | point
+tag: SELECT 6
+
+=== #8 (line 19)
+select 'int4pl'::regproc, 'eqsel'::regproc;
+--
+columns: regproc (? 24) | regproc (? 24)
+row: int4pl | eqsel
+tag: SELECT 1
+
+=== #9 (line 20)
+select pg_function_is_visible(177);
+--
+columns: pg_function_is_visible (bool 16)
+row: t
+tag: SELECT 1
+
+=== #10 (line 21)
+select oid, conname, conforencoding, contoencoding, condefault, pg_encoding_to_char(conforencoding),
+    pg_encoding_to_char(contoencoding), pg_conversion_is_visible(oid)
+  from pg_conversion where conname in ('iso_8859_1_to_utf8', 'utf8_to_iso_8859_1') order by 1;
+--
+columns: oid (oid 26) | conname (name 19) | conforencoding (int4 23) | contoencoding (int4 23) | condefault (bool 16) | pg_encoding_to_char (name 19) | pg_encoding_to_char (name 19) | pg_conversion_is_visible (bool 16)
+row: 4518 | iso_8859_1_to_utf8 | 8 | 6 | t | LATIN1 | UTF8 | t
+row: 4519 | utf8_to_iso_8859_1 | 6 | 8 | t | UTF8 | LATIN1 | t
+tag: SELECT 2
+
+=== #11 (line 25)
+select backend_type, object, context, reads is null, read_time is null, writes is null, write_time is null,
+    writebacks is null, writeback_time is null, extends is null, extend_time is null, op_bytes, hits is null,
+    evictions is null, reuses is null, fsyncs is null, fsync_time is null
+  from pg_stat_io order by 1, 2, 3;
+--
+columns: backend_type (text 25) | object (text 25) | context (text 25) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | op_bytes (int8 20) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: autovacuum launcher | relation | bulkread | f | f | f | f | f | f | t | t | 8192 | f | f | f | t | t
+row: autovacuum launcher | relation | normal | f | f | f | f | f | f | t | t | 8192 | f | f | t | f | f
+row: autovacuum worker | relation | bulkread | f | f | f | f | f | f | t | t | 8192 | f | f | f | t | t
+row: autovacuum worker | relation | normal | f | f | f | f | f | f | f | f | 8192 | f | f | t | f | f
+row: autovacuum worker | relation | vacuum | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: background worker | relation | bulkread | f | f | f | f | f | f | t | t | 8192 | f | f | f | t | t
+row: background worker | relation | bulkwrite | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: background worker | relation | normal | f | f | f | f | f | f | f | f | 8192 | f | f | t | f | f
+row: background worker | relation | vacuum | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: background worker | temp relation | normal | f | f | f | f | t | t | f | f | 8192 | f | f | t | t | t
+row: background writer | relation | normal | t | t | f | f | f | f | t | t | 8192 | t | t | t | f | f
+row: checkpointer | relation | normal | t | t | f | f | f | f | t | t | 8192 | t | t | t | f | f
+row: client backend | relation | bulkread | f | f | f | f | f | f | t | t | 8192 | f | f | f | t | t
+row: client backend | relation | bulkwrite | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: client backend | relation | normal | f | f | f | f | f | f | f | f | 8192 | f | f | t | f | f
+row: client backend | relation | vacuum | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: client backend | temp relation | normal | f | f | f | f | t | t | f | f | 8192 | f | f | t | t | t
+row: slotsync worker | relation | bulkread | f | f | f | f | f | f | t | t | 8192 | f | f | f | t | t
+row: slotsync worker | relation | bulkwrite | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: slotsync worker | relation | normal | f | f | f | f | f | f | f | f | 8192 | f | f | t | f | f
+row: slotsync worker | relation | vacuum | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: slotsync worker | temp relation | normal | f | f | f | f | t | t | f | f | 8192 | f | f | t | t | t
+row: standalone backend | relation | bulkread | f | f | f | f | f | f | t | t | 8192 | f | f | f | t | t
+row: standalone backend | relation | bulkwrite | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: standalone backend | relation | normal | f | f | f | f | f | f | f | f | 8192 | f | f | t | f | f
+row: standalone backend | relation | vacuum | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: startup | relation | bulkread | f | f | f | f | f | f | t | t | 8192 | f | f | f | t | t
+row: startup | relation | bulkwrite | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: startup | relation | normal | f | f | f | f | f | f | f | f | 8192 | f | f | t | f | f
+row: startup | relation | vacuum | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: walsender | relation | bulkread | f | f | f | f | f | f | t | t | 8192 | f | f | f | t | t
+row: walsender | relation | bulkwrite | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: walsender | relation | normal | f | f | f | f | f | f | f | f | 8192 | f | f | t | f | f
+row: walsender | relation | vacuum | f | f | f | f | f | f | f | f | 8192 | f | f | f | t | t
+row: walsender | temp relation | normal | f | f | f | f | t | t | f | f | 8192 | f | f | t | t | t
+tag: SELECT 35
+
+=== #12 (line 29)
+select pg_typeof(reads), pg_typeof(read_time), pg_typeof(stats_reset) from pg_stat_io limit 1;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: bigint | double precision | timestamp with time zone
+tag: SELECT 1

@@ -345,6 +345,7 @@ impl Engine {
             return Err(SqlError::new("55006", format!("source database \"{}\" is being accessed by other users", template_name))
                 .with_detail(others(busy)));
         }
+        self.no_prepared_in(source, &format!("source database \"{}\"", template_name))?;
         // Valid in PostgreSQL, so reported only where it would succeed.
         if enc != "UTF8" {
             return Err(SqlError::new("0A000", format!("encoding \"{}\" is not supported: rattleDB databases are UTF8", enc)));
@@ -409,6 +410,13 @@ impl Engine {
             return Err(SqlError::new("55006", format!("database \"{}\" is being accessed by other users", name))
                 .with_detail(others(busy.len())));
         }
+        if force && self.prepared_in(id) > 0 {
+            let n = self.prepared_in(id);
+            return Err(SqlError::new("55006", format!("database \"{}\" is being used by prepared transactions", name))
+                .with_detail(if n == 1 { "There is 1 prepared transaction using the database.".to_string() }
+                    else { format!("There are {} prepared transactions using the database.", n) }));
+        }
+        self.no_prepared_in(id, &format!("database \"{}\"", name))?;
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.drop_space(id)?;
         // Counters are not transactional; a reused OID must start at zero.
         self.counters.forget_database(id);
@@ -443,6 +451,7 @@ impl Engine {
                 return Err(SqlError::new("55006", format!("database \"{}\" is being accessed by other users", name))
                     .with_detail(others(busy)));
             }
+            self.no_prepared_in(id, &format!("database \"{}\"", name))?;
             d.name = new;
         } else if c.eat("owner") {
             c.need("to")?;
@@ -515,7 +524,11 @@ impl Engine {
         let Some(Statement::Setting { command, name, value }) = stmts.first() else {
             return Err(SqlError::new("42601", format!("syntax error at or near \"{}\"", sql.split_whitespace().next().unwrap_or(""))));
         };
+        if command != "set" && command != "reset" || matches!(name.as_str(),"role"|"session_authorization"|"transaction"|"characteristics") {
+            return Err(SqlError::new("0A000", format!("\"{}\" cannot be stored as a login setting yet", name)));
+        }
         let mut test = Settings::new("");
+        test.is_superuser = self.superuser();
         if !(command == "reset" && name == "all") { test.run(command, name, value.as_deref())?; }
         let existing = self.sec().db_settings.iter().find(|(_, x)| x.database == database && x.role == role).map(|(&k, x)| (k, x.clone()));
         let (key, mut entry) = match existing {

@@ -1,0 +1,242 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+create table vl(id serial primary key, a int, b text);
+--
+tag: CREATE TABLE
+
+=== #2 (line 2)
+values (1,'x'), (2,'y'), (3,null) order by 1 desc;
+--
+columns: column1 (int4 23) | column2 (text 25)
+row: 3 | NULL
+row: 2 | y
+row: 1 | x
+tag: SELECT 3
+
+=== #3 (line 3)
+values (1), (2.5), (null), (4::bigint) order by 1 nulls first limit 3;
+--
+columns: column1 (numeric 1700)
+row: NULL
+row: 1
+row: 2.5
+tag: SELECT 3
+
+=== #4 (line 4)
+select pg_typeof(column1), pg_typeof(column2) from (values (null, null), (1, 'a'), (2.5, null)) v;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206)
+row: numeric | text
+row: numeric | text
+row: numeric | text
+tag: SELECT 3
+
+=== #5 (line 5)
+values (1), ('2'), (3);
+--
+columns: column1 (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #6 (line 6)
+values ('a'), ('b'), (null);
+--
+columns: column1 (text 25)
+row: a
+row: b
+row: NULL
+tag: SELECT 3
+
+=== #7 (line 7)
+values (1), (true), (3);
+--
+ERROR 42804 VALUES types integer and boolean cannot be matched [position 14]
+
+=== #8 (line 8)
+values (1,2), (3);
+--
+ERROR 42601 VALUES lists must all be the same length [position 16]
+
+=== #9 (line 9)
+values (1), (2), (3,4);
+--
+ERROR 42601 VALUES lists must all be the same length [position 19]
+
+=== #10 (line 10)
+values (1), (2), ('x');
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 19]
+
+=== #11 (line 11)
+values ('2020-01-01'), (date '2021-01-01'), ('x');
+--
+ERROR 22007 invalid input syntax for type date: "x" [position 46]
+
+=== #12 (line 12)
+select * from (values (1,'a'), (2,'b'), (3,'c')) as t(n, s) where n > 1 order by n;
+--
+columns: n (int4 23) | s (text 25)
+row: 2 | b
+row: 3 | c
+tag: SELECT 2
+
+=== #13 (line 13)
+select x, (select sum(column1) from (values (x), (x+1), (x+2)) v) from generate_series(1,3) x;
+--
+columns: x (int4 23) | sum (int8 20)
+row: 1 | 6
+row: 2 | 9
+row: 3 | 12
+tag: SELECT 3
+
+=== #14 (line 14)
+select count(*), sum(n), min(n), max(n) from (select 1 from generate_series(1,2)) s, (values (1),(2),(3),(4)) v(n);
+--
+columns: count (int8 20) | sum (int8 20) | min (int4 23) | max (int4 23)
+row: 8 | 20 | 1 | 4
+tag: SELECT 1
+
+=== #15 (line 15)
+insert into vl(a, b) select p0::int, p1::text from (values (1,'one',0), (2,'two',1), (3,'three',2)) as sen(p0, p1, num) order by num returning id, a, b;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25)
+row: 1 | 1 | one
+row: 2 | 2 | two
+row: 3 | 3 | three
+tag: INSERT 0 3
+
+=== #16 (line 16)
+insert into vl(a, b) values (4,'four'), (5,default), (default,'six') returning id, a, b;
+--
+columns: id (int4 23) | a (int4 23) | b (text 25)
+row: 4 | 4 | four
+row: 5 | 5 | NULL
+row: 6 | NULL | six
+tag: INSERT 0 3
+
+=== #17 (line 17)
+with t(n) as (values (1),(2),(3)) select n, n*2 from t order by n;
+--
+columns: n (int4 23) | ?column? (int4 23)
+row: 1 | 2
+row: 2 | 4
+row: 3 | 6
+tag: SELECT 3
+
+=== #18 (line 18)
+with recursive t(n) as (values (1),(10),(100) union all select n+1 from t where n%10 < 3) select n from t order by n;
+--
+columns: n (int4 23)
+row: 1
+row: 2
+row: 3
+row: 10
+row: 11
+row: 12
+row: 13
+row: 100
+row: 101
+row: 102
+row: 103
+tag: SELECT 11
+
+=== #19 (line 19)
+values (1),(2),(2),(3) union values (3),(4),(5) order by 1;
+--
+columns: column1 (int4 23)
+row: 1
+row: 2
+row: 3
+row: 4
+row: 5
+tag: SELECT 5
+
+=== #20 (line 20)
+values (1),(2),(2),(3) except all values (2),(3),(3);
+--
+columns: column1 (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #21 (line 21)
+select 2 in (values (1),(2),(3)), 5 in (values (1),(2),(3)), 5 not in (values (1),(2),(null));
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | NULL
+tag: SELECT 1
+
+=== #22 (line 22)
+create view vv as select * from (values (1,'a'::text), (2,null), (3,'c')) v(n,s);
+--
+tag: CREATE VIEW
+
+=== #23 (line 23)
+select * from vv order by n;
+--
+columns: n (int4 23) | s (text 25)
+row: 1 | a
+row: 2 | NULL
+row: 3 | c
+tag: SELECT 3
+
+=== #24 (line 24)
+select pg_get_viewdef('vv'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT n,\n    s\n   FROM ( VALUES (1,'a'::text), (2,NULL::text), (3,'c'::text)) v(n, s);"
+tag: SELECT 1
+
+=== #25 (line 25)
+select count(*) from (values (1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12),(13),(14),(15),(16),(17),(18),(19),(20),(21),(22),(23),(24),(25),(26),(27),(28),(29),(30),(31),(32),(33),(34),(35),(36),(37),(38),(39),(40),(41),(42),(43),(44),(45),(46),(47),(48),(49),(50),(51),(52),(53),(54),(55),(56),(57),(58),(59),(60),(61),(62),(63),(64),(65),(66),(67),(68),(69),(70),(71),(72),(73),(74),(75),(76),(77),(78),(79),(80)) v;
+--
+columns: count (int8 20)
+row: 80
+tag: SELECT 1
+
+=== #26 (line 26)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #27 (line 27)
+declare c scroll cursor for values (1),(2),(3);
+--
+tag: DECLARE CURSOR
+transaction status: T
+
+=== #28 (line 28)
+fetch last from c;
+--
+columns: column1 (int4 23)
+row: 3
+tag: FETCH 1
+transaction status: T
+
+=== #29 (line 29)
+fetch prior from c;
+--
+columns: column1 (int4 23)
+row: 2
+tag: FETCH 1
+transaction status: T
+
+=== #30 (line 30)
+commit;
+--
+tag: COMMIT
+
+=== #31 (line 31)
+drop view vv;
+--
+tag: DROP VIEW
+
+=== #32 (line 32)
+drop table vl;
+--
+tag: DROP TABLE

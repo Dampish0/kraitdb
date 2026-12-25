@@ -74,6 +74,12 @@ impl<T: Subtype> Range<T> {
     pub fn parse(s: &str) -> Res<Self> { Self::parse_in(s, Session::new(Zone::UTC, 0)?) }
 
     pub fn parse_in(s: &str, session: Session) -> Res<Self> {
+        Self::parse_with(s, &|text| T::parse_in(text, session))
+    }
+
+    /// Parse with the subtype's input function, for a subtype that only the
+    /// database knows.
+    pub fn parse_with(s: &str, input: &dyn Fn(&str) -> Res<T>) -> Res<Self> {
         let text = s.trim_matches(space);
         let bad = |msg: &str| malformed(s, msg, false);
         if empty_prefix(text) {
@@ -92,7 +98,7 @@ impl<T: Subtype> Range<T> {
         if end == ',' { return Err(bad("Too many commas.")); }
         if chars.next().is_some() { return Err(bad("Junk after right parenthesis or bracket.")); }
         let parse = |v: Option<String>| match v {
-            Some(text) => T::parse_in(&text, session).map(Some),
+            Some(text) => input(&text).map(Some),
             None => Ok(None),
         };
         Self::make(parse(lo)?, parse(hi)?, li, end == ']')
@@ -119,12 +125,14 @@ impl<T: Subtype> Range<T> {
         Ok(out)
     }
 
-    pub fn recv(bytes: &[u8]) -> Res<Self> {
+    pub fn recv(bytes: &[u8]) -> Res<Self> { Self::recv_with(bytes, &|data| T::recv(data)) }
+
+    pub fn recv_with(bytes: &[u8], input: &dyn Fn(&[u8]) -> Res<T>) -> Res<Self> {
         let (&flags, mut rest) = bytes.split_first().ok_or_else(binary)?;
         if flags == 1 && rest.is_empty() { return Ok(Self::empty()); }
         if flags & !30 != 0 || flags & 10 == 10 || flags & 20 == 20 { return Err(binary()); }
-        let lo = if flags & 8 == 0 { Some(T::recv(payload(&mut rest)?)?) } else { None };
-        let hi = if flags & 16 == 0 { Some(T::recv(payload(&mut rest)?)?) } else { None };
+        let lo = if flags & 8 == 0 { Some(input(payload(&mut rest)?)?) } else { None };
+        let hi = if flags & 16 == 0 { Some(input(payload(&mut rest)?)?) } else { None };
         if !rest.is_empty() { return Err(binary()); }
         Self::make(lo, hi, flags & 2 != 0, flags & 4 != 0)
     }
@@ -154,6 +162,10 @@ impl<T: Subtype> Multirange<T> {
     pub fn parse(s: &str) -> Res<Self> { Self::parse_in(s, Session::new(Zone::UTC, 0)?) }
 
     pub fn parse_in(s: &str, session: Session) -> Res<Self> {
+        Self::parse_with(s, &|text| T::parse_in(text, session))
+    }
+
+    pub fn parse_with(s: &str, input: &dyn Fn(&str) -> Res<T>) -> Res<Self> {
         let bad = |msg: &str| malformed(s, msg, true);
         let mut rest = s.trim_matches(space).strip_prefix('{')
             .ok_or_else(|| bad("Missing left brace."))?.trim_start_matches(space);
@@ -162,7 +174,7 @@ impl<T: Subtype> Multirange<T> {
             loop {
                 if rest.is_empty() { return Err(bad(END)); }
                 let n = component(rest, s)?;
-                parts.push(Range::parse_in(rest.get(..n).ok_or_else(|| bad(END))?, session)?);
+                parts.push(Range::parse_with(rest.get(..n).ok_or_else(|| bad(END))?, input)?);
                 rest = rest.get(n..).ok_or_else(|| bad(END))?.trim_start_matches(space);
                 if rest.starts_with('}') { break; }
                 if rest.is_empty() { return Err(bad(END)); }
@@ -195,11 +207,13 @@ impl<T: Subtype> Multirange<T> {
         Ok(out)
     }
 
-    pub fn recv(mut bytes: &[u8]) -> Res<Self> {
+    pub fn recv(bytes: &[u8]) -> Res<Self> { Self::recv_with(bytes, &|data| T::recv(data)) }
+
+    pub fn recv_with(mut bytes: &[u8], input: &dyn Fn(&[u8]) -> Res<T>) -> Res<Self> {
         let n = length(&mut bytes)?;
         if n > bytes.len() / 5 { return Err(binary()); }
         let mut parts = Vec::new();
-        for _ in 0..n { parts.push(Range::recv(payload(&mut bytes)?)?); }
+        for _ in 0..n { parts.push(Range::recv_with(payload(&mut bytes)?, input)?); }
         if !bytes.is_empty() { return Err(binary()); }
         Ok(Self::new(parts))
     }

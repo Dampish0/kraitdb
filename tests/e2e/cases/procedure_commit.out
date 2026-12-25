@@ -1,0 +1,767 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA procedure_commit;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+SET search_path=procedure_commit;
+--
+tag: SET
+
+=== #3 (line 4)
+CREATE TABLE t(a int);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE PROCEDURE p1() LANGUAGE plpgsql AS $$ BEGIN FOR i IN 1..4 LOOP INSERT INTO t VALUES (i); IF i%2=0 THEN COMMIT; ELSE ROLLBACK; END IF; END LOOP; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #5 (line 6)
+CALL p1();
+--
+tag: CALL
+
+=== #6 (line 7)
+SELECT * FROM t;
+--
+columns: a (int4 23)
+row: 2
+row: 4
+tag: SELECT 2
+
+=== #7 (line 8)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #8 (line 9)
+CALL p1();
+--
+ERROR 2D000 invalid transaction termination
+transaction status: E
+
+=== #9 (line 10)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #10 (line 11)
+DO $$ BEGIN INSERT INTO t VALUES (10); COMMIT; INSERT INTO t VALUES (11); ROLLBACK; END $$;
+--
+tag: DO
+
+=== #11 (line 12)
+SELECT * FROM t;
+--
+columns: a (int4 23)
+row: 2
+row: 4
+row: 10
+tag: SELECT 3
+
+=== #12 (line 13)
+DO $$ BEGIN BEGIN INSERT INTO t VALUES (12); COMMIT; EXCEPTION WHEN division_by_zero THEN NULL; END; END $$;
+--
+ERROR 2D000 cannot commit while a subtransaction is active
+
+=== #13 (line 14)
+DO $$ BEGIN BEGIN INSERT INTO t VALUES (12); ROLLBACK; EXCEPTION WHEN division_by_zero THEN NULL; END; END $$;
+--
+ERROR 2D000 cannot roll back while a subtransaction is active
+
+=== #14 (line 15)
+DO $$ BEGIN BEGIN PERFORM 1/0; EXCEPTION WHEN division_by_zero THEN INSERT INTO t VALUES (13); COMMIT; END; END $$;
+--
+tag: DO
+
+=== #15 (line 16)
+SELECT * FROM t;
+--
+columns: a (int4 23)
+row: 2
+row: 4
+row: 10
+row: 13
+tag: SELECT 4
+
+=== #16 (line 17)
+CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ BEGIN COMMIT; RETURN 1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #17 (line 18)
+SELECT f();
+--
+ERROR 2D000 invalid transaction termination
+
+=== #18 (line 19)
+CREATE PROCEDURE p2() LANGUAGE plpgsql SET work_mem='1MB' AS $$ BEGIN COMMIT; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #19 (line 20)
+CALL p2();
+--
+ERROR 2D000 invalid transaction termination
+
+=== #20 (line 21)
+CREATE PROCEDURE p3() LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN COMMIT; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #21 (line 22)
+CALL p3();
+--
+ERROR 2D000 invalid transaction termination
+
+=== #22 (line 23)
+CREATE PROCEDURE p4() LANGUAGE plpgsql AS $$ BEGIN INSERT INTO t VALUES (20); CALL p1(); INSERT INTO t VALUES (21); END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #23 (line 24)
+CALL p4();
+--
+tag: CALL
+
+=== #24 (line 25)
+SELECT * FROM t;
+--
+columns: a (int4 23)
+row: 2
+row: 4
+row: 10
+row: 13
+row: 2
+row: 4
+row: 21
+tag: SELECT 7
+
+=== #25 (line 26)
+CREATE PROCEDURE p5() LANGUAGE sql AS $$ CALL p1() $$;
+--
+tag: CREATE PROCEDURE
+
+=== #26 (line 27)
+CALL p5();
+--
+ERROR 2D000 invalid transaction termination
+
+=== #27 (line 28)
+CREATE PROCEDURE p6() LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'COMMIT'; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #28 (line 29)
+CALL p6();
+--
+ERROR 0A000 EXECUTE of transaction commands is not implemented
+
+=== #29 (line 30)
+CREATE PROCEDURE p7() LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'CALL p1()'; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #30 (line 31)
+CALL p7();
+--
+ERROR 2D000 invalid transaction termination
+
+=== #31 (line 32)
+CREATE PROCEDURE p8() LANGUAGE plpgsql AS $$ BEGIN BEGIN; END $$;
+--
+ERROR 42601 syntax error at or near ";" [position 57]
+
+=== #32 (line 33)
+CREATE PROCEDURE p9() LANGUAGE plpgsql AS $$ BEGIN SAVEPOINT x; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #33 (line 34)
+CALL p9();
+--
+ERROR 0A000 unsupported transaction command in PL/pgSQL
+
+=== #34 (line 35)
+CREATE PROCEDURE p10() LANGUAGE plpgsql AS $$ DECLARE r record; BEGIN FOR r IN SELECT * FROM t ORDER BY a LOOP INSERT INTO t VALUES (r.a+100); COMMIT; END LOOP; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #35 (line 36)
+CALL p10();
+--
+tag: CALL
+
+=== #36 (line 37)
+SELECT * FROM t ORDER BY a;
+--
+columns: a (int4 23)
+row: 2
+row: 2
+row: 4
+row: 4
+row: 10
+row: 13
+row: 21
+row: 102
+row: 102
+row: 104
+row: 104
+row: 110
+row: 113
+row: 121
+tag: SELECT 14
+
+=== #37 (line 38)
+CREATE PROCEDURE p11() LANGUAGE plpgsql AS $$ DECLARE r record; BEGIN FOR r IN UPDATE t SET a=a RETURNING a LOOP COMMIT; END LOOP; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #38 (line 39)
+CALL p11();
+--
+ERROR 55000 cannot perform transaction commands inside a cursor loop that is not read-only
+
+=== #39 (line 40)
+CREATE PROCEDURE p12() LANGUAGE plpgsql AS $$ DECLARE c CURSOR FOR SELECT * FROM t; x int; BEGIN OPEN c; FETCH c INTO x; COMMIT; FETCH c INTO x; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #40 (line 41)
+CALL p12();
+--
+ERROR 34000 cursor "<unnamed portal 3>" does not exist
+
+=== #41 (line 42)
+CREATE PROCEDURE p13() LANGUAGE plpgsql AS $$ BEGIN SET LOCAL work_mem='1MB'; RAISE NOTICE '%', current_setting('work_mem'); COMMIT; RAISE NOTICE '%', current_setting('work_mem'); SET work_mem='2MB'; COMMIT; RAISE NOTICE '%', current_setting('work_mem'); ROLLBACK; RAISE NOTICE '%', current_setting('work_mem'); END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #42 (line 43)
+CALL p13();
+--
+notice: NOTICE 00000 1MB
+notice: NOTICE 00000 4MB
+notice: NOTICE 00000 2MB
+notice: NOTICE 00000 2MB
+tag: CALL
+
+=== #43 (line 44)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 2MB
+tag: SHOW
+
+=== #44 (line 45)
+RESET work_mem;
+--
+tag: RESET
+
+=== #45 (line 46)
+CREATE PROCEDURE p14() LANGUAGE plpgsql AS $$ DECLARE a timestamptz := now(); BEGIN PERFORM pg_sleep(0.01); COMMIT; RAISE NOTICE '% %', now() > a, now() = statement_timestamp(); END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #46 (line 47)
+CALL p14();
+--
+notice: NOTICE 00000 t f
+tag: CALL
+
+=== #47 (line 48)
+DO $$ BEGIN COMMIT WORK; END $$;
+--
+ERROR 42601 syntax error at or near "WORK" [position 20]
+
+=== #48 (line 49)
+CREATE PROCEDURE p15() LANGUAGE plpgsql AS $$ BEGIN COMMIT; SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; RAISE NOTICE '%', current_setting('transaction_isolation'); COMMIT AND CHAIN; RAISE NOTICE '%', current_setting('transaction_isolation'); COMMIT; RAISE NOTICE '%', current_setting('transaction_isolation'); COMMIT AND NO CHAIN; ROLLBACK AND CHAIN; ROLLBACK AND NO CHAIN; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #49 (line 50)
+CALL p15();
+--
+notice: NOTICE 00000 repeatable read
+notice: NOTICE 00000 repeatable read
+notice: NOTICE 00000 read committed
+tag: CALL
+
+=== #50 (line 51)
+CREATE PROCEDURE p16() LANGUAGE plpgsql AS $$ BEGIN CREATE TABLE made(x int); INSERT INTO made VALUES (1); COMMIT; INSERT INTO made VALUES (2); COMMIT; CREATE TABLE gone(x int); ROLLBACK; INSERT INTO made VALUES (3); END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #51 (line 52)
+CALL p16();
+--
+tag: CALL
+
+=== #52 (line 53)
+SELECT * FROM made;
+--
+columns: x (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #53 (line 54)
+SELECT * FROM gone;
+--
+ERROR 42P01 relation "gone" does not exist [position 15]
+
+=== #54 (line 55)
+CREATE PROCEDURE p17(INOUT x int) LANGUAGE plpgsql AS $$ BEGIN x := x+1; COMMIT; x := x+1; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #55 (line 56)
+CALL p17(1);
+--
+columns: x (int4 23)
+row: 3
+tag: CALL
+
+=== #56 (line 57)
+CREATE PROCEDURE p18() LANGUAGE plpgsql AS $$ BEGIN INSERT INTO t VALUES (500); COMMIT; PERFORM 1/0; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #57 (line 58)
+CALL p18();
+--
+ERROR 22012 division by zero
+
+=== #58 (line 59)
+SELECT count(*) FROM t WHERE a=500;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #59 (line 60)
+CREATE TABLE d(a int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #60 (line 61)
+CREATE TABLE e(a int REFERENCES d DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #61 (line 62)
+CREATE PROCEDURE p19() LANGUAGE plpgsql AS $$ BEGIN INSERT INTO e VALUES (1); COMMIT; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #62 (line 63)
+CALL p19();
+--
+ERROR 23503 insert or update on table "e" violates foreign key constraint "e_a_fkey"
+
+=== #63 (line 64)
+CREATE PROCEDURE p20() LANGUAGE plpgsql AS $$ BEGIN BEGIN CALL p1(); EXCEPTION WHEN OTHERS THEN RAISE NOTICE '% %', sqlstate, sqlerrm; END; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #64 (line 65)
+CALL p20();
+--
+notice: NOTICE 00000 2D000 invalid transaction termination
+tag: CALL
+
+=== #65 (line 66)
+CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN COMMIT; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #66 (line 67)
+CREATE TRIGGER tt BEFORE INSERT ON d FOR EACH ROW EXECUTE FUNCTION tf();
+--
+tag: CREATE TRIGGER
+
+=== #67 (line 68)
+INSERT INTO d VALUES (1);
+--
+ERROR 2D000 invalid transaction termination
+
+=== #68 (line 69)
+CREATE FUNCTION g() RETURNS int LANGUAGE plpgsql AS $$ BEGIN CALL p1(); RETURN 1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #69 (line 70)
+SELECT g();
+--
+ERROR 2D000 invalid transaction termination
+
+=== #70 (line 71)
+DO $$ BEGIN CALL p17(3); END $$;
+--
+ERROR 42601 procedure parameter "x" is an output parameter but corresponding argument is not writable
+
+=== #71 (line 72)
+DO $$ DECLARE v int := 3; BEGIN CALL p17(v); RAISE NOTICE '%', v; END $$;
+--
+notice: NOTICE 00000 5
+tag: DO
+
+=== #72 (line 73)
+TRUNCATE t;
+--
+tag: TRUNCATE TABLE
+
+=== #73 (line 74)
+DO $$ BEGIN SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; RAISE NOTICE '%', current_setting('transaction_isolation'); END $$;
+--
+ERROR 25001 SET TRANSACTION ISOLATION LEVEL must be called before any query
+
+=== #74 (line 75)
+DO $$ BEGIN COMMIT; SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; RAISE NOTICE '%', current_setting('transaction_isolation'); COMMIT AND CHAIN; RAISE NOTICE '%', current_setting('transaction_isolation'); COMMIT; RAISE NOTICE '%', current_setting('transaction_isolation'); END $$;
+--
+notice: NOTICE 00000 repeatable read
+notice: NOTICE 00000 repeatable read
+notice: NOTICE 00000 read committed
+tag: DO
+
+=== #75 (line 76)
+CREATE PROCEDURE iso() LANGUAGE plpgsql AS $$ BEGIN SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; RAISE NOTICE '%', current_setting('transaction_isolation'); END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #76 (line 77)
+CALL iso();
+--
+ERROR 25001 SET TRANSACTION ISOLATION LEVEL must be called before any query
+
+=== #77 (line 78)
+DO $$ BEGIN COMMIT; SET TRANSACTION READ ONLY; COMMIT AND CHAIN; INSERT INTO t VALUES (1); END $$;
+--
+ERROR 25006 cannot execute INSERT in a read-only transaction
+
+=== #78 (line 79)
+CREATE PROCEDURE o(IN a int, OUT b int, INOUT c text DEFAULT 'q') LANGUAGE plpgsql AS $$ BEGIN b := a*2; c := c||'!'; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #79 (line 80)
+DO $$ DECLARE x int; y text := 'z'; r record; BEGIN CALL o(1,x,y); RAISE NOTICE '% %',x,y; CALL o(b=>x, a=>5, c=>y); RAISE NOTICE '% %',x,y; END $$;
+--
+notice: NOTICE 00000 2 z!
+notice: NOTICE 00000 10 z!!
+tag: DO
+
+=== #80 (line 81)
+DO $$ DECLARE x int; y text := 'z'; BEGIN CALL o(1,x); END $$;
+--
+ERROR 42601 procedure parameter "c" is an output parameter but corresponding argument is not writable
+
+=== #81 (line 82)
+DO $$ DECLARE x int; y text := 'z'; BEGIN CALL o(1,x+1,y); END $$;
+--
+ERROR 42601 procedure parameter "b" is an output parameter but corresponding argument is not writable
+
+=== #82 (line 83)
+DO $$ DECLARE x int; y text := 'z'; BEGIN CALL o(1,NULL,y); END $$;
+--
+ERROR 42601 procedure parameter "b" is an output parameter but corresponding argument is not writable
+
+=== #83 (line 84)
+CREATE TYPE pr AS (b int, c text);
+--
+tag: CREATE TYPE
+
+=== #84 (line 85)
+DO $$ DECLARE r pr; BEGIN r.c := 'w'; CALL o(1,r.b,r.c); RAISE NOTICE '%', r; END $$;
+--
+notice: NOTICE 00000 (2,w!)
+tag: DO
+
+=== #85 (line 86)
+DO $$ DECLARE x smallint; y varchar(1) := 'z'; BEGIN CALL o(1,x,y); RAISE NOTICE '% %',x,y; END $$;
+--
+ERROR 42601 procedure parameter "b" is an output parameter but corresponding argument is not writable
+
+=== #86 (line 87)
+DO $$ DECLARE x CONSTANT int := 1; y text; BEGIN CALL o(1,x,y); END $$;
+--
+ERROR 22005 variable "x" is declared CONSTANT
+
+=== #87 (line 88)
+DO $$ DECLARE x int; BEGIN CALL o(1,x) INTO x; END $$;
+--
+ERROR 42601 syntax error at or near "INTO" [position 40]
+
+=== #88 (line 89)
+DO $a$ BEGIN DO $b$ BEGIN INSERT INTO t VALUES (7); COMMIT; END $b$; ROLLBACK; END $a$;
+--
+tag: DO
+
+=== #89 (line 90)
+SELECT * FROM t;
+--
+columns: a (int4 23)
+row: 7
+tag: SELECT 1
+
+=== #90 (line 91)
+DO $$ DECLARE x int; y text; BEGIN PERFORM 1 WHERE false; CALL o(1,x,y); RAISE NOTICE '%', FOUND; END $$;
+--
+notice: NOTICE 00000 f
+tag: DO
+
+=== #91 (line 92)
+DO $$ DECLARE r record; BEGIN FOR r IN EXECUTE 'UPDATE t SET a=a RETURNING a' LOOP COMMIT; END LOOP; END $$;
+--
+ERROR 55000 cannot perform transaction commands inside a cursor loop that is not read-only
+
+=== #92 (line 93)
+DO $$ DECLARE r record; BEGIN FOR r IN EXECUTE 'SELECT 1' LOOP COMMIT; END LOOP; END $$;
+--
+tag: DO
+
+=== #93 (line 94)
+INSERT INTO t VALUES (8),(9);
+--
+tag: INSERT 0 2
+
+=== #94 (line 95)
+DO $$ DECLARE c CURSOR FOR SELECT a FROM t ORDER BY a; BEGIN FOR r IN c LOOP INSERT INTO t VALUES (r.a+10); IF r.a=8 THEN ROLLBACK; ELSE COMMIT; END IF; END LOOP; END $$;
+--
+tag: DO
+
+=== #95 (line 96)
+SELECT * FROM t ORDER BY 1;
+--
+columns: a (int4 23)
+row: 7
+row: 8
+row: 9
+row: 17
+row: 19
+tag: SELECT 5
+
+=== #96 (line 97)
+DO $$ DECLARE c CURSOR FOR SELECT a FROM t ORDER BY a; BEGIN FOR r IN c LOOP COMMIT; PERFORM 1/0; END LOOP; END $$;
+--
+ERROR 22012 division by zero
+
+=== #97 (line 98)
+SELECT name FROM pg_cursors;
+--
+columns: name (text 25)
+tag: SELECT 0
+
+=== #98 (line 99)
+DO $$ BEGIN CREATE TEMP TABLE td(a int) ON COMMIT DROP; INSERT INTO td VALUES (1); COMMIT; PERFORM * FROM td; END $$;
+--
+ERROR 42P01 relation "td" does not exist
+
+=== #99 (line 100)
+DO $$ BEGIN CREATE TEMP TABLE te(a int) ON COMMIT DELETE ROWS; INSERT INTO te VALUES (1); COMMIT; RAISE NOTICE '%', (SELECT count(*) FROM te); END $$;
+--
+notice: NOTICE 00000 0
+tag: DO
+
+=== #100 (line 101)
+DO $$ BEGIN PERFORM pg_advisory_xact_lock(5); RAISE NOTICE '%', (SELECT count(*) FROM pg_locks WHERE locktype='advisory' and pid=pg_backend_pid()); COMMIT; RAISE NOTICE '%', (SELECT count(*) FROM pg_locks WHERE locktype='advisory' and pid=pg_backend_pid()); END $$;
+--
+notice: NOTICE 00000 1
+notice: NOTICE 00000 0
+tag: DO
+
+=== #101 (line 102)
+DO $$ BEGIN EXECUTE 'SAVEPOINT a'; END $$;
+--
+ERROR 0A000 EXECUTE of transaction commands is not implemented
+
+=== #102 (line 103)
+DO $$ BEGIN EXECUTE 'ROLLBACK'; END $$;
+--
+ERROR 0A000 EXECUTE of transaction commands is not implemented
+
+=== #103 (line 104)
+DO $$ BEGIN EXECUTE 'START TRANSACTION'; END $$;
+--
+ERROR 0A000 EXECUTE of transaction commands is not implemented
+
+=== #104 (line 105)
+DO $$ BEGIN START TRANSACTION; END $$;
+--
+ERROR 0A000 unsupported transaction command in PL/pgSQL
+
+=== #105 (line 106)
+DO $$ BEGIN PREPARE TRANSACTION 'x'; END $$;
+--
+ERROR 0A000 unsupported transaction command in PL/pgSQL
+
+=== #106 (line 107)
+DO $$ DECLARE commit int; BEGIN commit := 3; RAISE NOTICE '%', commit; END $$;
+--
+notice: NOTICE 00000 3
+tag: DO
+
+=== #107 (line 108)
+DO $$ BEGIN COMMIT AND; END $$;
+--
+ERROR 42601 syntax error at or near ";" [position 23]
+
+=== #108 (line 109)
+DO $$ BEGIN COMMIT AND NO; END $$;
+--
+ERROR 42601 syntax error at or near ";" [position 26]
+
+=== #109 (line 110)
+DO $$ BEGIN PERFORM set_config('work_mem','3MB',true); COMMIT; RAISE NOTICE '%', current_setting('work_mem'); PERFORM set_config('work_mem','5MB',false); ROLLBACK; RAISE NOTICE '%', current_setting('work_mem'); END $$;
+--
+notice: NOTICE 00000 4MB
+notice: NOTICE 00000 4MB
+tag: DO
+
+=== #110 (line 111)
+DO $$ DECLARE x int; BEGIN x := f(); END $$;
+--
+ERROR 2D000 invalid transaction termination
+
+=== #111 (line 112)
+DO $$ BEGIN DECLARE x int := 1; BEGIN COMMIT; RAISE NOTICE '%', x; END; END $$;
+--
+notice: NOTICE 00000 1
+tag: DO
+
+=== #112 (line 113)
+CREATE PROCEDURE rec(n int) LANGUAGE plpgsql AS $$ BEGIN INSERT INTO t VALUES (1000+n); COMMIT; IF n>0 THEN CALL rec(n-1); END IF; ROLLBACK; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #113 (line 114)
+CALL rec(5);
+--
+tag: CALL
+
+=== #114 (line 115)
+SELECT count(*) FROM t WHERE a>=1000;
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #115 (line 116)
+CREATE PROCEDURE alt() LANGUAGE plpgsql AS $$ BEGIN CREATE TABLE q(a int); CALL alt2(); INSERT INTO q VALUES (1,'x'); COMMIT; DROP TABLE q; ROLLBACK; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #116 (line 117)
+CREATE PROCEDURE alt2() LANGUAGE plpgsql AS $$ BEGIN COMMIT; ALTER TABLE q ADD b text; COMMIT; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #117 (line 118)
+CALL alt();
+--
+tag: CALL
+
+=== #118 (line 119)
+SELECT * FROM q;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #119 (line 120)
+CREATE FUNCTION mk2() RETURNS int LANGUAGE plpgsql AS $$ BEGIN CREATE TABLE made2(a int); RETURN 1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #120 (line 121)
+CREATE FUNCTION mk3() RETURNS int LANGUAGE plpgsql AS $$ BEGIN PERFORM mk2(); INSERT INTO made2 VALUES (5); RETURN (SELECT a FROM made2); END $$;
+--
+tag: CREATE FUNCTION
+
+=== #121 (line 122)
+SELECT mk3();
+--
+columns: mk3 (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #122 (line 123)
+DROP TABLE IF EXISTS made2;
+--
+tag: DROP TABLE
+
+=== #123 (line 124)
+DROP FUNCTION mk3();
+--
+tag: DROP FUNCTION
+
+=== #124 (line 125)
+DROP FUNCTION mk2();
+--
+tag: DROP FUNCTION
+
+=== #125 (line 126)
+CREATE FUNCTION an() RETURNS bigint LANGUAGE plpgsql AS $$ BEGIN CREATE TEMP TABLE sq(id serial, a int); ANALYZE sq; INSERT INTO sq(a) VALUES (1); RETURN 1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #126 (line 127)
+SELECT an();
+--
+columns: an (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #127 (line 128)
+INSERT INTO sq(a) VALUES (2) RETURNING id;
+--
+columns: id (int4 23)
+row: 2
+tag: INSERT 0 1
+
+=== #128 (line 129)
+SELECT last_value FROM sq_id_seq;
+--
+columns: last_value (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #129 (line 130)
+ANALYZE sq;
+--
+tag: ANALYZE
+
+=== #130 (line 131)
+select n_live_tup from pg_stat_all_tables where relname='sq';
+--
+columns: n_live_tup (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #131 (line 132)
+DROP TABLE sq;
+--
+tag: DROP TABLE
+
+=== #132 (line 133)
+DROP FUNCTION an();
+--
+tag: DROP FUNCTION
+
+=== #133 (line 134)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #134 (line 135)
+DROP SCHEMA procedure_commit CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 33 other objects
+tag: DROP SCHEMA

@@ -3,6 +3,9 @@
 //! and move. `txn.rs` keeps only the hooks (`Ddl` undo, `resolve`).
 //! See docs/databases.md.
 use crate::txn::{heap, missing};
+use crate::entries::{self, Name};
+use crate::private::Change;
+use crate::snapshot::{Definitions, Edit};
 use crate::{codec::Input, corrupt, recovery, Shared, State, Tid, Txn, SYSTEM, SHARED_SPACE, DEFAULT_SPACE};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -21,11 +24,14 @@ pub(crate) enum Ddl {
 }
 
 impl Ddl {
-    /// Called after the step's compensation record `clr` is logged.
-    pub(crate) fn undo(&self, db: &Shared, s: &mut State, clr: u64) -> Result<(), SqlError> {
+    pub(crate) fn created(&self) -> bool { matches!(self, Ddl::Created(_)) }
+
+    /// Called after the step's compensation record is logged.
+    pub(crate) fn undo(&self, db: &Shared, s: &mut State) -> Result<(), SqlError> {
         match *self {
             Ddl::Created(rel) => {
-                db.wal.flush_to(clr)?;
+                // The file may go before that record is durable: recovery
+                // undoes the same step of the loser, and skips its pages.
                 s.trees.remove(&rel);
                 s.heaps.remove(&rel);
                 s.names.remove(rel);
@@ -49,7 +55,7 @@ impl Ddl {
     }
 }
 
-fn allocate(s: &mut State) -> Result<u32, SqlError> {
+pub(crate) fn allocate(s: &mut State) -> Result<u32, SqlError> {
     let rel = s.next_rel;
     s.next_rel = rel.checked_add(1).ok_or_else(|| SqlError::new("54000", "OID exhausted".to_string()))?;
     Ok(rel)
@@ -100,7 +106,14 @@ impl Names {
 pub(crate) enum Entry<'a> {
     Relation { phys: u32, space: u32, logical: u32 },
     Catalog { space: u32, key: u32, bytes: &'a [u8] },
+    /// One of the `total` rows of an entry that doesn't fit on a page.
+    Part { space: u32, key: u32, index: u32, total: u32, bytes: &'a [u8] },
 }
+
+/// The bytes of an entry in each of its rows, when it takes several.
+const PART: usize = 8000;
+/// The most rows of one entry, which makes 1 GB as in PostgreSQL.
+const PARTS: u32 = 134_217;
 
 pub(crate) fn entry(row: &[u8]) -> Result<Entry<'_>, SqlError> {
     let mut input = Input(row);
@@ -118,6 +131,13 @@ pub(crate) fn entry(row: &[u8]) -> Result<Entry<'_>, SqlError> {
         3 => {
             let id = input.word()?;
             Ok(Entry::Catalog { space: key, key: id, bytes: input.0 })
+        }
+        4 => {
+            let id = input.word()?;
+            let index = input.word()?;
+            let total = input.word()?;
+            if index >= total || total < 2 || total > PARTS || input.0.is_empty() { return Err(corrupt()); }
+            Ok(Entry::Part { space: key, key: id, index, total, bytes: input.0 })
         }
         _ => Err(corrupt()),
     }
@@ -151,26 +171,67 @@ fn catalog_row(space: u32, key: u32, value: &[u8]) -> Vec<u8> {
     row
 }
 
-fn find_by<F: FnMut(&Entry<'_>) -> bool>(s: &State, mut pick: F) -> Result<Option<Tid>, SqlError> {
-    let mut found = None;
-    heap(s, SYSTEM)?.scan(|tid, row| {
-        if pick(&entry(row)?) {
-            if found.is_some() {
-                return Err(corrupt());
+/// The rows that hold an entry: one, or as many as its size takes.
+fn catalog_rows(space: u32, key: u32, value: &[u8]) -> Result<Vec<Vec<u8>>, SqlError> {
+    let whole = catalog_row(space, key, value);
+    if whole.len() <= storage::heap_page::MAX_TUPLE_SIZE { return Ok(vec![whole]); }
+    let total = u32::try_from(value.len().div_ceil(PART)).ok().filter(|n| *n <= PARTS)
+        .ok_or_else(|| SqlError::new("54000", "definition is too large".to_string()))?;
+    Ok((0..total).zip(value.chunks(PART)).map(|(index, bytes)| part_row(space, key, index, total, bytes)).collect())
+}
+
+fn part_row(space: u32, key: u32, index: u32, total: u32, bytes: &[u8]) -> Vec<u8> {
+    let mut row = Vec::with_capacity(bytes.len().saturating_add(17));
+    row.push(4);
+    for n in [space, key, index, total] { row.extend_from_slice(&n.to_le_bytes()); }
+    row.extend_from_slice(bytes);
+    row
+}
+
+/// Visit the whole entries of the databases that `wanted` accepts, in heap
+/// order. An entry in parts comes after the others.
+fn entries_of(s: &State, wanted: &dyn Fn(u32) -> bool, visit: &mut dyn FnMut(u32, Vec<u8>) -> Result<(), SqlError>)
+    -> Result<(), SqlError> {
+    let mut parts: BTreeMap<(u32, u32), (u32, BTreeMap<u32, Vec<u8>>)> = BTreeMap::new();
+    heap(s, SYSTEM)?.scan(|_, row| {
+        match entry(row)? {
+            Entry::Catalog { space, key, bytes } if wanted(space) => visit(key, bytes.to_vec()),
+            Entry::Part { space, key, index, total, bytes } if wanted(space) => {
+                let all = parts.entry((space, key)).or_insert_with(|| (total, BTreeMap::new()));
+                if all.0 != total || all.1.insert(index, bytes.to_vec()).is_some() { return Err(corrupt()); }
+                Ok(())
             }
-            found = Some(tid);
+            _ => Ok(()),
         }
+    })?;
+    for ((_, key), (total, found)) in parts {
+        // Each index is below the total and occurs once.
+        if found.len() != total as usize { return Err(corrupt()); }
+        visit(key, found.into_values().flatten().collect())?;
+    }
+    Ok(())
+}
+
+/// Where the rows of an entry after its first one are.
+fn rest(s: &mut State, space: u32, key: u32) -> Result<Vec<Tid>, SqlError> {
+    let mut tids = Vec::new();
+    for index in 1..PARTS {
+        match entries::find(s, Name::Part(space, key, index))? {
+            Some(tid) => tids.push(tid),
+            None => break,
+        }
+    }
+    Ok(tids)
+}
+
+/// The catalog entries of `space` and the cluster, for a snapshot image.
+pub(crate) fn definitions(s: &State, space: u32) -> Result<Definitions, SqlError> {
+    let mut out = Definitions::new();
+    entries_of(s, &|part| part == space || part == SHARED_SPACE, &mut |key, bytes| {
+        if out.insert(key, Arc::new(bytes)).is_some() { return Err(corrupt()); }
         Ok(())
     })?;
-    Ok(found)
-}
-
-fn find_relation(s: &State, rel: u32) -> Result<Option<Tid>, SqlError> {
-    find_by(s, |e| matches!(e, Entry::Relation { phys, .. } if *phys == rel))
-}
-
-fn find_catalog(s: &State, partition: u32, id: u32) -> Result<Option<Tid>, SqlError> {
-    find_by(s, |e| matches!(e, Entry::Catalog { space, key, .. } if *space == partition && *key == id))
+    Ok(out)
 }
 
 impl Txn {
@@ -194,12 +255,15 @@ impl Txn {
 
     /// Allocate a physical relation for a logical OID of `space` and
     /// publish its file and registry row. Rollback unlinks it.
-    fn register(&mut self, db: &Shared, s: &mut State, phys: u32, space: u32, logical: u32) -> Result<(), SqlError> {
-        let end = db.wal.append(&Record::new(0, 0, recovery::allocation(phys)))?;
-        db.wal.flush_to(end)?;
+    pub(crate) fn register(&mut self, db: &Shared, s: &mut State, phys: u32, space: u32, logical: u32) -> Result<(), SqlError> {
+        // No disk sync here. Without the reservation, no later record of the
+        // relation survives a crash either, and recovery removes the file.
+        // Without the file, recovery skips the records of an uncommitted
+        // relation; `commit` syncs the directory before it decides.
+        db.wal.append(&Record::new(0, 0, recovery::allocation(phys)))?;
         db.pool.files().create(phys)?;
         let row = relation_row(phys, space, logical);
-        if let Err(e) = db.sync_base().and_then(|_| self.edit(db, s, SYSTEM, SYSTEM, None, Some(&row))) {
+        if let Err(e) = self.edit(db, s, SYSTEM, SYSTEM, None, Some(&row)) {
             db.unlink(phys)?;
             return Err(e);
         }
@@ -213,6 +277,7 @@ impl Txn {
     /// Reserve a permanent OID before publishing the new file name. A new
     /// relation's physical number equals its logical OID.
     pub fn create_relation(&mut self) -> Result<u32, SqlError> {
+        if self.private.definitions { return self.create_private(None); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         let rel = allocate(&mut s)?;
@@ -223,14 +288,17 @@ impl Txn {
     /// Hide the relation now. Unlink only after a durable commit.
     pub fn drop_relation(&mut self, rel: u32) -> Result<(), SqlError> {
         if self.temp.contains(rel) { return self.temp.remove(rel); }
+        if self.private.definitions && self.created(rel) {
+            return self.append_private(Edit::Drop(rel), Change::Drop(rel));
+        }
         let db = self.shared()?;
         let mut s = db.lock()?;
         let phys = self.resolve(&s, rel)?;
         self.unregister(&db, &mut s, phys)
     }
 
-    fn unregister(&mut self, db: &Shared, s: &mut State, phys: u32) -> Result<(), SqlError> {
-        let tid = find_relation(s, phys)?.ok_or_else(missing)?;
+    pub(crate) fn unregister(&mut self, db: &Shared, s: &mut State, phys: u32) -> Result<(), SqlError> {
+        let tid = entries::find(s, Name::Relation(phys))?.ok_or_else(missing)?;
         let (space, logical) = s.names.of(phys).ok_or_else(missing)?;
         self.edit(db, s, SYSTEM, SYSTEM, Some(tid), None)?;
         self.steps.last_mut().ok_or_else(corrupt)?.ddl = Some(Ddl::Dropped(phys, space, logical));
@@ -245,11 +313,12 @@ impl Txn {
     /// this database.
     pub fn catalog_put(&mut self, key: u32, value: &[u8]) -> Result<(), SqlError> {
         if self.temp.contains(key) { return self.temp.define(key,value); }
+        if self.private.definitions { return self.define_private(key, Some(value)); }
         let db = self.shared()?;
         let mut s = db.lock()?;
-        let (partition, old) = match find_catalog(&s, self.space, key)? {
+        let (partition, old) = match entries::find(&mut s, Name::Catalog(self.space, key))? {
             Some(tid) => (self.space, Some(tid)),
-            None => match find_catalog(&s, SHARED_SPACE, key)? {
+            None => match entries::find(&mut s, Name::Catalog(SHARED_SPACE, key))? {
                 Some(tid) => (SHARED_SPACE, Some(tid)),
                 None => (self.space, None),
             },
@@ -257,31 +326,44 @@ impl Txn {
         self.put_row(&db, &mut s, partition, key, old, value)
     }
 
-    fn put_row(&mut self, db: &Shared, s: &mut State, partition: u32, key: u32, old: Option<Tid>, value: &[u8])
+    pub(crate) fn put_row(&mut self, db: &Shared, s: &mut State, partition: u32, key: u32, old: Option<Tid>, value: &[u8])
         -> Result<(), SqlError> {
+        let rows = catalog_rows(partition, key, value)?;
         self.touched(partition);
-        self.edit(db, s, SYSTEM, SYSTEM, old, Some(&catalog_row(partition, key, value)))?;
+        let mut old = match old {
+            Some(tid) => std::iter::once(tid).chain(rest(s, partition, key)?).collect(),
+            None => Vec::new(),
+        }.into_iter();
+        for row in &rows { self.edit(db, s, SYSTEM, SYSTEM, old.next(), Some(row))?; }
+        for tid in old { self.edit(db, s, SYSTEM, SYSTEM, Some(tid), None)?; }
         Ok(())
     }
 
     /// Insert or replace a cluster-wide catalog entry (roles, databases).
     pub fn catalog_put_shared(&mut self, key: u32, value: &[u8]) -> Result<(), SqlError> {
+        // The private set can't hold what every database reads.
+        if self.private.definitions {
+            self.deny();
+            return Err(SqlError::new("25006", "cannot execute the statement on private definitions".to_string()));
+        }
         let db = self.shared()?;
         let mut s = db.lock()?;
-        if find_catalog(&s, self.space, key)?.is_some() { return Err(corrupt()); }
-        let old = find_catalog(&s, SHARED_SPACE, key)?;
+        if entries::find(&mut s, Name::Catalog(self.space, key))?.is_some() { return Err(corrupt()); }
+        let old = entries::find(&mut s, Name::Catalog(SHARED_SPACE, key))?;
         self.put_row(&db, &mut s, SHARED_SPACE, key, old, value)
     }
 
     /// Removing a missing catalog key succeeds.
     pub fn catalog_delete(&mut self, key: u32) -> Result<(), SqlError> {
         if self.temp.contains(key) { return self.temp.define(key,&[]); }
+        if self.private.definitions { return self.define_private(key, None); }
         let db = self.shared()?;
         let mut s = db.lock()?;
         for partition in [self.space, SHARED_SPACE] {
-            if let Some(tid) = find_catalog(&s, partition, key)? {
+            if let Some(tid) = entries::find(&mut s, Name::Catalog(partition, key))? {
                 self.touched(partition);
-                self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), None)?;
+                let rest = rest(&mut s, partition, key)?;
+                for tid in std::iter::once(tid).chain(rest) { self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), None)?; }
                 break;
             }
         }
@@ -290,7 +372,10 @@ impl Txn {
 
     /// Scan this database's and the shared engine entries, in heap order.
     pub fn catalog_scan(&self) -> Result<Vec<(u32, Vec<u8>)>, SqlError> {
-        let mut rows = self.partition_rows(None)?;
+        let mut rows = match &self.snapshot {
+            Some(view) => view.definitions().iter().map(|(k, v)| (*k, v.to_vec())).collect(),
+            None => self.partition_rows(None)?,
+        };
         self.temp.catalog(&mut rows);
         Ok(rows)
     }
@@ -300,17 +385,57 @@ impl Txn {
         self.partition_rows(Some(partition))
     }
 
+    /// Put a catalog entry in the private set. The value it replaces tells
+    /// at COMMIT whether someone else changed the same object meanwhile.
+    fn define_private(&mut self, key: u32, value: Option<&[u8]>) -> Result<(), SqlError> {
+        let before = self.view()?.definitions().get(&key).cloned();
+        let after = value.map(|v| Arc::new(v.to_vec()));
+        if before.is_none() && after.is_none() { return Ok(()); }
+        self.local_write = true;
+        self.append_private(Edit::Define(key, before.clone(), after.clone()), Change::Define(key, before, after))
+    }
+
+    /// The bytes of one catalog entry of this database or the cluster.
+    pub(crate) fn entry_bytes(&self, key: u32) -> Result<Option<Vec<u8>>, SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        for partition in [self.space, SHARED_SPACE] {
+            if let Some(tid) = entries::find(&mut s, Name::Catalog(partition, key))? {
+                let mut all = Vec::new();
+                for tid in std::iter::once(tid).chain(rest(&mut s, partition, key)?) {
+                    let row = heap(&s, SYSTEM)?.get(tid)?.ok_or_else(corrupt)?;
+                    match entry(&row)? {
+                        Entry::Catalog { bytes, .. } | Entry::Part { bytes, .. } => all.extend_from_slice(bytes),
+                        Entry::Relation { .. } => return Err(corrupt()),
+                    }
+                }
+                return Ok(Some(all));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Create a relation under an OID that `reserve_oid` gave.
+    pub(crate) fn create_reserved(&mut self, rel: u32) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let mut s = db.lock()?;
+        self.register(&db, &mut s, rel, self.space, rel)
+    }
+
+    /// Log that OIDs up to `last` are taken, before what uses them.
+    pub(crate) fn log_oids(&mut self, last: u32) -> Result<(), SqlError> {
+        let db = self.shared()?;
+        let _s = db.lock()?;
+        db.wal.append(&wal::Record::new(0, 0, crate::recovery::allocation(last)))?;
+        Ok(())
+    }
+
     fn partition_rows(&self, only: Option<u32>) -> Result<Vec<(u32, Vec<u8>)>, SqlError> {
         let db = self.shared()?;
         let s = db.lock()?;
         let mut rows = Vec::new();
-        heap(&s, SYSTEM)?.scan(|_, row| {
-            if let Entry::Catalog { space, key, bytes } = entry(row)? {
-                let wanted = match only { Some(p) => space == p, None => space == self.space || space == SHARED_SPACE };
-                if wanted { rows.push((key, bytes.to_vec())); }
-            }
-            Ok(())
-        })?;
+        let wanted = |space: u32| match only { Some(p) => space == p, None => space == self.space || space == SHARED_SPACE };
+        entries_of(&s, &wanted, &mut |key, bytes| { rows.push((key, bytes)); Ok(()) })?;
         Ok(rows)
     }
 
@@ -347,14 +472,9 @@ impl Txn {
             crate::sequence::copy_live(&db, &mut s, source, phys)?;
         }
         let mut rows = Vec::new();
-        heap(&s, SYSTEM)?.scan(|_, row| {
-            if let Entry::Catalog { space, key, bytes } = entry(row)? {
-                if space == template { rows.push((key, bytes.to_vec())); }
-            }
-            Ok(())
-        })?;
+        entries_of(&s, &|space| space == template, &mut |key, bytes| { rows.push((key, bytes)); Ok(()) })?;
         for (key, bytes) in rows {
-            self.edit(&db, &mut s, SYSTEM, SYSTEM, None, Some(&catalog_row(target, key, &bytes)))?;
+            for row in catalog_rows(target, key, &bytes)? { self.edit(&db, &mut s, SYSTEM, SYSTEM, None, Some(&row))?; }
         }
         Ok(())
     }
@@ -372,7 +492,7 @@ impl Txn {
         for phys in relations { self.unregister(&db, &mut s, phys)?; }
         let mut tids = Vec::new();
         heap(&s, SYSTEM)?.scan(|tid, row| {
-            if matches!(entry(row)?, Entry::Catalog { space: p, .. } if p == space) { tids.push(tid); }
+            if matches!(entry(row)?, Entry::Catalog { space: p, .. } | Entry::Part { space: p, .. } if p == space) { tids.push(tid); }
             Ok(())
         })?;
         for tid in tids { self.edit(&db, &mut s, SYSTEM, SYSTEM, Some(tid), None)?; }
@@ -397,6 +517,7 @@ impl Txn {
             match entry(row)? {
                 Entry::Relation { phys, space, logical } if space == from => rows.push((tid, relation_row(phys, to, logical), Some((phys, logical)))),
                 Entry::Catalog { space, key, bytes } if space == from => rows.push((tid, catalog_row(to, key, bytes), None)),
+                Entry::Part { space, key, index, total, bytes } if space == from => rows.push((tid, part_row(to, key, index, total, bytes), None)),
                 _ => {}
             }
             Ok(())

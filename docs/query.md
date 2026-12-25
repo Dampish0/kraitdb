@@ -14,6 +14,8 @@ from the back, so late aggregate discovery in ORDER BY preserves indexes.
 5. Apply the final ordering, DISTINCT or DISTINCT ON, OFFSET, and LIMIT.
 
 [Locking SELECT](locks.md) locks sorted candidates before OFFSET and LIMIT.
+LIMIT, OFFSET and window frame offsets can read the columns of outer queries,
+as in `LATERAL (… LIMIT t.n)`, but not those of their own (42P10).
 Other simple queries without grouping, windows or SRFs retain the direct projection
 path and can stop a scan early. A comparison against a row-independent
 expression can supply an index endpoint. Binding folds immutable operands
@@ -26,7 +28,7 @@ are excluded from folding.
 Expression keys match the bound expression tree without source positions.
 For a partial index the planner requires every predicate conjunct in the
 query. A weaker filter falls back to another index or a sequential scan.
-EXPLAIN (COSTS OFF) uses the same path selection as execution.
+[EXPLAIN](explain.md) uses the same path selection as execution.
 FETCH FIRST or NEXT WITH TIES requires ORDER BY and extends the requested
 page through the last peer group using all sort keys and NULL ordering.
 
@@ -49,9 +51,20 @@ argument in the low bit.
 
 An SRF used as a grouping key expands before aggregate transition. Its
 output slot is retained with the representative group row. Other target
-SRFs expand during projection. Aggregates in scalar subqueries whose
-arguments refer exclusively to the immediately enclosing SELECT are
-computed by that SELECT and passed down as finished values.
+SRFs expand during projection. An aggregate in a subquery whose arguments
+read only an outer query belongs to that query, in whichever clause of the
+subquery it stands. That query computes it and passes it down as a finished
+value (`Lift` in bind.rs).
+
+`sum` and `avg` of `interval` keep a running total by interval addition, and
+`avg` divides it as `interval / n` does; `time` is taken as an interval, as
+is the argument of `date_trunc(text, time)`. `any_value` returns the first
+value that is not NULL in the order the rows arrive, or in its ORDER BY.
+
+A parenthesised query after `IN`, `ANY`, `ALL`, `EXISTS` or as a value may
+itself begin with parentheses, as in `((SELECT ..) UNION (SELECT ..))`.
+`IN ((1), (2))` and `IN ((SELECT 1), 2)` stay lists. The parser looks past
+at most 64 opening parentheses to tell them apart.
 
 ## Windows
 
@@ -69,7 +82,8 @@ running state. Identical frames reuse the previous answer. Wide moving
 frames with mergeable states combine a tree of 32-row blocks, scanning
 the two partial blocks directly. Collections still have to construct the
 individual output values and can require quadratic total output space.
-Sorting and intermediate results currently reside in memory.
+Sorting and intermediate results reside in memory, within the limits of
+[Memory](#memory).
 
 ## CTEs and FROM
 
@@ -86,18 +100,56 @@ and never expanded. Each iteration checks cancellation and charges the
 retained rows against an estimated 128 MiB budget. A direct, unsorted
 LIMIT can stop the iteration early.
 
-A top-level WITH may contain INSERT, UPDATE or DELETE and feed another
-write or SELECT. The executor checks the statement before running its
-writers once in definition order. RETURNING supplies typed rows even
-when used more than once. Reading the changed table directly uses a
-materialized pre-write image. The statement shares one rollback mark.
-The image costs memory proportional to the modified tables. Avoid writing
-the same row twice in sibling commands. Recursive writes are unsupported.
+A top-level WITH may contain INSERT, UPDATE, DELETE or MERGE and feed another
+write or SELECT (`changes.rs`). The whole statement is checked first. Then the
+queries that the body reads run, then the body, then the other writers from
+the last to the first; a SELECT that nothing reads doesn't run. RETURNING
+supplies typed rows even when used more than once. Every part reads the tables
+as they were before the statement: a table is copied before it is written, but
+only if a later part reads it. Foreign keys, deferred uniqueness and AFTER
+triggers follow at the end of the whole statement (`settle.rs`), and one
+statement trigger call covers all writes of the same kind in a table.
+[Which of two writes of one row wins](dml.md#rows-written-twice) is as in
+PostgreSQL. Recursive writes are unsupported.
 
 A lateral subquery or table function receives the preceding row as its
 outer scope. LEFT JOIN pads an empty or filtered result with NULLs.
 ROWS FROM and multiple target SRFs zip by position, padding shorter sets.
 WITH ORDINALITY numbers the zipped result from one.
+
+A subquery that reads no outer column runs once per statement. One that
+equates a column of its own with an outer value, as in `EXISTS (SELECT 1
+FROM b WHERE b.aid = a.id)`, reads its tables twice at most: from the second
+outer row on, the rows that pass its own conditions are kept by the equated
+values, and the subquery runs over those that match. This covers EXISTS, IN,
+scalar, ARRAY and LATERAL subqueries over tables, views and CTEs. A subquery
+whose WHERE calls a volatile or user-defined function, that locks rows, or
+whose rows need more than 128 MB is still read for every outer row.
+
+## SELECT INTO
+
+`SELECT ... INTO [TEMP | UNLOGGED] [TABLE] t ...` is `CREATE TABLE t AS SELECT`
+and reports `SELECT n`. INTO belongs to the first SELECT of the statement's own
+query: subqueries, CTE bodies, INSERT ... SELECT, cursors and views refuse it.
+
+## System columns
+
+`ctid` (`tid`), `xmin` and `xmax` (`xid`), `cmin` and `cmax` (`cid`) can be read
+beside `tableoid` in expressions and RETURNING. `*` omits them, and no table
+may name a column after one. A statement that names none of them does not
+read or carry them.
+
+- `xmin` is the 32-bit id of the transaction that last wrote the row, so it
+  changes with every committed update. All writes of one transaction share it,
+  savepoints included. Rows written before row format two report 2.
+- `ctid` is the row's page and line. It can change on UPDATE, but an update in
+  place keeps it, where PostgreSQL always makes a new one.
+- `xmax` is 0, except for the writer's id in DELETE RETURNING and in the
+  RETURNING of ON CONFLICT DO UPDATE, so `xmax = 0` still marks an insert.
+  `cmin` and `cmax` are 0.
+- A concurrent writer's row has no address until commit: a statement that
+  names `ctid` then reruns on the serialized path.
+- Catalog rows are numbered as they are read and report `xmin` 2.
 
 ## Qualified names
 
@@ -120,6 +172,16 @@ entry's alias is visible, else the DETAIL `There is an entry for table
 are 42601 `improper qualified name (too many dotted names)`. There is no
 `table.column.field` fallback for composite columns, as in PostgreSQL.
 
+A name that is no column at any level but names a FROM entry is that
+entry's whole row (`SELECT t`, `count(t.*)`, `to_json(s)`); `t.*` as a
+function argument means the same, and inside `ROW(...)` it expands. A table
+or view gives its row type, so `pg_typeof(t)` is `t`; a subquery, CTE,
+VALUES or join alias gives `record`; a function with one scalar column
+gives that scalar. The unmatched side of an outer join gives NULL, not a
+row of NULLs. System and dropped columns are left out. `(t).col` and
+`(t).*` read it back. The functional form `t.col_function` is not
+supported.
+
 Stored views keep their source text and bind relations by OID. A relation
 renamed or moved since is read with its original name as an alias, and
 qualified references to it (matched by schema and name) name that alias.
@@ -134,6 +196,86 @@ twins keep separate keys.
 keep the precedence of other operators; a comparison operator written this
 way may be followed by ANY, SOME or ALL (`relkind OPERATOR(pg_catalog.=)
 ANY (array[...])`, as pg_dump and psql send).
+
+## Cursors
+
+`DECLARE name [BINARY] [ASENSITIVE | INSENSITIVE] [[NO] SCROLL] CURSOR [WITH |
+WITHOUT HOLD] FOR query`, `FETCH` and `MOVE` with every direction, `CLOSE
+name | ALL` and the `pg_cursors` view behave as in PostgreSQL 17.
+
+A cursor without HOLD ends with its transaction, and outside a transaction
+block DECLARE gives 25P01. A cursor WITH HOLD survives COMMIT. ROLLBACK drops
+what the transaction declared, and ROLLBACK TO what was declared after the
+savepoint; a closed cursor stays closed and positions are not undone. CLOSE
+ALL and DISCARD ALL close all.
+
+DECLARE runs the whole query and keeps the result in the session until the
+cursor closes, so the rows are those of DECLARE's snapshot. Consequences:
+
+- The whole result is in memory, within the limits of [Memory](#memory), until
+  the cursor closes. `work_mem` does not apply.
+- An error in any row (`1/(a-1)`) is reported by DECLARE, not by the FETCH
+  that would reach it. Volatile functions have all run by then.
+- `FOR UPDATE` and `FOR SHARE` lock every row at DECLARE, not as it is
+  fetched.
+
+Without SCROLL or NO SCROLL, PostgreSQL allows backward fetches when its plan
+can run backwards. rattleDB decides from the query's shape: an ORDER BY can,
+and so can a plain read of one table, view, subquery or VALUES list. Joins,
+grouping, aggregates, DISTINCT, window functions, set-returning target lists,
+EXISTS and IN subqueries, set operations other than UNION ALL, and locking
+clauses can't. PostgreSQL's answer also depends on the plan it picks (an
+unsorted join can come out either way), so declare SCROLL to rely on it.
+
+### WHERE CURRENT OF
+
+The cursor of a simple query also keeps each row's table and tid, and
+`UPDATE` or `DELETE ... WHERE CURRENT OF` compares `tableoid` and `ctid` with
+them. Without `FOR UPDATE` the query reads one table, has no grouping,
+DISTINCT, aggregates, window or set functions, and orders, if at all, by a
+prefix of an index. With it, the named tables of a join are remembered. The
+errors are PostgreSQL's. A row that changed since the cursor was opened is left
+alone (`UPDATE 0`), also when another transaction changed it, where PostgreSQL
+under READ COMMITTED may follow it to its new version. A cursor over a view
+is not updatable, and PostgreSQL may refuse or accept an `ORDER BY` query
+differently, as its plan decides.
+
+## Memory
+
+PostgreSQL spills large sorts and hashes to disk. rattleDB keeps them in
+memory and limits them, so that one statement can't use up the machine and
+take every session down with it. A statement over a limit fails with `53200`
+"out of memory" and a DETAIL that names the limit. It fails like any other
+statement: its transaction is aborted and the other sessions go on.
+
+`RATTLEDB_QUERY_MEMORY` is the limit in bytes for all statements of the server
+together. The default is half of the machine's memory, or of the container's
+limit if that is lower. No statement gets more than three quarters of it. When the
+total is reached, statements that hold less than 16 MB still run.
+
+The count is an estimate from the sizes of the values, for the rows that a
+statement keeps: rows of scans and joins, results, sorts, groups and what
+their aggregates collect, keys of joins, DISTINCT and set operations, windows,
+subquery and CTE results, rows that a write keeps for triggers, RETURNING or
+its own second pass, the rows of PL/pgSQL's query loops and `RETURN NEXT`, and
+open cursors. A statement that runs a subquery or a function for every row
+counts what that holds only while it runs.
+
+Not counted: the rows that a transaction has written and not yet committed,
+PL/pgSQL variables, the state of a user-defined aggregate, the rows of a table
+while a join reads it from storage, and a result while it is sent to a slow
+client. `work_mem` does not apply. `WITH RECURSIVE` also has its own limit of
+128 MB, with the error "recursive query exceeded working memory limit".
+
+## TABLESAMPLE
+
+`t TABLESAMPLE BERNOULLI (percent) | SYSTEM (percent) [REPEATABLE (seed)]`
+reads a part of a table, materialized view or partitioned table. A row's
+fate is a hash of the seed, the table and the row's place: BERNOULLI hashes
+each row, SYSTEM each heap page, so it keeps whole pages. The same seed gives
+the same rows while the table doesn't change. Without REPEATABLE each
+statement takes another seed. The rows chosen differ from PostgreSQL's.
+The scan is sequential and `EXPLAIN` shows it as `Sample Scan`.
 
 ## Limits
 

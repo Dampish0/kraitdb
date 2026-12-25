@@ -35,7 +35,7 @@ pub(super) fn allow(id: u32) -> Result<(),SqlError> {
     Ok(())
 }
 
-fn missing(name: &str) -> SqlError {
+pub(super) fn missing(name: &str) -> SqlError {
     SqlError::new("3F000",format!("schema \"{}\" does not exist",name))
 }
 
@@ -57,23 +57,53 @@ impl Engine {
         self.space_id(name).ok_or_else(|| missing(name))
     }
 
+    /// Whether the schema that `n` names is missing. Utility statements say so,
+    /// where queries only miss the relation.
+    pub(super) fn known_schema(&self,n: &QualifiedName) -> Result<(),SqlError> {
+        match &n.schema { Some(s) => self.required_schema(s).map(|_| ()),None => Ok(()) }
+    }
+
+    /// `DROP ... IF EXISTS` of `n`: that its schema is missing.
+    pub(super) fn schema_skipped(&self,n: &QualifiedName) -> Option<SqlError> {
+        self.known_schema(n).err().map(|e| SqlError::new("00000",format!("{}, skipping",e.message)))
+    }
+
     pub(super) fn space_name(&self,id: u32) -> &str {
         self.spaces.get(&id).map_or("",|s| s.name.as_str())
     }
 
-    /// Missing entries (including pg_temp before its creation) are invisible.
+    /// The search path of the text being bound, if it isn't the session's.
+    pub(super) fn path_now(&self) -> sql::SearchPath { self.path.try_borrow().ok().and_then(|p| p.clone()) }
+
+    /// Set the search path of the text to be bound next; gives the one before.
+    pub(super) fn set_path(&self,path: sql::SearchPath) -> sql::SearchPath {
+        match self.path.try_borrow_mut() { Ok(mut now) => std::mem::replace(&mut *now,path),Err(_) => None }
+    }
+
+    /// Bind something that was written under the search path `path`.
+    pub(super) fn under_path<T>(&self,path: &sql::SearchPath,bind: impl FnOnce() -> T) -> T {
+        let around = self.set_path(path.clone());
+        let done = bind();
+        self.set_path(around);
+        done
+    }
+
+    /// The schemas where unqualified names in the text being bound are looked
+    /// up. A stored path had its rights checked when it was stored.
     pub(super) fn path_ids(&self,implicit: bool) -> Vec<u32> {
+        match self.path_now() {
+            Some(path) => path.iter().copied().filter(|id| self.spaces.contains_key(id)).collect(),
+            None => self.session_path(implicit),
+        }
+    }
+
+    /// Missing entries (including pg_temp before its creation) are invisible.
+    pub(super) fn session_path(&self,implicit: bool) -> Vec<u32> {
         let mut path = Vec::new();
-        if let Some(raw) = self.settings.values.get("search_path") {
-            if let Ok(tokens) = sql::lexer::tokenize(raw) {
-                for token in tokens {
-                    if let sql::lexer::TokenKind::Word { text,.. } = token.kind {
-                        let name = if text == "$user" { &self.settings.user } else { &text };
-                        if let Some(id) = self.space_id(name) {
-                            if self.allowed(self.uid(),id,"schema","usage","",false) && !path.contains(&id) { path.push(id); }
-                        }
-                    }
-                }
+        for text in self.settings.path_names() {
+            let name = if text == "$user" { &self.settings.user } else { &text };
+            if let Some(id) = self.space_id(name) {
+                if self.allowed(self.uid(),id,"schema","usage","",false) && !path.contains(&id) { path.push(id); }
             }
         }
         if implicit && !path.contains(&11) { path.insert(0,11); }
@@ -85,7 +115,7 @@ impl Engine {
         if let Some(s) = &n.schema { return self.space_id(s).unwrap_or(0); }
         // The default path is on every bind and every heap lookup. Avoid
         // allocating lexer tokens when no role schema shadows public.
-        if !self.spaces.contains_key(&temporary::TEMP) && self.settings.values.get("search_path").map(|s| s.as_str()) == Some("\"$user\", public")
+        if self.path_now().is_none() && !self.spaces.contains_key(&temporary::TEMP) && self.settings.search_path() == crate::settings::SEARCH_PATH
             && self.space_id(&self.settings.user).is_none() && self.space_name(2200) == "public" {
             if self.virtuals.contains_key(&key(11,&n.name)) { return 11; }
             if self.tables.contains_key(&n.name) && self.allowed(self.uid(),2200,"schema","usage","",false) { return 2200; }
@@ -105,6 +135,9 @@ impl Engine {
     }
 
     pub(super) fn writable(&self,n: &QualifiedName) -> Result<&Table,SqlError> {
+        if n.schema.is_none() && self.transitions.contains(&n.name) {
+            return Err(SqlError::new("0A000",format!("relation \"{}\" cannot be the target of a modifying statement",n.name)));
+        }
         let table = self.lookup(n)?;
         if table.oid < 16384 {
             let kind = if system::layout(table.oid).map(|p| p.0) == Some("v") { "view" } else { "table" };
@@ -168,34 +201,61 @@ impl Engine {
             allow(id)?;
             self.require_owner(id,"schema",name)?;
             if id == temporary::TEMP { return Err(SqlError::new("0A000","cannot drop temporary schema".to_string())); }
-            if self.objects.types.values().any(|t| t.schema == id) {
-                return Err(SqlError::new("2BP01",format!("cannot drop schema {} because other objects depend on it",name)));
-            }
             let mut members: Vec<_> = self.tables.values().filter(|t| t.schema == id).cloned().collect();
             members.sort_by(|a,b| a.oid.cmp(&b.oid));
             let functions: Vec<_> = self.objects.functions.iter().filter(|(_,f)| f.schema == id)
                 .map(|(&oid,_)| oid).collect();
-            let mut labels: Vec<_> = members.iter().map(|t| format!("table {}",self.reg_name(2205,t.oid))).collect();
-            let sequences:Vec<_> = self.objects.sequences.values().filter(|s| s.schema==id && s.owner.is_none()).cloned().collect();
-            for s in &sequences { labels.push(format!("sequence {}",self.reg_name(2205,s.id))); }
-            for oid in &functions {
-                if let Some(f) = self.objects.functions.get(oid) {
-                    let args: Vec<_> = f.args.iter().filter(|a| a.mode != "out").map(|a| a.ty.name()).collect();
-                    labels.push(format!("{} {}({})",if f.procedure { "procedure" } else { "function" },
-                        self.reg_name(24,*oid),args.join(",")));
-                }
+            let types: Vec<_> = self.objects.types.iter().filter(|(_,t)| t.schema == id).map(|(&oid,_)| oid).collect();
+            let sequences:Vec<_> = self.objects.sequences.values().filter(|s| s.schema==id).cloned().collect();
+            // Each member, with what else it brings the dependents of.
+            let mut labels: Vec<(u32,String,Vec<u32>)> = members.iter().map(|t| {
+                let owned = self.owned_sequences(&t.key(),None).iter().map(|s| s.id).collect();
+                (t.oid,format!("{} {}",t.kind(),self.reg_name(2205,t.oid)),owned)
+            }).collect();
+            for s in sequences.iter().filter(|s| s.owner.is_none()) {
+                labels.push((s.id,format!("sequence {}",self.reg_name(2205,s.id)),vec![s.id]));
             }
-            if let Some(first) = labels.first() {
-                if !cascade {
-                    let detail: Vec<_> = labels.iter().map(|s| format!("{} depends on schema {}",s,system::quote(name))).collect();
-                    return Err(SqlError::new("2BP01",format!("cannot drop schema {} because other objects depend on it",name))
-                        .with_detail(detail.join("\n")));
+            for &oid in &functions { labels.push((oid,self.routine_label(oid),vec![oid])); }
+            let operators: Vec<u32> = self.objects.operators.iter().filter(|(_,o)| o.schema == id)
+                .map(|(&oid,_)| oid).collect();
+            for &oid in &operators { labels.push((oid,self.operator_label(oid),Vec::new())); }
+            let collations: Vec<u32> = self.objects.collations.iter().filter(|(_,c)| c.schema == id)
+                .map(|(&oid,_)| oid).collect();
+            for &oid in &collations { labels.push((oid,format!("collation {}",self.collation_label(oid)),Vec::new())); }
+            for &oid in &types {
+                let ids = match self.objects.types.get(&oid).map(|t| &t.kind) {
+                    Some(named::Data::Multirange(_)) => continue,
+                    Some(named::Data::Range(_)) => vec![oid,crate::ranges_user::multi_oid(oid)],
+                    _ => vec![oid],
+                };
+                labels.push((oid,format!("type {}",self.reg_name(2206,oid)),ids));
+            }
+            // Statistics on a table elsewhere; the others go with their tables.
+            let extended: Vec<(String,u32,String)> = self.objects.extended.iter()
+                .filter(|(_,s)| s.schema == id && !members.iter().any(|t| t.oid == s.table))
+                .map(|(k,s)| (k.clone(),s.oid,format!("statistics object {}",self.statistics_label(s)))).collect();
+            for (_,oid,label) in &extended { labels.push((*oid,label.clone(),Vec::new())); }
+            labels.sort_by(|a,b| a.0.cmp(&b.0));
+            if !labels.is_empty() {
+                let gone = sequence::Gone { objects: labels.iter().map(|l| l.0).collect(),column: None };
+                let on = format!("schema {}",system::quote(name));
+                let mut found = views::Cascade::default();
+                // A partition goes with its table.
+                let under: Vec<u32> = members.iter().filter(|t| t.part.parent.as_ref().map_or(false,|p| gone.objects.contains(&p.0))).map(|t| t.oid).collect();
+                for (oid,label,ids) in labels {
+                    if !under.contains(&oid) { found.add(label,&on); }
+                    for f in self.dependents_of(&ids,&gone)? { found.add(f.label,&f.on); }
                 }
-                let message = if labels.len() == 1 { format!("drop cascades to {}",first) }
-                    else { format!("drop cascades to {} other objects",labels.len()) };
-                result = result.with_notice("NOTICE",SqlError::new("00000",message));
-                for s in sequences { s.remove(self)?; }
-                for oid in functions { self.delete_function(oid)?; }
+                for t in &members {
+                    for c in self.heirs(t).into_iter().filter(|c| c.schema != id) {
+                        found.add(format!("table {}",self.reg_name(2205,c.oid)),&format!("table {}",self.reg_name(2205,t.oid)));
+                    }
+                }
+                let root = format!("schema {}",name);
+                found.finish(cascade,if names.len() == 1 { Some(root.as_str()) } else { None },&mut result)?;
+                let ids: Vec<u32> = sequences.iter().map(|s| s.id).chain(functions.iter().chain(&types).copied()).collect();
+                let dependents = self.dependents_of(&ids,&gone)?;
+                self.remove_dependents(dependents)?;
             }
             if !members.is_empty() {
                 for t in members {
@@ -204,6 +264,12 @@ impl Engine {
                     self.drop_relations(&DropTable { names: vec![n],if_exists: false,cascade: true },t.kind())?;
                 }
             }
+            for s in sequences.iter().filter(|s| s.owner.is_none()) { s.remove(self)?; }
+            for oid in operators { self.delete_operator(oid)?; }
+            for oid in collations { self.delete_collation(oid)?; }
+            for oid in functions { self.delete_function(oid)?; }
+            for oid in types { self.delete_type(oid)?; }
+            for (key,..) in extended { self.delete_statistics(&key)?; }
             let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
             if id == 2200 {
                 // A tombstone distinguishes DROP public from a pre-v4 directory.
@@ -215,42 +281,7 @@ impl Engine {
             self.remove_acl(id)?;
             self.spaces.remove(&id);
         }
+        crate::inherit_ddl::gather(&mut result);
         Ok(result)
-    }
-
-    pub(super) fn comment(&mut self,kind: &str,n: &QualifiedName,col: Option<&str>,value: Option<&str>) -> Result<QueryResult,SqlError> {
-        let value = value.unwrap_or("");
-        if kind == "schema" {
-            let id = self.required_schema(&n.name)?;
-            allow(id)?;
-            let mut space = self.spaces.get(&id).cloned().ok_or_else(no_transaction)?;
-            self.require_owner(id,"schema",&n.name)?;
-            space.comment = value.to_string();
-            self.put_schema(id,space)?;
-        } else {
-            let schema = self.resolve_schema(n);
-            allow(schema)?;
-            let (mut table,oid,num) = match kind {
-                "index" => self.tables.values().filter(|t| t.schema == schema).find_map(|t|
-                    t.indexes.iter().find(|x| x.spec.name == n.name).map(|x| (t.clone(),x.oid,0)))
-                    .ok_or_else(|| SqlError::new("42P01",format!("relation \"{}\" does not exist",display_name(n))))?,
-                "table"|"column" => {
-                    let t = self.ddl_table(n)?;
-                    let num = match col {
-                        Some(c) => t.column_index(c).ok_or_else(|| SqlError::new("42703",
-                            format!("column \"{}\" of relation \"{}\" does not exist",c,t.name)))?.saturating_add(1),
-                        None => 0,
-                    };
-                    (t.clone(),t.oid,num)
-                }
-                _ => return Err(SqlError::new("0A000",format!("COMMENT ON {} is not supported yet",kind))),
-            };
-            self.require_owner(table.oid,"table",&table.name)?;
-            if value.is_empty() { table.comments.remove(&(oid,num)); }
-            else { table.comments.insert((oid,num),value.to_string()); }
-            table.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
-            self.tables.insert(table.key(),table);
-        }
-        Ok(QueryResult::command("COMMENT".to_string()))
     }
 }

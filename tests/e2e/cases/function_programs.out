@@ -1,0 +1,235 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP SCHEMA IF EXISTS w18_fx CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE SCHEMA w18_fx;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+SET search_path = w18_fx, public;
+--
+tag: SET
+
+=== #4 (line 5)
+CREATE TABLE t(a int, b text, c int DEFAULT 5);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+CREATE TABLE log(a int, b text, c int, at int DEFAULT 1);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+CREATE FUNCTION tr() RETURNS trigger LANGUAGE plpgsql AS $$ DECLARE r record; BEGIN INSERT INTO log VALUES (NEW.*); INSERT INTO log(a,b,c) VALUES (NEW.*); SELECT NEW.* INTO r; RAISE NOTICE '%', r; RAISE NOTICE '% %', ROW(NEW.*), (SELECT count(*) FROM (VALUES (NEW.*)) v); RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 8)
+CREATE TRIGGER tg AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION tr();
+--
+tag: CREATE TRIGGER
+
+=== #8 (line 9)
+INSERT INTO t VALUES (1,'x');
+--
+notice: NOTICE 00000 (1,x,5)
+notice: NOTICE 00000 (1,x,5) 1
+tag: INSERT 0 1
+
+=== #9 (line 10)
+SELECT * FROM log;
+--
+columns: a (int4 23) | b (text 25) | c (int4 23) | at (int4 23)
+row: 1 | x | 5 | 1
+row: 1 | x | 5 | 1
+tag: SELECT 2
+
+=== #10 (line 11)
+CREATE FUNCTION f3(int, text, int) RETURNS text LANGUAGE sql AS 'select concat($1,$2,$3)';
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 12)
+CREATE FUNCTION tr2() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '%', f3(NEW.*); RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 13)
+CREATE TRIGGER tg2 BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION tr2();
+--
+tag: CREATE TRIGGER
+
+=== #13 (line 14)
+UPDATE t SET c = 1;
+--
+ERROR 42883 function f3(t) does not exist
+
+=== #14 (line 15)
+CREATE FUNCTION o(x int, OUT a int, OUT b text) LANGUAGE sql AS 'select x, ''q''';
+--
+tag: CREATE FUNCTION
+
+=== #15 (line 16)
+SELECT (o(1)).*;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | q
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT o(2), (o(3)).b;
+--
+columns: o (? 2249) | b (text 25)
+row: "(2,q)" | q
+tag: SELECT 1
+
+=== #17 (line 18)
+SELECT (t).*, t.* FROM t;
+--
+columns: a (int4 23) | b (text 25) | c (int4 23) | a (int4 23) | b (text 25) | c (int4 23)
+row: 1 | x | 5 | 1 | x | 5
+tag: SELECT 1
+
+=== #18 (line 19)
+SELECT row_to_json(x)::text FROM (SELECT o(5)) x;
+--
+columns: row_to_json (text 25)
+row: "{\"o\":{\"a\":5,\"b\":\"q\"}}"
+tag: SELECT 1
+
+=== #19 (line 20)
+CREATE FUNCTION uses_o() RETURNS text LANGUAGE plpgsql AS $$ DECLARE r record; v text; BEGIN r := o(6); v := r.b || r.a; RETURN v || (o(7)).a; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #20 (line 21)
+SELECT uses_o();
+--
+columns: uses_o (text 25)
+row: q67
+tag: SELECT 1
+
+=== #21 (line 22)
+VALUES (1, 'a'), (2, 'b');
+--
+columns: column1 (int4 23) | column2 (text 25)
+row: 1 | a
+row: 2 | b
+tag: SELECT 2
+
+=== #22 (line 23)
+SET check_function_bodies = off;
+--
+tag: SET
+
+=== #23 (line 24)
+CREATE FUNCTION bad() RETURNS int LANGUAGE sql AS 'selec 1';
+--
+tag: CREATE FUNCTION
+
+=== #24 (line 25)
+CREATE FUNCTION bad2() RETURNS int LANGUAGE plpgsql AS 'begin retur; end';
+--
+tag: CREATE FUNCTION
+
+=== #25 (line 27)
+-- expect: ERROR 42601
+SELECT bad();
+--
+ERROR 42601 (M1 deviation: only the SQLSTATE is checked)
+
+=== #26 (line 29)
+-- expect: ERROR 42601
+SELECT bad2();
+--
+ERROR 42601 (M1 deviation: only the SQLSTATE is checked)
+
+=== #27 (line 30)
+RESET check_function_bodies;
+--
+tag: RESET
+
+=== #28 (line 31)
+CREATE FUNCTION bad3() RETURNS int LANGUAGE sql AS 'selec 1';
+--
+ERROR 42601 syntax error at or near "selec" [position 53]
+
+=== #29 (line 32)
+CREATE TABLE cat(id int, name text);
+--
+tag: CREATE TABLE
+
+=== #30 (line 33)
+INSERT INTO cat VALUES (1,'root'),(2,'a'),(3,'b');
+--
+tag: INSERT 0 3
+
+=== #31 (line 34)
+CREATE FUNCTION page(p_limit int DEFAULT 2, p_offset int DEFAULT 0) RETURNS TABLE(id int, name text) LANGUAGE sql AS 'select id, name from w18_fx.cat order by id limit p_limit offset p_offset';
+--
+tag: CREATE FUNCTION
+
+=== #32 (line 35)
+SELECT * FROM page();
+--
+columns: id (int4 23) | name (text 25)
+row: 1 | root
+row: 2 | a
+tag: SELECT 2
+
+=== #33 (line 36)
+SELECT * FROM page(p_offset => 2);
+--
+columns: id (int4 23) | name (text 25)
+row: 3 | b
+tag: SELECT 1
+
+=== #34 (line 37)
+CREATE FUNCTION page2(int, int) RETURNS SETOF int LANGUAGE sql AS 'select id from w18_fx.cat order by id limit $1 offset $2';
+--
+tag: CREATE FUNCTION
+
+=== #35 (line 38)
+SELECT * FROM page2(1, 1);
+--
+columns: page2 (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #36 (line 39)
+CREATE FUNCTION check_age(age int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN IF age < 0 THEN RAISE EXCEPTION 'bad age %', age USING errcode = 'check_violation', detail = 'age was negative', hint = 'use a positive age', column = 'age'; END IF; RETURN age; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #37 (line 40)
+SELECT check_age(-1);
+--
+ERROR 23514 bad age -1
+
+=== #38 (line 41)
+CREATE FUNCTION squares(n int) RETURNS TABLE(i int, sq int) LANGUAGE plpgsql AS $$ BEGIN FOR i IN 1..n LOOP sq := i*i; RETURN NEXT; END LOOP; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #39 (line 42)
+SELECT * FROM squares(3);
+--
+columns: i (int4 23) | sq (int4 23)
+row: NULL | 1
+row: NULL | 4
+row: NULL | 9
+tag: SELECT 3
+
+=== #40 (line 43)
+DROP SCHEMA w18_fx CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 14 other objects
+tag: DROP SCHEMA

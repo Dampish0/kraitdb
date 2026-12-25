@@ -4,10 +4,21 @@ use sqlbase::SqlError;
 pub mod numbers;
 pub mod math;
 pub mod bytea;
+pub mod encoding;
+pub mod bits;
+pub mod hstore;
+pub mod money;
+pub mod geo;
 pub mod hash;
 pub mod uuid;
 pub mod text;
 pub mod escape;
+pub mod aes;
+pub mod trgm;
+pub mod dmetaphone;
+pub mod fuzzy;
+pub mod unaccent;
+pub mod crypt;
 
 #[cfg(test)]
 mod fixtures;

@@ -1,0 +1,49 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Castagnoli {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.crc32c.crate.needs {𝓁} as needs
+from Rattle.crc32c.crate.proofs.Words use eight_steps
+from Rattle.crc32c.crate.proofs.Table use entries, entry
+from Rattle.crc32c.crate.contracts {𝓁} use castagnoli-TABLE-value
+from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌+◌, ◌/◌
+from Rattle.crc32c.specs use bit_steps, byte_step, extend
+from native.Bits use bit_and-le_right
+from native.List use get_elem?
+from std.List use List, [], foldl, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Every one of the 256 entries of the table in the code is what the definition gives for its index.
+table : castagnoli-TABLE-value ≡ entries 256 0
+table = refl
+
+-- One turn of the loop is the definition's step over the byte that it read.
+pub castagnoli-extend-loop-b-preserved : needs.castagnoli-extend-loop-b-preserved-goal
+castagnoli-extend-loop-b-preserved known =
+    let b = known.in-Some.field-0.now in
+    let c = known.loop-b.c in
+    let index = known.i.result in
+    let yielded = rw known.in-Some.is at known.next.ensures.value.lower in
+    let looked = known.get.ensures.value in
+    let read : known.match-get.t ≡ bit_steps 8 index =
+      elim known.match-get.branch
+        [ inl way ↦
+            let found = (rw way.in-Some-get.is at looked).1 in
+            let shifted : 0 + index ≡ index = omega in
+            way.t-is
+            ∙ entry 256 0 index _ (sym (ap (λ t. get_elem? t index) table) ∙ found)
+            ∙ ap (bit_steps 8) shifted
+        | inr way ↦
+            let outside = rw way.in-None.is at looked in
+            absurd (outside (omega (bit_and-le_right (bit_xor c b) 255, known.i.is))) ] in
+    let step : known.c-2.result ≡ byte_step c b =
+      known.c-2.is
+      ∙ ap (λ v. bit_xor v (c / 256)) (read ∙ ap (bit_steps 8) known.i.is)
+      ∙ sym (eight_steps c b known.ranges-b.b) in
+    (known.c-2.range,
+      ap (λ r. foldl byte_step r known.borrow-next.new) step
+      ∙ ap (foldl byte_step c) (sym yielded)
+      ∙ known.loop-b.invariant.1)
+
+-- The definition gives the published check value of CRC-32C (0xe3069283) on the digits "123456789".
+check_value : extend 0 (49 ∷ 50 ∷ 51 ∷ 52 ∷ 53 ∷ 54 ∷ 55 ∷ 56 ∷ 57 ∷ []) ≡ 0xe3069283
+check_value = refl

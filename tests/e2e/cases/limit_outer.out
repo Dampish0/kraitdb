@@ -1,0 +1,385 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+create schema limits;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+set search_path = limits;
+--
+tag: SET
+
+=== #3 (line 3)
+create table la(id int, n int); insert into la values (1,2),(2,1),(3,null);
+--
+tag: CREATE TABLE
+tag: INSERT 0 3
+
+=== #4 (line 4)
+create table lb(v int); insert into lb values (10),(20),(30),(40);
+--
+tag: CREATE TABLE
+tag: INSERT 0 4
+
+=== #5 (line 6)
+select id,x.v from la, lateral (select v from lb order by v limit la.id) x order by 1,2;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 10
+row: 2 | 10
+row: 2 | 20
+row: 3 | 10
+row: 3 | 20
+row: 3 | 30
+tag: SELECT 6
+
+=== #6 (line 7)
+select id,x.v from la left join lateral (select v from lb order by v offset id limit n) x on true order by 1,2;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 20
+row: 1 | 30
+row: 2 | 30
+row: 3 | 40
+tag: SELECT 4
+
+=== #7 (line 8)
+select id,array(select v from lb order by v offset la.id limit la.id) from la order by 1;
+--
+columns: id (int4 23) | array (? 1007)
+row: 1 | {20}
+row: 2 | {30,40}
+row: 3 | {40}
+tag: SELECT 3
+
+=== #8 (line 9)
+select id,(select v from lb order by v fetch first (id) rows with ties) from la where id=1;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 10
+tag: SELECT 1
+
+=== #9 (line 10)
+select id,(select v from lb order by v limit (select id)) from la where id=1;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 10
+tag: SELECT 1
+
+=== #10 (line 11)
+select id,array(select v from lb union all select 5 order by 1 limit id) from la order by 1;
+--
+columns: id (int4 23) | array (? 1007)
+row: 1 | {5}
+row: 2 | {5,10}
+row: 3 | {5,10,20}
+tag: SELECT 3
+
+=== #11 (line 12)
+select id,array(select x from (values (1),(2),(3)) t(x) order by x limit id) from la order by 1;
+--
+columns: id (int4 23) | array (? 1007)
+row: 1 | {1}
+row: 2 | {1,2}
+row: 3 | {1,2,3}
+tag: SELECT 3
+
+=== #12 (line 13)
+select id,array(select v from lb where exists (select from lb c where c.v>lb.v limit la.id-1) order by v) from la order by 1;
+--
+columns: id (int4 23) | array (? 1007)
+row: 1 | {}
+row: 2 | {10,20,30}
+row: 3 | {10,20,30}
+tag: SELECT 3
+
+=== #13 (line 14)
+select id,(select array_agg(q.v) from (select b.v from lb b, lateral (select 1 from lb c limit la.id) y order by b.v limit id+1) q) from la order by 1;
+--
+columns: id (int4 23) | array_agg (? 1007)
+row: 1 | {10,20}
+row: 2 | {10,10,20}
+row: 3 | {10,10,10,20}
+tag: SELECT 3
+
+=== #14 (line 15)
+select n,array(select v from lb order by v limit max(a.id)) from la a group by n order by n;
+--
+columns: n (int4 23) | array (? 1007)
+row: 1 | {10,20}
+row: 2 | {10}
+row: NULL | {10,20,30}
+tag: SELECT 3
+
+=== #15 (line 16)
+select (select v from lb order by v limit max(la.id)-2) from la;
+--
+columns: v (int4 23)
+row: 10
+tag: SELECT 1
+
+=== #16 (line 17)
+select id,array(with recursive r(i) as (select 1 union all select i+1 from r where i<9) select i from r order by i limit id) from la order by 1;
+--
+columns: id (int4 23) | array (? 1007)
+row: 1 | {1}
+row: 2 | {1,2}
+row: 3 | {1,2,3}
+tag: SELECT 3
+
+=== #17 (line 18)
+select id from la where 20 in (select v from lb order by v limit id) order by id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #18 (line 19)
+select id,(select count(*) from (select v from lb limit id) s) from la order by 1;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+tag: SELECT 3
+
+=== #19 (line 20)
+select id,array(select distinct v/20 from lb order by 1 limit id) from la order by 1;
+--
+columns: id (int4 23) | array (? 1007)
+row: 1 | {0}
+row: 2 | {0,1}
+row: 3 | {0,1,2}
+tag: SELECT 3
+
+=== #20 (line 21)
+select id,array(select v from lb order by v limit id for update) from la order by 1;
+--
+columns: id (int4 23) | array (? 1007)
+row: 1 | {10}
+row: 2 | {10,20}
+row: 3 | {10,20,30}
+tag: SELECT 3
+
+=== #21 (line 22)
+prepare p(int) as select id,array(select v from lb order by v limit $1-id) from la order by 1;
+--
+tag: PREPARE
+
+=== #22 (line 23)
+execute p(4);
+--
+columns: id (int4 23) | array (? 1007)
+row: 1 | {10,20,30}
+row: 2 | {10,20}
+row: 3 | {10}
+tag: SELECT 3
+
+=== #23 (line 24)
+create view firsts as select id,x.v from la, lateral (select v from lb order by v limit la.id) x;
+--
+tag: CREATE VIEW
+
+=== #24 (line 25)
+select * from firsts order by 1,2;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 10
+row: 2 | 10
+row: 2 | 20
+row: 3 | 10
+row: 3 | 20
+row: 3 | 30
+tag: SELECT 6
+
+=== #25 (line 26)
+create function f(k int) returns setof int language sql as 'select v from limits.lb order by v limit k';
+--
+tag: CREATE FUNCTION
+
+=== #26 (line 27)
+select id,array(select f(id)) from la order by 1;
+--
+columns: id (int4 23) | array (? 1007)
+row: 1 | {10}
+row: 2 | {10,20}
+row: 3 | {10,20,30}
+tag: SELECT 3
+
+=== #27 (line 28)
+do $$ declare m int := 2; c int; begin select count(*) into c from (select v from limits.lb limit m) s; raise notice '%', c; end $$;
+--
+notice: NOTICE 00000 2
+tag: DO
+
+=== #28 (line 30)
+select id,array(select v from lb order by v limit id-2) from la order by 1;
+--
+ERROR 2201W LIMIT must not be negative
+
+=== #29 (line 32)
+select v from lb limit v;
+--
+ERROR 42P10 argument of LIMIT must not contain variables [position 24]
+
+=== #30 (line 33)
+select v from lb limit lb.v;
+--
+ERROR 42P10 argument of LIMIT must not contain variables [position 24]
+
+=== #31 (line 34)
+select v as x from lb limit x;
+--
+ERROR 42703 column "x" does not exist [position 29]
+
+=== #32 (line 35)
+select v from lb offset v;
+--
+ERROR 42P10 argument of OFFSET must not contain variables [position 25]
+
+=== #33 (line 36)
+select id,(select v from lb order by v limit id+v) from la;
+--
+ERROR 42P10 argument of LIMIT must not contain variables [position 49]
+
+=== #34 (line 37)
+select id,(select v from lb order by v limit nope) from la;
+--
+ERROR 42703 column "nope" does not exist [position 46]
+
+=== #35 (line 38)
+select v from lb limit (select v);
+--
+ERROR 42P10 argument of LIMIT must not contain variables [position 32]
+
+=== #36 (line 39)
+select v from lb limit (select max(la.id)+v from la);
+--
+ERROR 42P10 argument of LIMIT must not contain variables [position 43]
+
+=== #37 (line 40)
+select v from lb group by v limit (select count(*) from la where id<v);
+--
+ERROR 42P10 argument of LIMIT must not contain variables [position 69]
+
+=== #38 (line 41)
+select v from lb union select 5 limit v;
+--
+ERROR 42703 column "v" does not exist [position 39]
+
+=== #39 (line 42)
+values (1),(2) limit id;
+--
+ERROR 42703 column "id" does not exist [position 22]
+
+=== #40 (line 43)
+select v from lb order by v limit (select max(id) from la);
+--
+columns: v (int4 23)
+row: 10
+row: 20
+row: 30
+tag: SELECT 3
+
+=== #41 (line 44)
+select v from lb limit (select count(*) from firsts)-5;
+--
+columns: v (int4 23)
+row: 10
+tag: SELECT 1
+
+=== #42 (line 45)
+select v from lb limit sum(1);
+--
+ERROR 42803 aggregate functions are not allowed in LIMIT [position 24]
+
+=== #43 (line 46)
+select v from lb limit count(*) over ();
+--
+ERROR 42P20 window functions are not allowed in LIMIT [position 24]
+
+=== #44 (line 47)
+select v from lb limit generate_series(1,2);
+--
+ERROR 0A000 set-returning functions are not allowed in LIMIT [position 24]
+
+=== #45 (line 48)
+select v from lb limit 'x'::text;
+--
+ERROR 42804 argument of LIMIT must be type bigint, not type text [position 24]
+
+=== #46 (line 49)
+select (select v from lb limit id) from la group by n;
+--
+ERROR 42803 subquery uses ungrouped column "la.id" from outer query [position 32]
+
+=== #47 (line 51)
+select id,array(select sum(v) over (order by v rows id preceding) from lb) from la order by 1;
+--
+columns: id (int4 23) | array (? 1016)
+row: 1 | {10,30,50,70}
+row: 2 | {10,30,60,90}
+row: 3 | {10,30,60,100}
+tag: SELECT 3
+
+=== #48 (line 52)
+select id,array(select count(*) over (order by v range between id*10 preceding and id*5 following) from lb) from la order by 1;
+--
+columns: id (int4 23) | array (? 1016)
+row: 1 | {1,2,2,2}
+row: 2 | {2,3,4,3}
+row: 3 | {2,3,4,4}
+tag: SELECT 3
+
+=== #49 (line 53)
+select id,array(select sum(v) over (order by v groups between id preceding and current row) from lb) from la order by 1;
+--
+columns: id (int4 23) | array (? 1016)
+row: 1 | {10,30,50,70}
+row: 2 | {10,30,60,90}
+row: 3 | {10,30,60,100}
+tag: SELECT 3
+
+=== #50 (line 54)
+select sum(v) over (order by v rows v preceding) from lb;
+--
+ERROR 42P10 argument of ROWS must not contain variables [position 37]
+
+=== #51 (line 55)
+select sum(v) over (order by v range v preceding) from lb;
+--
+ERROR 42P10 argument of RANGE must not contain variables [position 38]
+
+=== #52 (line 56)
+select sum(v) over (order by v groups v preceding) from lb;
+--
+ERROR 42P10 argument of GROUPS must not contain variables [position 39]
+
+=== #53 (line 57)
+select sum(v) over (order by v rows (select v) preceding) from lb;
+--
+ERROR 42P10 argument of ROWS must not contain variables [position 45]
+
+=== #54 (line 58)
+select sum(v) over (order by v rows sum(1) preceding) from lb;
+--
+ERROR 42803 aggregate functions are not allowed in window ROWS [position 37]
+
+=== #55 (line 59)
+select (select sum(v) over (order by v rows id preceding) from lb limit 1) from la group by n;
+--
+ERROR 42803 subquery uses ungrouped column "la.id" from outer query [position 45]
+
+=== #56 (line 60)
+drop schema limits cascade;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA
+
+=== #57 (line 61)
+set search_path = public;
+--
+tag: SET

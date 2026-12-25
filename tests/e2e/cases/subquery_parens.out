@@ -1,0 +1,202 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+drop schema if exists w19orm_par cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+create schema w19orm_par;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 6)
+set search_path = w19orm_par;
+--
+tag: SET
+
+=== #4 (line 7)
+create table a(id int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 8)
+create table b(id int);
+--
+tag: CREATE TABLE
+
+=== #6 (line 9)
+insert into a values (1), (2), (3);
+--
+tag: INSERT 0 3
+
+=== #7 (line 10)
+insert into b values (2), (3), (4);
+--
+tag: INSERT 0 3
+
+=== #8 (line 11)
+select id from a where id in ((select id from a) union (select id from b) order by 1 limit 1);
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #9 (line 12)
+select id from a where id in ((select id from a where id = 1) union (select id from b where id = 3)) order by id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #10 (line 13)
+select id from a where id not in ((select id from a) intersect (select id from b)) order by id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #11 (line 14)
+select id from a where id = any ((select id from b) except (select 2)) order by id;
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #12 (line 15)
+select id from a where id < all ((select id from b) order by 1 desc limit 1) order by id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #13 (line 16)
+select id from a where exists ((select 1 from b where b.id = a.id) union (select 1 where false)) order by id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #14 (line 17)
+select id, ((select id from b order by 1 desc) limit 1) from a order by 1;
+--
+columns: id (int4 23) | id (int4 23)
+row: 1 | 4
+row: 2 | 4
+row: 3 | 4
+tag: SELECT 3
+
+=== #15 (line 18)
+select ((select 1) union (select 1));
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #16 (line 19)
+select ((select id from a) order by 1 offset 2);
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #17 (line 20)
+select id from a where id in ((select id from b)) order by id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #18 (line 21)
+select id from a where id in (((select id from b))) order by id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #19 (line 22)
+select id from a where id in ((select id from b limit 1)) order by id;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #20 (line 23)
+select id from a where id in ((1), (2)) order by id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #21 (line 24)
+select id from a where id in ((select 1), 2) order by id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #22 (line 25)
+select id from a where id in ((select 1) + 1, 3) order by id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #23 (line 26)
+select id from a where id in (((1)), 3) order by id;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #24 (line 27)
+select id from a where id = any (((select array[1,2])));
+--
+ERROR 42883 operator does not exist: integer = integer[] [position 27]
+
+=== #25 (line 28)
+select id from a where id = any ((array[1,2])) order by id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #26 (line 29)
+select (((1))), ((select 2));
+--
+columns: ?column? (int4 23) | ?column? (int4 23)
+row: 1 | 2
+tag: SELECT 1
+
+=== #27 (line 30)
+select id from a where id in ((((((((((select id from b) union select 1)))))))))  order by id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #28 (line 31)
+select ((select id from a));
+--
+ERROR 21000 more than one row returned by a subquery used as an expression
+
+=== #29 (line 32)
+drop schema w19orm_par cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA

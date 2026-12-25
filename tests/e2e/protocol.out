@@ -61,6 +61,15 @@ Z 49
 t 0000
 T [('?column?', False, 0, 23, 4, -1, 0)]
 Z 49
+-- catalog function arguments
+1
+t 0004000000190000001a0000001700000019
+T [('set_config', False, 0, 25, -1, -1, 0), ('format_type', False, 0, 25, -1, -1, 0), ('quote_ident', False, 0, 25, -1, -1, 0)]
+2
+T [('set_config', False, 0, 25, -1, -1, 0), ('format_type', False, 0, 25, -1, -1, 0), ('quote_ident', False, 0, 25, -1, -1, 0)]
+D 0003000000067075626c696300000007696e74656765720000000422614222
+C 53454c454354203100
+Z 49
 -- ambiguous
 E {'S': 'ERROR', 'C': '42P18', 'M': 'could not determine data type of parameter $1'}
 Z 49
@@ -997,9 +1006,430 @@ FATAL 42601: --foo requires a value
 FATAL 22023: invalid value for parameter "statement_timeout": "abc"
 {'TimeZone': 'Nowhere/Land'}
 FATAL 22023: invalid value for parameter "TimeZone": "Nowhere/Land"
+-- merge setup
+C 435245415445205441424c4500
+C 494e534552542030203100
+Z 49
+-- merge parameters
+1
+t 000400000017000000140000001400000019
+T [('action', False, 0, 25, -1, -1, 0), ('k', False, 0, 23, 4, -1, 0), ('v', False, 0, 20, 8, -1, 0), ('w', False, 0, 25, -1, -1, 0)]
+2
+T [('action', False, 0, 25, -1, -1, 0), ('k', False, 0, 23, 4, -1, 0), ('v', False, 0, 20, 8, -1, 0), ('w', False, 0, 25, -1, -1, 0)]
+D 00040000000655504441544500000001310000000231310000000142
+C 4d45524745203100
+Z 49
+-- merge inserts in binary
+2
+D 000400000006494e5345525400000004000000020000000800000000000000160000000143
+C 4d45524745203100
+Z 49
+-- merge in pipeline
+2
+D 000400000006494e53455254000000013300000001330000000144
+C 4d45524745203100
+2
+D 00040000000655504441544500000001330000000233330000000145
+C 4d45524745203100
+Z 49
+-- merge second time
+1
+2
+E {'S': 'ERROR', 'C': '21000', 'M': 'MERGE command cannot affect row a second time'}
+Z 49
+-- merge without returning
+1
+t 000100000017
+n
+2
+n
+C 4d45524745203100
+Z 49
+-- merge cleanup
+T [('k', True, 1, 23, 4, -1, 0), ('v', True, 2, 20, 8, -1, 0), ('w', True, 3, 25, -1, -1, 0)]
+D 000300000001310000000231310000000162
+D 000300000001320000000232320000000163
+C 53454c454354203200
+C 44524f50205441424c4500
+Z 49
 -- atomic
 T [('count', False, 0, 20, 8, -1, 0)]
 D 0001000000023130
 C 53454c454354203100
 C 44524f50205441424c4500
+Z 49
+-- cursor table
+C 435245415445205441424c4500
+C 494e534552542030203400
+Z 49
+-- cursor begin
+C 424547494e00
+Z 54
+-- declare with a parameter
+1
+t 000100000017
+n
+2
+n
+C 4445434c41524520435552534f5200
+Z 54
+-- execute a cursor
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+D 000200000001320000000162
+s
+D 000200000001330000000163
+s
+D 00020000000134ffffffff
+C 53454c454354203100
+C 53454c454354203000
+Z 54
+-- fetch binary
+1
+t 0000
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+2
+T [('a', True, 1, 23, 4, -1, 1), ('b', True, 2, 25, -1, -1, 1)]
+D 00020000000400000004ffffffff
+D 000200000004000000030000000163
+D 000200000004000000020000000162
+C 4645544348203300
+Z 54
+-- fetch in parts
+1
+t 0000
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0)]
+2
+D 000200000004000000020000000162
+s
+D 000200000004000000030000000163
+D 00020000000400000004ffffffff
+C 4645544348203200
+Z 54
+-- move
+1
+t 0000
+n
+2
+C 4d4f5645203300
+Z 54
+-- close portal
+3
+E {'S': 'ERROR', 'C': '34000', 'M': 'portal "d" does not exist'}
+Z 45
+-- closed
+C 524f4c4c4241434b00
+Z 49
+-- portal over cursor
+C 424547494e00
+C 4445434c41524520435552534f5200
+Z 54
+-- duplicate portal
+1
+E {'S': 'ERROR', 'C': '42P03', 'M': 'cursor "d" already exists'}
+Z 45
+-- rollback duplicate
+C 524f4c4c4241434b00
+Z 49
+-- cursor over portal
+C 424547494e00
+Z 54
+-- open portal
+1
+2
+Z 54
+-- duplicate cursor
+E {'S': 'ERROR', 'C': '42P03', 'M': 'cursor "p" already exists'}
+Z 45
+-- rollback cursor
+C 524f4c4c4241434b00
+Z 49
+-- binary cursor
+C 424547494e00
+C 4445434c41524520435552534f5200
+Z 54
+-- binary simple fetch
+T [('a', True, 1, 23, 4, -1, 1), ('b', True, 2, 25, -1, -1, 1), ('?column?', False, 0, 1700, -1, -1, 1), ('?column?', False, 0, 16, 1, -1, 1)]
+D 0004000000040000000100000001610000000a0001ffff0000001409c40000000100
+D 0004000000040000000200000001620000000a0001ffff0000001413880000000101
+C 4645544348203200
+Z 54
+-- binary describe
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0), ('?column?', False, 0, 1700, -1, -1, 0), ('?column?', False, 0, 16, 1, -1, 0)]
+D 00040000000133000000016300000016302e37353030303030303030303030303030303030300000000174
+s
+Z 54
+-- binary extended fetch
+1
+t 0000
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0), ('?column?', False, 0, 1700, -1, -1, 0), ('?column?', False, 0, 16, 1, -1, 0)]
+2
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0), ('?column?', False, 0, 1700, -1, -1, 0), ('?column?', False, 0, 16, 1, -1, 0)]
+D 00040000000134ffffffff00000016312e30303030303030303030303030303030303030300000000174
+C 4645544348203100
+Z 54
+-- binary done
+C 4d4f5645203000
+C 434c4f534520435552534f5200
+C 524f4c4c4241434b00
+Z 49
+-- hold
+1
+2
+C 4445434c41524520435552534f5200
+Z 49
+-- held execute
+T [('a', True, 1, 23, 4, -1, 0)]
+D 00010000000131
+s
+Z 49
+-- held fetch
+T [('a', True, 1, 23, 4, -1, 0)]
+D 00010000000132
+C 4645544348203100
+Z 49
+-- held close
+1
+t 0000
+n
+2
+C 434c4f534520435552534f5200
+Z 49
+-- gone
+E {'S': 'ERROR', 'C': '34000', 'M': 'portal "h" does not exist'}
+Z 49
+-- unknown fetch
+1
+t 0000
+n
+2
+E {'S': 'ERROR', 'C': '34000', 'M': 'cursor "nope" does not exist'}
+Z 49
+-- unknown execute
+E {'S': 'ERROR', 'C': '34000', 'M': 'portal "nope" does not exist'}
+Z 49
+-- declare outside
+1
+2
+E {'S': 'ERROR', 'C': '25P01', 'M': 'DECLARE CURSOR can only be used in transaction blocks'}
+Z 49
+-- aborted
+C 424547494e00
+C 4445434c41524520435552534f5200
+Z 54
+-- abort it
+E {'S': 'ERROR', 'C': '22012', 'M': 'division by zero'}
+Z 45
+-- aborted execute
+E {'S': 'ERROR', 'C': '25P02', 'M': 'current transaction is aborted, commands ignored until end of transaction block'}
+Z 45
+-- aborted end
+C 524f4c4c4241434b00
+Z 49
+-- no scroll
+C 424547494e00
+C 4445434c41524520435552534f5200
+C 4d4f5645203300
+Z 54
+-- backward
+1
+2
+E {'S': 'ERROR', 'C': '55000', 'M': 'cursor can only scan forward'}
+Z 45
+-- backward end
+C 524f4c4c4241434b00
+Z 49
+-- close all
+C 424547494e00
+C 4445434c41524520435552534f5200
+C 4445434c41524520435552534f5200
+T [('?column?', False, 0, 23, 4, -1, 0)]
+D 00010000000131
+C 4645544348203100
+C 434c4f534520435552534f5220414c4c00
+C 434f4d4d495400
+Z 49
+-- cursor cleanup
+C 44524f50205441424c4500
+Z 49
+-- listen
+1
+t 0000
+n
+2
+C 4c495354454e00
+Z 49
+-- notify simple
+C 4e4f5449465900
+A self 'proto_channel' 'simple'
+Z 49
+-- notify extended
+1
+t 0000
+n
+2
+C 4e4f5449465900
+A self 'proto_channel' 'extended'
+Z 49
+-- notify pipeline
+1
+2
+D 000100000000
+C 53454c454354203100
+2
+D 000100000000
+C 53454c454354203100
+A self 'proto_channel' 'one'
+A self 'proto_channel' 'two'
+Z 49
+-- listening
+1
+t 0000
+T [('pg_listening_channels', False, 0, 25, -1, -1, 0)]
+2
+D 00010000000d70726f746f5f6368616e6e656c
+C 53454c454354203100
+Z 49
+-- notify block
+C 424547494e00
+C 4e4f5449465900
+Z 54
+-- notify block end
+C 434f4d4d495400
+A self 'proto_channel' 'block'
+Z 49
+-- advisory void
+1
+t 0003000000140000001700000017
+T [('pg_advisory_lock', False, 0, 2278, 4, -1, 0), ('pg_try_advisory_lock', False, 0, 16, 1, -1, 0)]
+2
+T [('pg_advisory_lock', False, 0, 2278, 4, -1, 0), ('pg_try_advisory_lock', False, 0, 16, 1, -1, 0)]
+D 0002000000000000000174
+C 53454c454354203100
+Z 49
+-- advisory unlock
+1
+2
+N {'S': 'WARNING', 'C': '01000', 'M': "you don't own a lock of type ExclusiveLock"}
+D 000200000001010000000100
+C 53454c454354203100
+Z 49
+-- record function
+C 4352454154452046554e4354494f4e00
+Z 49
+-- record call columns
+1
+t 000100000017
+T [('a', False, 0, 23, 4, -1, 0), ('b', False, 0, 25, -1, -1, 0)]
+2
+T [('a', False, 0, 23, 4, -1, 0), ('b', False, 0, 25, -1, -1, 0)]
+D 000200000001350000000178
+C 53454c454354203100
+Z 49
+-- record function cleanup
+C 44524f502046554e4354494f4e00
+Z 49
+-- unlisten
+C 554e4c495354454e00
+T [('pg_advisory_unlock_all', False, 0, 2278, 4, -1, 0)]
+D 000100000000
+C 53454c454354203100
+Z 49
+-- latin1 session
+C 53455400
+S 636c69656e745f656e636f64696e67004c4154494e3100
+Z 49
+-- latin1 table
+C 435245415445205441424c4500
+C 494e534552542030203100
+Z 49
+-- latin1 rows
+T [('\\xe9', True, 1, 25, -1, -1, 0), ('length', False, 0, 23, 4, -1, 0), ('octet_length', False, 0, 23, 4, -1, 0), ('convert_to', False, 0, 17, -1, -1, 0)]
+D 000400000003e974e9000000013300000001350000000c5c7863336139373463336139
+C 53454c454354203100
+Z 49
+-- latin1 notice and error
+N {'S': 'NOTICE', 'C': '00000', 'M': 'table "\\xe9" does not exist, skipping'}
+C 44524f50205441424c4500
+E {'S': 'ERROR', 'C': 'P0001', 'M': '\\xfc', 'D': '\\xf6', 'W': 'PL/pgSQL function inline_code_block line 1 at RAISE'}
+Z 49
+-- latin1 untranslatable row
+C 494e534552542030203100
+T [('t', True, 1, 25, -1, -1, 0)]
+D 000100000003e974e9
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 untranslatable rows after a row
+T [('chr', False, 0, 25, -1, -1, 0)]
+D 000100000001e9
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 untranslatable name
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 untranslatable notice
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 untranslatable error
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 zero byte
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "LATIN1": 0x00', 'W': 'unnamed portal parameter $1'}
+Z 49
+-- latin1 text parameter
+1
+2
+T [('text', False, 0, 25, -1, -1, 0), ('length', False, 0, 23, 4, -1, 0), ('?column?', False, 0, 25, -1, -1, 0)]
+D 000300000002e9ff000000013200000001e9
+C 53454c454354203100
+Z 49
+-- latin1 binary parameters
+1
+2
+D 000400000001e900000019000000010000000000000019000000010000000100000001e9000000040122e92200000001e9
+C 53454c454354203100
+Z 49
+-- latin1 untranslatable binary
+1
+2
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- latin1 described
+1
+t 0000
+T [('\\xe9', True, 1, 25, -1, -1, 0)]
+Z 49
+-- latin1 notification
+C 4c495354454e00
+T [('pg_notify', False, 0, 2278, 4, -1, 0)]
+D 000100000000
+C 53454c454354203100
+A self 'proto_ch' '\\xe9'
+Z 49
+-- latin1 copy out
+H 0000010000
+d 740a
+d e974e90a
+c
+C 434f5059203100
+Z 49
+-- latin1 copy delete
+C 44454c455445203000
+Z 49
+-- latin1 copy in
+G 0000010000
+C 434f5059203100
+Z 49
+-- latin1 copy back
+H 0000010000
+d e974e90a
+d fcfe0a
+c
+C 434f5059203200
+Z 49
+-- latin1 cleanup
+C 44524f50205441424c4500
+C 554e4c495354454e00
+C 524553455400
+S 636c69656e745f656e636f64696e67005554463800
 Z 49

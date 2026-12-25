@@ -11,9 +11,10 @@
 
 <p align="center">
   <a href="https://github.com/Dampish0/rattledb/releases"><img src="https://img.shields.io/github/v/release/Dampish0/rattledb?include_prereleases&amp;label=release&amp;color=0fb9a6" alt="Latest release"></a>
-  <a href="docs/compat.md"><img src="https://img.shields.io/badge/PostgreSQL_17_corpus-3%2C882_%2F_3%2C919-0fb9a6" alt="PostgreSQL 17 corpus: 3,882 of 3,919 statements match"></a>
+  <a href="docs/compat.md"><img src="https://img.shields.io/badge/PostgreSQL_17_corpus-3%2C911_%2F_3%2C919-0fb9a6" alt="PostgreSQL 17 corpus: 3,911 of 3,919 statements match"></a>
   <img src="https://img.shields.io/badge/platform-Linux_x86--64-1f2937" alt="Platform: Linux x86-64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-1f2937" alt="License: Apache 2.0"></a>
+  <a href="https://madewithrattle.com/p/rattledb"><img src="https://madewithrattle.com/badge/rattledb" alt="Listed on made with rattle"></a>
 </p>
 
 <p align="center">
@@ -53,6 +54,45 @@ psql -h 127.0.0.1 -U postgres
 
 The server creates a new cluster in an empty or missing data directory and recovers an existing one. Stop it with Ctrl+C, and it writes a checkpoint before it exits.
 
+<details>
+<summary><b>See a session</b>: JSON, a GIN index, window functions and EXPLAIN from <code>psql</code></summary>
+
+```
+postgres=# CREATE TABLE orders (
+             id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+             customer text NOT NULL,
+             item     jsonb NOT NULL);
+CREATE TABLE
+postgres=# CREATE INDEX ON orders USING gin (item);
+CREATE INDEX
+postgres=# INSERT INTO orders (customer, item)
+           SELECT 'customer ' || n % 100, jsonb_build_object('sku', n % 5000, 'qty', n % 7 + 1)
+           FROM generate_series(1, 100000) n;
+INSERT 0 100000
+postgres=# SELECT customer, count(*) AS orders, sum((item->>'qty')::int) AS units,
+                  rank() OVER (ORDER BY sum((item->>'qty')::int) DESC, customer)
+           FROM orders GROUP BY customer ORDER BY rank LIMIT 3;
+  customer   | orders | units | rank
+-------------+--------+-------+------
+ customer 0  |   1000 |  4003 |    1
+ customer 16 |   1000 |  4003 |    2
+ customer 2  |   1000 |  4003 |    3
+(3 rows)
+
+postgres=# ANALYZE orders;
+ANALYZE
+postgres=# EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE item @> '{"sku": 42}';
+                     QUERY PLAN
+----------------------------------------------------
+ Bitmap Heap Scan on orders
+   Recheck Cond: (item @> '{"sku": 42}'::jsonb)
+   ->  Bitmap Index Scan on orders_item_idx
+         Index Cond: (item @> '{"sku": 42}'::jsonb)
+(4 rows)
+```
+
+</details>
+
 > [!IMPORTANT]
 > Without `--hba`, the server trusts every connection, and anyone who can reach it is a superuser. Keep it on loopback until you have set up [passwords and access rules](docs/auth.md).
 
@@ -62,16 +102,18 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 
 | Area | What works today |
 |---|---|
-| **SQL** | Joins, recursive and data-changing CTEs, window functions, grouping sets, `LATERAL`, upserts and [more](docs/query.md) |
-| **Schema** | [Constraints, generated and identity columns](docs/dml.md), [views and named types](docs/objects.md), [several databases per cluster](docs/databases.md) |
-| **Types** | [Numeric, temporal, JSON](docs/milestones/M3-types.md), [arrays](docs/array.md), [ranges](docs/range.md), [network addresses](docs/net.md) |
-| **Indexes** | [B-tree, hash, GIN and GiST](docs/indexes.md), with partial, expression and exclusion support |
-| **Procedures** | [PL/pgSQL](docs/plpgsql.md) functions, procedures and triggers |
+| **SQL** | Joins, recursive and data-changing CTEs, window functions, grouping sets, `LATERAL`, upserts, `SELECT INTO`, [system columns](docs/query.md#system-columns), [EXPLAIN](docs/explain.md) and [more](docs/query.md) |
+| **Schema** | [Constraints, generated and identity columns](docs/dml.md), [views and named types](docs/objects.md), [rules](docs/rules.md), [partitioned tables](docs/partitioning.md), [table inheritance](docs/inheritance.md), [several databases per cluster](docs/databases.md) |
+| **Types** | [Numeric, temporal, JSON](docs/milestones/M3-types.md), [arrays](docs/array.md), [ranges](docs/range.md) including your own, [geometric types](docs/geometry.md), `money`, [network addresses](docs/net.md), [`oid`, `name` and `reg*`](docs/objects.md#object-identifier-types), [large objects](docs/large_objects.md) |
+| **Indexes** | [B-tree, hash, GIN, GiST, SP-GiST and BRIN](docs/indexes.md), with partial, expression and exclusion support |
+| **Procedures** | [PL/pgSQL](docs/plpgsql.md) functions, procedures and triggers, deferrable constraint triggers included; [COMMIT and ROLLBACK](docs/procedures.md) in procedures and `DO` |
 | **Transactions** | [MVCC with true `SERIALIZABLE`](docs/mvcc.md), [row locks](docs/locks.md), savepoints and deadlock detection |
 | **Durability** | [Write-ahead log](docs/wal.md) with crash recovery, [archiving and point-in-time recovery](docs/backup.md) |
 | **Replication** | [Streaming replication, hot standby, synchronous commit and promotion](docs/replication.md) |
 | **Security** | [SCRAM-SHA-256 and access rules](docs/auth.md), [roles, privileges and row-level security](docs/roles.md), [experimental TLS 1.3](docs/tls.md) |
-| **Observability** | [`ANALYZE`, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
+| **Full-text search** | [`tsvector` and `tsquery`, the `simple`, `english` and `french` configurations, ranking, headlines and GIN](docs/search.md) |
+| **Extensions** | [`CREATE EXTENSION` for `uuid-ossp`, `pgcrypto`, `citext`, `unaccent`, `fuzzystrmatch`, `pg_trgm`, `btree_gin`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
+| **Observability** | [`ANALYZE`, automatic too, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
 
 This table describes `main`. The [release notes](https://github.com/Dampish0/rattledb/releases) list what each release contains.
 
@@ -81,14 +123,14 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 
 | Suite | Result on `main` |
 |---|---|
-| [Compatibility corpus](docs/compat.md) | 3,882 of 3,919 statements match |
-| [End-to-end SQL](tests/e2e) | 9,055 of 9,055 statements pass, including documented deviations |
-| Wire protocol | 140 of 140 transcripts pass |
-| [Isolation](tests/isolation) | 195 of 195 concurrent schedules match |
+| [Compatibility corpus](docs/compat.md) | 3,911 of 3,919 statements match |
+| [End-to-end SQL](tests/e2e) | 21,144 of 21,144 statements pass, including documented deviations |
+| Wire protocol | 219 of 219 transcripts pass |
+| [Isolation](tests/isolation) | 771 of 771 concurrent schedules match |
 
 The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
 
-**Not supported yet:** `MERGE`, SQL-level cursors (`DECLARE`), table partitioning, `CREATE INDEX CONCURRENTLY`, BRIN and SP-GiST indexes, and `CREATE RULE`. The [compatibility report](docs/compat.md) lists the known differences.
+The [compatibility report](docs/compat.md) lists the known differences.
 
 ## Architecture
 
@@ -114,7 +156,17 @@ Today each connection has its own thread and queries run one row at a time. The 
 
 Rattle is Anthropic's Rust-like language with formal verification. Every rattleDB release build is proved free of undefined behavior, such as out-of-bounds access, use-after-free and data races.
 
-The proofs don't yet show that queries return correct results or that recovery never loses a commit. Tests against PostgreSQL and repeated crash runs check those today, and functional proofs of the core are a [later milestone](#roadmap).
+For two small pieces the build also proves what they compute: the CRC32C checksum matches its textbook definition for every input, and the row address at the end of a B-tree key decodes to what was encoded. [Functional proofs](docs/proofs.md) states each claim and what it leaves out.
+
+The checksum's contract, from [`castagnoli.rt`](crates/crc32c/src/castagnoli.rt), says that the table-driven code returns what the [bit-at-a-time definition](crates/crc32c/specs/Lib.antt) returns. `#[total]` adds that it always ends and never panics:
+
+```rust
+#[total]
+pub fn extend(crc: u32, data: &[u8]) -> u32
+    ensures { result ≡ specs.extend crc data.now }
+```
+
+The proofs don't yet show that queries return correct results or that recovery never loses a commit. Tests against PostgreSQL and repeated crash runs check those today, and proofs of the larger parts are a [later milestone](#roadmap).
 
 ## Roadmap
 
@@ -169,9 +221,13 @@ The first build also proves the standard library, which takes several minutes. T
 
 | Topic | Guides |
 |---|---|
-| **Operate** | [Authentication](docs/auth.md) · [Backup and recovery](docs/backup.md) · [Replication](docs/replication.md) · [Container](docs/container.md) · [TLS](docs/tls.md) · [TLS proxy](docs/tls-proxy.md) · [Statistics](docs/statistics.md) |
-| **Develop** | [Queries](docs/query.md) · [Data changes](docs/dml.md) · [Indexes](docs/indexes.md) · [PL/pgSQL](docs/plpgsql.md) · [Functions](docs/builtins.md) · [Protocol](docs/protocol.md) · [Compatibility](docs/compat.md) |
-| **Internals** | [Design](docs/DESIGN.md) · [Storage](docs/storage.md) · [WAL](docs/wal.md) · [MVCC](docs/mvcc.md) · [Locks](docs/locks.md) · [Catalog](docs/catalog.md) · [Cryptography](docs/crypto.md) |
+| **Operate** | [Running a server](docs/operations.md) · [Authentication](docs/auth.md) · [Settings](docs/settings.md) · [Backup and recovery](docs/backup.md) · [Replication](docs/replication.md) · [Container](docs/container.md) · [TLS](docs/tls.md) · [TLS proxy](docs/tls-proxy.md) · [Statistics](docs/statistics.md) |
+| **Develop** | [Queries](docs/query.md) · [Data changes](docs/dml.md) · [Indexes](docs/indexes.md) · [Full-text search](docs/search.md) · [PL/pgSQL](docs/plpgsql.md) · [Functions](docs/builtins.md) · [Protocol](docs/protocol.md) · [Compatibility](docs/compat.md) |
+| **Internals** | [Design](docs/DESIGN.md) · [Storage](docs/storage.md) · [WAL](docs/wal.md) · [MVCC](docs/mvcc.md) · [Locks](docs/locks.md) · [Catalog](docs/catalog.md) · [Cryptography](docs/crypto.md) · [Functional proofs](docs/proofs.md) |
+
+## Contributing
+
+Found SQL, a driver or a tool that behaves differently than with PostgreSQL 17? [Report it](https://github.com/Dampish0/rattledb/issues/new?template=compatibility.yml), and it becomes a test. [CONTRIBUTING.md](CONTRIBUTING.md) covers bug reports, code changes and the rules they follow, and [SECURITY.md](SECURITY.md) covers vulnerabilities.
 
 ## License
 

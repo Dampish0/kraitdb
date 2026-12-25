@@ -1,0 +1,26 @@
+-- The text of views over collations, bit strings, samples and hstore.
+CREATE SCHEMA vtt;
+SET search_path = vtt;
+CREATE TABLE t (id int, a text COLLATE "C", b text, v varchar(5), h bit(3), w bit varying, w5 bit varying(5));
+CREATE VIEW collations AS SELECT a COLLATE "C" AS x, b || 'x' COLLATE "POSIX" AS y, (b COLLATE "C") < 'q' AS z, collation for (b) AS c, max(a COLLATE "C") OVER () AS m, v COLLATE "C" AS vc, upper(b COLLATE "C") AS u FROM t ORDER BY a COLLATE "C" DESC;
+SELECT pg_get_viewdef('collations'::regclass);
+SELECT pg_get_viewdef('collations'::regclass, true);
+CREATE VIEW compared AS SELECT id FROM t WHERE b COLLATE "C" IN ('a', 'b') AND v COLLATE "C" LIKE 'a%' AND b COLLATE "C" BETWEEN 'a' AND 'c' OR b COLLATE "C" IS NULL;
+SELECT pg_get_viewdef('compared'::regclass);
+SELECT pg_get_viewdef('compared'::regclass, true);
+CREATE VIEW bits AS SELECT b'101' AS plain, b'101'::bit(3) AS three, h & b'110' AS conj, x'1f' AS hex, '101'::varbit AS var, bit '11' AS typed, h::bit(5) AS wide, w::bit varying(2) AS cut, w5 || h AS both, h::int AS n, ~h AS inverse, h = '101' AS same FROM t;
+SELECT pg_get_viewdef('bits'::regclass);
+SELECT pg_get_viewdef('bits'::regclass, true);
+CREATE VIEW samples AS SELECT s.id FROM t s TABLESAMPLE bernoulli (10.5) JOIN ONLY t u TABLESAMPLE pg_catalog.system (20) REPEATABLE (1 + 2) ON u.id = s.id;
+SELECT pg_get_viewdef('samples'::regclass);
+SELECT pg_get_viewdef('samples'::regclass, true);
+CREATE VIEW sample AS SELECT * FROM t TABLESAMPLE system (100);
+SELECT pg_get_viewdef('sample'::regclass);
+SELECT column_name, data_type, character_maximum_length FROM information_schema.columns WHERE table_schema = 'vtt' AND table_name = 'bits' ORDER BY ordinal_position;
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'bits'::regclass AND attnum > 0 ORDER BY attnum;
+INSERT INTO t VALUES (1, 'a', 'b', 'v', '101', '11', '10101'), (2, 'b', 'a', 'w', '111', '1', '1');
+SELECT * FROM bits;
+SELECT x, y, z, c, m, vc, u FROM collations;
+SELECT id FROM sample ORDER BY id;
+RESET search_path;
+DROP SCHEMA vtt CASCADE;

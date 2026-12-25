@@ -1,0 +1,107 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create schema deep_queries;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+set search_path = deep_queries;
+--
+tag: SET
+
+=== #3 (line 4)
+create function run(q text) returns text language plpgsql as $$ declare r text; begin execute q into r; return r; exception when statement_too_complex then return sqlerrm; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #4 (line 5)
+select run('select ' || repeat('(select ',100) || '1' || repeat(')',100));
+--
+columns: run (text 25)
+row: 1
+tag: SELECT 1
+
+=== #5 (line 6)
+select run('select x from ' || repeat('(select x from ',90) || '(select 7 as x) z' || repeat(') y',90));
+--
+columns: run (text 25)
+row: 7
+tag: SELECT 1
+
+=== #6 (line 7)
+select run('select count(*) from (' || repeat('(',100) || 'select 1' || repeat(' union all select 1)',100) || ') s');
+--
+columns: run (text 25)
+row: 101
+tag: SELECT 1
+
+=== #7 (line 8)
+select run('select count(*) from (select 1' || repeat(' union all select 1',400) || ') s');
+--
+columns: run (text 25)
+row: 401
+tag: SELECT 1
+
+=== #8 (line 9)
+select run('select ' || repeat('(select ',4) || '1' || repeat(repeat('+1',900) || ')',4));
+--
+columns: run (text 25)
+row: 3601
+tag: SELECT 1
+
+=== #9 (line 10)
+select run('select ' || repeat('(select ',15) || '1' || repeat(repeat('+1',950) || ')',15));
+--
+columns: run (text 25)
+row: stack depth limit exceeded
+tag: SELECT 1
+
+=== #10 (line 11)
+select run('select 1 where ' || repeat('exists (select 1 where ',15) || '1' || repeat(repeat('+1',950) || ' > 0)::int',15) || ' > 0');
+--
+columns: run (text 25)
+row: stack depth limit exceeded
+tag: SELECT 1
+
+=== #11 (line 13)
+do $$ begin for i in 1..15 loop execute 'create view v' || i || ' as select ' || case when i=1 then '1' else '(select x from v' || i-1 || ')' end || repeat('+1',950) || ' as x'; end loop; end $$;
+--
+tag: DO
+
+=== #12 (line 14)
+select x from v3;
+--
+columns: x (int4 23)
+row: 2851
+tag: SELECT 1
+
+=== #13 (line 15)
+select x from v15;
+--
+ERROR 54001 stack depth limit exceeded
+
+=== #14 (line 16)
+select run('select x from v15');
+--
+columns: run (text 25)
+row: stack depth limit exceeded
+tag: SELECT 1
+
+=== #15 (line 17)
+select 'still here';
+--
+columns: ?column? (text 25)
+row: still here
+tag: SELECT 1
+
+=== #16 (line 18)
+set client_min_messages = warning;
+--
+tag: SET
+
+=== #17 (line 19)
+drop schema deep_queries cascade;
+--
+tag: DROP SCHEMA

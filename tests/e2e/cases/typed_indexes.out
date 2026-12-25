@@ -293,3 +293,97 @@ tag: SELECT 3
 DROP TABLE ix_types;
 --
 tag: DROP TABLE
+
+=== #48 (line 49)
+CREATE TYPE ix_mood AS ENUM ('low','high');
+--
+tag: CREATE TYPE
+
+=== #49 (line 50)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #50 (line 51)
+CREATE TABLE ix_moods (m ix_mood UNIQUE, n int);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #51 (line 52)
+INSERT INTO ix_moods VALUES ('low',1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #52 (line 53)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #53 (line 54)
+INSERT INTO ix_moods VALUES ('high',2), ('low',3);
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_moods_m_key" [DETAIL: Key (m)=(low) already exists.]
+transaction status: E
+
+=== #54 (line 55)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #55 (line 56)
+INSERT INTO ix_moods VALUES ('high',4);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #56 (line 57)
+SELECT m::text, n FROM ix_moods ORDER BY m;
+--
+columns: m (text 25) | n (int4 23)
+row: high | 4
+row: low | 1
+tag: SELECT 2
+transaction status: T
+
+=== #57 (line 58)
+INSERT INTO ix_moods VALUES ('high',5);
+--
+ERROR 23505 duplicate key value violates unique constraint "ix_moods_m_key" [DETAIL: Key (m)=(high) already exists.]
+transaction status: E
+
+=== #58 (line 59)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #59 (line 60)
+CREATE TABLE ix_moods (m ix_mood UNIQUE, n int);
+--
+tag: CREATE TABLE
+
+=== #60 (line 61)
+INSERT INTO ix_moods VALUES ('low',1);
+--
+tag: INSERT 0 1
+
+=== #61 (line 62)
+SELECT m::text, n FROM ix_moods;
+--
+columns: m (text 25) | n (int4 23)
+row: low | 1
+tag: SELECT 1
+
+=== #62 (line 63)
+DROP TABLE ix_moods;
+--
+tag: DROP TABLE
+
+=== #63 (line 64)
+DROP TYPE ix_mood;
+--
+tag: DROP TYPE

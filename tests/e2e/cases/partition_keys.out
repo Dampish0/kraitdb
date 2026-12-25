@@ -1,0 +1,303 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+CREATE SCHEMA pkey;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+SET search_path = pkey;
+--
+tag: SET
+
+=== #3 (line 4)
+CREATE TABLE p (id int PRIMARY KEY, v text) PARTITION BY RANGE (id);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (1) TO (10);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+CREATE TABLE p2 PARTITION OF p FOR VALUES FROM (10) TO (20);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+CREATE TABLE c (cid int, pid int REFERENCES p ON UPDATE CASCADE ON DELETE SET NULL) PARTITION BY LIST (cid);
+--
+tag: CREATE TABLE
+
+=== #7 (line 8)
+CREATE TABLE c1 PARTITION OF c FOR VALUES IN (1, 2);
+--
+tag: CREATE TABLE
+
+=== #8 (line 9)
+CREATE TABLE c2 PARTITION OF c DEFAULT;
+--
+tag: CREATE TABLE
+
+=== #9 (line 10)
+INSERT INTO p VALUES (1, 'a'), (2, 'b'), (11, 'c');
+--
+tag: INSERT 0 3
+
+=== #10 (line 11)
+INSERT INTO c VALUES (1, 1), (2, 2), (3, 11);
+--
+tag: INSERT 0 3
+
+=== #11 (line 12)
+INSERT INTO c VALUES (1, 5);
+--
+ERROR 23503 insert or update on table "c1" violates foreign key constraint "c_pid_fkey"
+
+=== #12 (line 13)
+INSERT INTO c2 VALUES (9, 5);
+--
+ERROR 23503 insert or update on table "c2" violates foreign key constraint "c_pid_fkey"
+
+=== #13 (line 14)
+UPDATE c SET pid = 6 WHERE cid = 3;
+--
+ERROR 23503 insert or update on table "c2" violates foreign key constraint "c_pid_fkey"
+
+=== #14 (line 15)
+UPDATE p SET id = 3 WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #15 (line 16)
+UPDATE p SET id = 12 WHERE id = 2;
+--
+tag: UPDATE 1
+
+=== #16 (line 17)
+SELECT tableoid::regclass, * FROM p ORDER BY id;
+--
+columns: tableoid (? 2205) | id (int4 23) | v (text 25)
+row: p1 | 3 | a
+row: p2 | 11 | c
+row: p2 | 12 | b
+tag: SELECT 3
+
+=== #17 (line 18)
+SELECT tableoid::regclass, * FROM c ORDER BY cid;
+--
+columns: tableoid (? 2205) | cid (int4 23) | pid (int4 23)
+row: c1 | 1 | 3
+row: c1 | 2 | 12
+row: c2 | 3 | 11
+tag: SELECT 3
+
+=== #18 (line 19)
+DELETE FROM p WHERE id = 12;
+--
+tag: DELETE 1
+
+=== #19 (line 20)
+SELECT * FROM c ORDER BY cid;
+--
+columns: cid (int4 23) | pid (int4 23)
+row: 1 | 3
+row: 2 | NULL
+row: 3 | 11
+tag: SELECT 3
+
+=== #20 (line 21)
+TRUNCATE p;
+--
+ERROR 0A000 cannot truncate a table referenced in a foreign key constraint
+
+=== #21 (line 22)
+CREATE TABLE d (id int REFERENCES p);
+--
+tag: CREATE TABLE
+
+=== #22 (line 23)
+INSERT INTO d VALUES (3), (11);
+--
+tag: INSERT 0 2
+
+=== #23 (line 24)
+INSERT INTO d VALUES (4);
+--
+ERROR 23503 insert or update on table "d" violates foreign key constraint "d_id_fkey"
+
+=== #24 (line 25)
+UPDATE d SET id = 19;
+--
+ERROR 23503 insert or update on table "d" violates foreign key constraint "d_id_fkey"
+
+=== #25 (line 26)
+DELETE FROM p WHERE id = 3;
+--
+ERROR 23503 update or delete on table "p1" violates foreign key constraint "d_id_fkey1" on table "d"
+
+=== #26 (line 27)
+UPDATE p SET id = 14 WHERE id = 11;
+--
+ERROR 23503 update or delete on table "p2" violates foreign key constraint "d_id_fkey2" on table "d"
+
+=== #27 (line 28)
+UPDATE p SET id = 5 WHERE id = 11;
+--
+ERROR 23503 update or delete on table "p" violates foreign key constraint "d_id_fkey" on table "d"
+
+=== #28 (line 29)
+TRUNCATE p, c;
+--
+ERROR 0A000 cannot truncate a table referenced in a foreign key constraint
+
+=== #29 (line 30)
+UPDATE p SET v = 'same' WHERE id = 3;
+--
+tag: UPDATE 1
+
+=== #30 (line 31)
+DELETE FROM c;
+--
+tag: DELETE 3
+
+=== #31 (line 32)
+ALTER TABLE p DETACH PARTITION p1;
+--
+ERROR 23503 removing partition "p1" violates foreign key constraint "d_id_fkey1"
+
+=== #32 (line 33)
+DROP TABLE p1;
+--
+ERROR 2BP01 cannot drop table p1 because other objects depend on it
+
+=== #33 (line 34)
+DELETE FROM d;
+--
+tag: DELETE 2
+
+=== #34 (line 35)
+CREATE TABLE dc (id int REFERENCES p ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED);
+--
+tag: CREATE TABLE
+
+=== #35 (line 36)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #36 (line 37)
+INSERT INTO dc VALUES (13);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #37 (line 38)
+INSERT INTO p VALUES (13, 'late');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #38 (line 39)
+COMMIT;
+--
+tag: COMMIT
+
+=== #39 (line 40)
+DELETE FROM p WHERE id = 13;
+--
+tag: DELETE 1
+
+=== #40 (line 41)
+SELECT count(*) FROM dc;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #41 (line 42)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #42 (line 43)
+INSERT INTO dc VALUES (14);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #43 (line 44)
+COMMIT;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_id_fkey"
+
+=== #44 (line 45)
+SELECT conname, conrelid::regclass, contype, conislocal, coninhcount FROM pg_constraint WHERE conrelid IN ('c'::regclass, 'c1'::regclass) AND (conislocal OR conrelid <> 'c'::regclass) ORDER BY conrelid::regclass::text;
+--
+columns: conname (name 19) | conrelid (? 2205) | contype (char 18) | conislocal (bool 16) | coninhcount (int2 21)
+row: c_pid_fkey | c | f | t | 0
+row: c_pid_fkey | c1 | f | f | 1
+tag: SELECT 2
+
+=== #45 (line 46)
+CREATE TABLE t (a int, b int, UNIQUE (a, b) DEFERRABLE) PARTITION BY RANGE (a);
+--
+tag: CREATE TABLE
+
+=== #46 (line 47)
+CREATE TABLE t1 PARTITION OF t FOR VALUES FROM (1) TO (100);
+--
+tag: CREATE TABLE
+
+=== #47 (line 48)
+INSERT INTO t VALUES (1, 1), (2, 1);
+--
+tag: INSERT 0 2
+
+=== #48 (line 49)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #49 (line 50)
+SET CONSTRAINTS t_a_b_key DEFERRED;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #50 (line 51)
+UPDATE t SET a = 2 WHERE a = 1;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #51 (line 52)
+UPDATE t SET a = 1 WHERE ctid = (SELECT min(ctid) FROM t);
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #52 (line 53)
+COMMIT;
+--
+tag: COMMIT
+
+=== #53 (line 54)
+SELECT * FROM t ORDER BY 1;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+tag: SELECT 2
+
+=== #54 (line 56)
+-- setup
+DROP SCHEMA pkey CASCADE;
+--
+(setup: output not checked)

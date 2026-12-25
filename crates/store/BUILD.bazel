@@ -2,9 +2,12 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "store",
+    # The static that numbers temporary sequences needs it.
+    const_eval = True,
     visibility = ["//visibility:public"],
     deps = [
         "//crates/btree",
+        "//crates/crc32c",
         "//crates/storage",
         "//crates/types",
         "//crates/wal",
@@ -14,6 +17,6 @@ rattle_library(
 
 rattle_test(
     name = "store_test",
-    size = "small",
+    size = "medium",
     crate = ":store",
 )

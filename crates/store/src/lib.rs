@@ -6,9 +6,18 @@ mod recovery;
 mod replication;
 mod txn;
 mod spaces;
+mod spill;
+mod entries;
 pub mod locks;
+pub mod machine;
 pub mod ssi;
 mod private;
+mod prepared;
+mod prepared_codec;
+pub use prepared::{export_locks, Claim, Info as PreparedInfo, Lock as PreparedLock, Log as PreparedLog, Record as PreparedRecord, Reservation};
+pub use private::Change;
+mod leaves;
+mod scratch;
 mod sequence;
 mod steps;
 pub use sequence::{Change as SequenceChange, Counter, Sequencer};
@@ -16,7 +25,8 @@ pub use steps::Steps;
 mod snapshot;
 pub use snapshot::{Budget, ChangeBatch, CommandId, Csn, Edit, RowId, SnapshotGuard, TransactionId};
 mod temp;
-pub use temp::Temporary;
+mod vacuum;
+pub use temp::{Temporary, TEMPORARY_OIDS};
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +35,7 @@ pub use codec::{decode_row, encode_row};
 pub use storage::Tid;
 pub use txn::{Mark, Txn};
 use spaces::Names;
+use codec::Input;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -98,6 +109,8 @@ struct State {
     /// Set when the clean-shutdown checkpoint settles the counters: no
     /// counter may move after its exact value was written.
     settled: bool,
+    /// Where the system heap's rows are, once something asked.
+    entries: Option<entries::Entries>,
 }
 
 struct Shared {
@@ -111,6 +124,7 @@ struct Shared {
     checkpointer: Mutex<()>,
     /// The directory was initialized by this open.
     created: bool,
+    prepared: Mutex<prepared::Registry>,
 }
 
 impl Shared {
@@ -126,10 +140,11 @@ impl Shared {
         File::open(format!("{}/base", self.dir)).and_then(|f| f.sync_all()).map_err(io)
     }
 
+    /// Remove a relation's file. Startup removes it again if a power loss
+    /// brings it back, so nothing waits for the disk here.
     fn unlink(&self, rel: u32) -> Result<(), SqlError> {
         self.pool.discard_relation(rel)?;
-        self.pool.files().drop_relation(rel)?;
-        self.sync_base()
+        self.pool.files().drop_relation(rel)
     }
 
     fn snapshot(&self, s: &mut State) -> Result<(u64, Kind), SqlError> {
@@ -277,10 +292,11 @@ impl Store {
         pool.set_redo_lsn(report.end_lsn);
         let (heaps, names) = registry(&pool, &mut present, next_rel)?;
         let state = State { trees: BTreeMap::new(), horizon: report.end_lsn, heaps, names, next_rel, next_xid: report.next_xid, active: None,
-            replica: received.is_some(), failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new(), counters: BTreeMap::new(), settled: false };
+            replica: received.is_some(), failed: false, checkpoint: report.end_lsn, base: report.end_lsn, dirty: BTreeMap::new(), counters: BTreeMap::new(), settled: false, entries: None };
         let store = Store { inner: Arc::new(Shared {
             dir: dir.to_string(), options, managed, pool, wal, state: Mutex::new(state),
             available: Condvar::new(), checkpointer: Mutex::new(()), created: control.is_none(),
+            prepared: Mutex::default(),
         }), space: DEFAULT_SPACE };
         store.inner.sync_base()?;
         // Never admit a new writer until every deferred pair has been installed

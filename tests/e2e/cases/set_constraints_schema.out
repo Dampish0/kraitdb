@@ -1,0 +1,266 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+create schema sc_a;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 4)
+create schema sc_b;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+create table sc_a.p(i int primary key);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+create table sc_b.p(i int primary key);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+create table sc_a.c(i int constraint fk1 references sc_a.p deferrable);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+create table sc_b.c(i int constraint fk1 references sc_b.p deferrable, j int constraint fk2 references sc_b.p);
+--
+tag: CREATE TABLE
+
+=== #7 (line 9)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #8 (line 10)
+set constraints sc_a.fk1 deferred;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #9 (line 11)
+insert into sc_a.c values (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #10 (line 12)
+insert into sc_b.c values (1);
+--
+ERROR 23503 insert or update on table "c" violates foreign key constraint "fk1"
+transaction status: E
+
+=== #11 (line 13)
+rollback;
+--
+tag: ROLLBACK
+
+=== #12 (line 14)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #13 (line 15)
+set constraints "sc_b"."fk1", sc_a.fk1 deferred;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #14 (line 16)
+insert into sc_b.c values (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #15 (line 17)
+insert into sc_a.c values (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #16 (line 18)
+set constraints sc_a.fk1 immediate;
+--
+ERROR 23503 insert or update on table "c" violates foreign key constraint "fk1"
+transaction status: E
+
+=== #17 (line 19)
+rollback;
+--
+tag: ROLLBACK
+
+=== #18 (line 20)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #19 (line 21)
+set constraints sc_a.fk9 deferred;
+--
+ERROR 42704 constraint "fk9" does not exist
+transaction status: E
+
+=== #20 (line 22)
+rollback;
+--
+tag: ROLLBACK
+
+=== #21 (line 23)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #22 (line 24)
+set constraints sc_x.fk1 deferred;
+--
+ERROR 3F000 schema "sc_x" does not exist
+transaction status: E
+
+=== #23 (line 25)
+rollback;
+--
+tag: ROLLBACK
+
+=== #24 (line 26)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #25 (line 27)
+set constraints sc_b.fk2 deferred;
+--
+ERROR 42809 constraint "fk2" is not deferrable
+transaction status: E
+
+=== #26 (line 28)
+rollback;
+--
+tag: ROLLBACK
+
+=== #27 (line 29)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #28 (line 30)
+set constraints fk1 deferred;
+--
+ERROR 42704 constraint "fk1" does not exist
+transaction status: E
+
+=== #29 (line 31)
+rollback;
+--
+tag: ROLLBACK
+
+=== #30 (line 32)
+set search_path = sc_b, sc_a;
+--
+tag: SET
+
+=== #31 (line 33)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #32 (line 34)
+set constraints fk1 deferred;
+--
+tag: SET CONSTRAINTS
+transaction status: T
+
+=== #33 (line 35)
+insert into sc_b.c values (1);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #34 (line 36)
+insert into sc_a.c values (1);
+--
+ERROR 23503 insert or update on table "c" violates foreign key constraint "fk1"
+transaction status: E
+
+=== #35 (line 37)
+rollback;
+--
+tag: ROLLBACK
+
+=== #36 (line 38)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #37 (line 39)
+rollback;
+--
+tag: ROLLBACK
+
+=== #38 (line 40)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #39 (line 41)
+set constraints other.sc_a.fk1 deferred;
+--
+ERROR 0A000 cross-database references are not implemented: "other.sc_a.fk1"
+transaction status: E
+
+=== #40 (line 42)
+rollback;
+--
+tag: ROLLBACK
+
+=== #41 (line 43)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #42 (line 44)
+set constraints a.b.c.d deferred;
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.d [position 17]
+transaction status: E
+
+=== #43 (line 45)
+rollback;
+--
+tag: ROLLBACK
+
+=== #44 (line 46)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #45 (line 47)
+set constraints pg_temp.fk1 deferred;
+--
+ERROR 3F000 schema "pg_temp" does not exist
+transaction status: E
+
+=== #46 (line 48)
+rollback;
+--
+tag: ROLLBACK
+
+=== #47 (line 49)
+drop schema sc_a, sc_b cascade;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA

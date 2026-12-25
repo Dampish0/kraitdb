@@ -141,7 +141,7 @@ class ManagedRattled:
             'export TEST_TMPDIR="$PWD/test-tmp"\n'
             'mkdir -p "$TEST_TMPDIR" || exit 1\n'
             f"exec -a rattled.verdict ./bazel-bin/crates/rattled/rattled "
-            f'--listen 0.0.0.0:{self.port} --data "$TEST_TMPDIR/{self.data}"\n'
+            f'--listen 0.0.0.0:{self.port} --autovacuum off --data "$TEST_TMPDIR/{self.data}"\n'
         ).encode())
         self.process.stdin.close()
         for _ in range(50):

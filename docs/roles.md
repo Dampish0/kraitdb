@@ -149,6 +149,13 @@ PostgreSQL may inherit the caller's path. Function settings and identity are sco
 the call. The trigger creator needs TRIGGER and EXECUTE. A trigger fires
 under the invoking identity unless the trigger function is a definer.
 
+`CREATE INDEX`, `REINDEX`, `ANALYZE` (automatic too) and `VACUUM FULL` run the functions in a
+table's index and statistics expressions as the table's owner, with
+`search_path` set to `pg_catalog, pg_temp`, whoever gives the command. So a
+superuser who maintains someone's table never lends them more rights. Such a
+function can't change the role (`42501`). An INSERT or UPDATE runs them as the
+current user, as PostgreSQL does.
+
 ## Row policies
 
 ```sql
@@ -207,9 +214,13 @@ written columns. A duplicate key requires read access to every key column.
 
 ## Boundaries
 
-- Row policies support row-local expressions. Subqueries and user routines
-  in policies, extended dependency tracking and exact expression deparsing
-  remain incomplete. Remove policies before renaming or dropping columns.
+- Policy expressions can call user functions and hold subqueries. A
+  subquery reads its tables as the querying role, through those tables' own
+  policies; a policy that needs itself fails with 42P17. A policy depends on
+  the tables, columns, views and functions it uses and follows their
+  renames. `pg_policies` shows the expression as it was written, where
+  PostgreSQL prints it anew. MERGE into a table whose INSERT policy needs
+  itself reports 42501 instead of 42P17.
   Combined SELECT and write-policy checks cover common predicates and
   RETURNING. Complex write expressions can differ from PostgreSQL.
 - Physical database creation and temporary sequences remain unsupported.

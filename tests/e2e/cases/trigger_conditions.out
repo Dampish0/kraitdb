@@ -1,0 +1,189 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+create schema tw;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+set search_path=tw;
+--
+tag: SET
+
+=== #3 (line 3)
+create table e(a int, g int generated always as (a*2) stored);
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+create table p(a int, b text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 5)
+create function tf() returns trigger language plpgsql as 'begin return new; end';
+--
+tag: CREATE FUNCTION
+
+=== #6 (line 6)
+create trigger x before update on e for each row when (old.* is distinct from new.*) execute function tf();
+--
+ERROR 42P17 BEFORE trigger's WHEN condition cannot reference NEW generated columns [position 79]
+
+=== #7 (line 7)
+create trigger x before update on e for each row when (new.g > 1) execute function tf();
+--
+ERROR 42P17 BEFORE trigger's WHEN condition cannot reference NEW generated columns [position 56]
+
+=== #8 (line 8)
+create trigger x before update on e for each row when (new.a > 1 and new.ctid is null) execute function tf();
+--
+ERROR 0A000 BEFORE trigger's WHEN condition cannot reference NEW system columns [position 70]
+
+=== #9 (line 9)
+create trigger x before insert on e for each row when (old.a > 1) execute function tf();
+--
+ERROR 42P17 INSERT trigger's WHEN condition cannot reference OLD values [position 56]
+
+=== #10 (line 10)
+create trigger x before insert or update on e for each row when (old.a > 1) execute function tf();
+--
+ERROR 42P17 INSERT trigger's WHEN condition cannot reference OLD values [position 66]
+
+=== #11 (line 11)
+create trigger x before delete on e for each row when (new.a > 1) execute function tf();
+--
+ERROR 42P17 DELETE trigger's WHEN condition cannot reference NEW values [position 56]
+
+=== #12 (line 12)
+create trigger x before update on e for each statement when (new.a > 1) execute function tf();
+--
+ERROR 42P17 statement trigger's WHEN condition cannot reference column values [position 62]
+
+=== #13 (line 13)
+create trigger x before update on e for each statement when (old.a > 1) execute function tf();
+--
+ERROR 42P17 statement trigger's WHEN condition cannot reference column values [position 62]
+
+=== #14 (line 14)
+create trigger x1 after update on e for each row when (old.* is distinct from new.*) execute function tf();
+--
+tag: CREATE TRIGGER
+
+=== #15 (line 15)
+create trigger x2 before update on p for each row when (old.* is distinct from new.*) execute function tf();
+--
+tag: CREATE TRIGGER
+
+=== #16 (line 16)
+create trigger x3 before update on p for each row when (old is distinct from new) execute function tf();
+--
+tag: CREATE TRIGGER
+
+=== #17 (line 17)
+create trigger x4 before update on p for each row when (old.* = new.*) execute function tf();
+--
+tag: CREATE TRIGGER
+
+=== #18 (line 18)
+create trigger x5 before update on p for each row when (new is not null) execute function tf();
+--
+tag: CREATE TRIGGER
+
+=== #19 (line 19)
+create trigger x6 before update on p for each row when (new.b !~~ 'x%' and new.b ~~ '%y' and new.b !~~* 'q' and new.b ~~* 'z') execute function tf();
+--
+tag: CREATE TRIGGER
+
+=== #20 (line 20)
+select tgname, pg_get_triggerdef(oid), pg_get_triggerdef(oid, true) from pg_trigger where not tgisinternal and tgrelid in ('e'::regclass,'p'::regclass) order by 1;
+--
+columns: tgname (name 19) | pg_get_triggerdef (text 25) | pg_get_triggerdef (text 25)
+row: x1 | CREATE TRIGGER x1 AFTER UPDATE ON tw.e FOR EACH ROW WHEN ((old.* IS DISTINCT FROM new.*)) EXECUTE FUNCTION tf() | CREATE TRIGGER x1 AFTER UPDATE ON e FOR EACH ROW WHEN (old.* IS DISTINCT FROM new.*) EXECUTE FUNCTION tf()
+row: x2 | CREATE TRIGGER x2 BEFORE UPDATE ON tw.p FOR EACH ROW WHEN ((old.* IS DISTINCT FROM new.*)) EXECUTE FUNCTION tf() | CREATE TRIGGER x2 BEFORE UPDATE ON p FOR EACH ROW WHEN (old.* IS DISTINCT FROM new.*) EXECUTE FUNCTION tf()
+row: x3 | CREATE TRIGGER x3 BEFORE UPDATE ON tw.p FOR EACH ROW WHEN ((old.* IS DISTINCT FROM new.*)) EXECUTE FUNCTION tf() | CREATE TRIGGER x3 BEFORE UPDATE ON p FOR EACH ROW WHEN (old.* IS DISTINCT FROM new.*) EXECUTE FUNCTION tf()
+row: x4 | CREATE TRIGGER x4 BEFORE UPDATE ON tw.p FOR EACH ROW WHEN ((old.* = new.*)) EXECUTE FUNCTION tf() | CREATE TRIGGER x4 BEFORE UPDATE ON p FOR EACH ROW WHEN (old.* = new.*) EXECUTE FUNCTION tf()
+row: x5 | CREATE TRIGGER x5 BEFORE UPDATE ON tw.p FOR EACH ROW WHEN ((new.* IS NOT NULL)) EXECUTE FUNCTION tf() | CREATE TRIGGER x5 BEFORE UPDATE ON p FOR EACH ROW WHEN (new.* IS NOT NULL) EXECUTE FUNCTION tf()
+row: x6 | CREATE TRIGGER x6 BEFORE UPDATE ON tw.p FOR EACH ROW WHEN (((new.b !~~ 'x%'::text) AND (new.b ~~ '%y'::text) AND (new.b !~~* 'q'::text) AND (new.b ~~* 'z'::text))) EXECUTE FUNCTION tf() | CREATE TRIGGER x6 BEFORE UPDATE ON p FOR EACH ROW WHEN (new.b !~~ 'x%'::text AND new.b ~~ '%y'::text AND new.b !~~* 'q'::text AND new.b ~~* 'z'::text) EXECUTE FUNCTION tf()
+tag: SELECT 6
+
+=== #21 (line 21)
+select 'abc' ~~ 'a%', 'abc' !~~ 'a%', 'ABC' ~~* 'a%', 'ABC' !~~* 'a%', 1 ~~ 'a';
+--
+ERROR 42883 operator does not exist: integer ~~ unknown [position 74]
+
+=== #22 (line 22)
+select 'abc' ~~ 'a%', 'abc' !~~ 'a%', 'ABC' ~~* 'a%', 'ABC' !~~* 'a%', null ~~ 'a', 'a%b'::text operator(pg_catalog.~~) 'a\%b';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | f | NULL | t
+tag: SELECT 1
+
+=== #23 (line 23)
+create table d(a text default null, b text default null::text, c int default null);
+--
+tag: CREATE TABLE
+
+=== #24 (line 24)
+alter table d alter c set default 5;
+--
+tag: ALTER TABLE
+
+=== #25 (line 25)
+alter table d alter c set default null;
+--
+tag: ALTER TABLE
+
+=== #26 (line 26)
+select attname, atthasdef from pg_attribute where attrelid='d'::regclass and attnum>0 order by attnum;
+--
+columns: attname (name 19) | atthasdef (bool 16)
+row: a | f
+row: b | f
+row: c | f
+tag: SELECT 3
+
+=== #27 (line 27)
+create domain dn as int default 7;
+--
+tag: CREATE DOMAIN
+
+=== #28 (line 28)
+create table d2(a dn default null, b dn);
+--
+tag: CREATE TABLE
+
+=== #29 (line 29)
+insert into d2 default values; select * from d2;
+--
+tag: INSERT 0 1
+columns: a (int4 23) | b (int4 23)
+row: NULL | 7
+tag: SELECT 1
+
+=== #30 (line 30)
+select attname, atthasdef from pg_attribute where attrelid='d2'::regclass and attnum>0 order by attnum;
+--
+columns: attname (name 19) | atthasdef (bool 16)
+row: a | t
+row: b | f
+tag: SELECT 2
+
+=== #31 (line 31)
+select pg_get_expr(adbin,adrelid) from pg_attrdef where adrelid='d2'::regclass;
+--
+columns: pg_get_expr (text 25)
+row: NULL::integer
+tag: SELECT 1
+
+=== #32 (line 32)
+drop schema tw cascade;
+--
+notice: NOTICE 00000 drop cascades to 6 other objects
+tag: DROP SCHEMA
+
+=== #33 (line 33)
+reset search_path;
+--
+tag: RESET

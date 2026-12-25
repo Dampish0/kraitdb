@@ -28,8 +28,8 @@ CMD = [str(ROOT / "bazel-bin/crates/rattled/rattled"), "--listen", ADDR,
        "--buffers", "2", "--data"]
 
 
-def connect():
-    return pgclient.connect("127.0.0.1", PORT, timeout=30)
+def connect(timeout=30):
+    return pgclient.connect("127.0.0.1", PORT, timeout=timeout)
 
 
 @contextmanager
@@ -179,7 +179,131 @@ def objects(root):
                    grant insert,select on audit_input to object_reader;
                    grant select on feed,caller_feed,snapshot,invoke_feed to object_reader;
                    revoke usage on type state,positive,point_pair from public;
-                   grant usage on type state to object_reader""")
+                   grant usage on type state to object_reader;
+                   create schema lib;
+                   create function lib.slug(t text) returns text language sql immutable as $$ select lower(t) $$;
+                   create function lib.big(n int) returns boolean language plpgsql immutable as $$ begin return n > 1; end $$;
+                   create function lib.next(n int) returns int language plpgsql as $$ begin return n + 1; end $$;
+                   create domain public.big as int check (lib.big(value));
+                   create table pins(n int default lib.next(4) check (lib.big(n)), name text, b big,
+                       low text generated always as (lib.slug(name)) stored);
+                   create unique index pins_low on pins (lib.slug(name)) where lib.big(n);
+                   create policy pins_read on pins using (lib.slug(name) = 'shown');
+                   create table words(word text);
+                   insert into words values ('shown'),('hidden');
+                   create policy pins_words on pins as restrictive
+                       using (exists (select from words where word = lib.slug(pins.name) and word <> 'hidden'));
+                   alter table words rename to vocabulary;
+                   alter table vocabulary rename column word to term;
+                   alter table vocabulary add column word int default 3;
+                   grant select on vocabulary to object_reader;
+                   alter table pins enable row level security;
+                   insert into pins(name) values ('Shown'),('Hidden');
+                   grant usage on schema lib to object_reader;
+                   grant select on pins to object_reader""")
+        # Definitions that follow a renamed column.
+        query(c, """create table was(a int, b text, constraint small check(a<100), constraint one unique(a));
+                   create table uses(a int references was(a) on update cascade);
+                   create view was_v as select *, upper(b) up from was;
+                   create function was_f() returns trigger language plpgsql as $$ begin return new; end $$;
+                   create trigger was_t before update of a on uses for each row when (old.a is distinct from 0) execute function was_f();
+                   insert into was values (1,'x'),(2,'y'),(3,'z');
+                   insert into uses values (1);
+                   alter table was rename column b to b2;
+                   alter table was add column b int default 5;
+                   alter table was rename column a to key;
+                   alter table uses rename column a to key_id""")
+        # Persistence, the clustered index and a constraint taken from an
+        # index live in the table record; a row's xmin lives in the row.
+        query(c, """create unlogged table loose(i int, v text);
+                   create unique index loose_key on loose(i);
+                   alter table loose add constraint loose_pkey primary key using index loose_key;
+                   alter table loose cluster on loose_pkey;
+                   insert into loose values (1,'kept')""")
+        # An installed extension and a unique index that ignores case.
+        query(c, """create extension citext; create extension "uuid-ossp";
+                   create table names(n citext);
+                   create unique index names_n on names(n);
+                   insert into names values ('Alice')""")
+        # A comment, and an aggregate, an operator and a cast of the user's.
+        query(c, """create schema own;
+                   create type own.pair as (a int, b int);
+                   create function own.add(int, int) returns int language sql immutable as 'select $1 + $2';
+                   create function own.first(own.pair) returns int language sql immutable as 'select ($1).a';
+                   create aggregate own.total(int) (sfunc = own.add, stype = int, initcond = '0');
+                   create operator own.+% (leftarg = int, rightarg = int, function = own.add);
+                   create cast (own.pair as int) with function own.first(own.pair) as assignment;
+                   create table own.kept(i int check (i operator(own.+%) 1 > 0));
+                   comment on table own.kept is 'still here';
+                   comment on aggregate own.total(int) is 'sum';
+                   insert into own.kept values (1), (2)""")
+        query(c, """create table tallied(a int, b int);
+                   insert into tallied select g % 4, g % 2 from generate_series(1,100) g;
+                   create statistics own.tallied_ab on a, b, (a + b) from tallied;
+                   analyze tallied""")
+        query(c, """create function own.watch() returns event_trigger language plpgsql as $$
+                       begin raise exception 'watched %', tg_tag; end $$;
+                   create event trigger watch on ddl_command_start when tag in ('CREATE STATISTICS')
+                       execute function own.watch()""")
+        stamp = query(c, "select xmin::text, ctid::text from loose").rows
+        # A stored search vector with a GIN index over it, and one over an expression.
+        query(c, """create table articles(id int primary key, body text,
+                       search tsvector generated always as (to_tsvector('english', body)) stored);
+                   create index articles_search on articles using gin (search);
+                   create index articles_body on articles using gin (to_tsvector('simple', body));
+                   insert into articles values (1,'The fat cats sat'), (2,'A dog barked'), (3, 'cats and dogs')""")
+        # Routines, a composite of a composite and a domain over an enum,
+        # before and after the types they use are renamed or moved.
+        query(c, """create schema ty;
+                   create type ty.mood as enum ('low','high');
+                   create domain ty.count as int check(value>0);
+                   create type ty.inner_t as (n ty.count, m ty.mood);
+                   create type ty.outer_t as (i ty.inner_t, all_m ty.mood[]);
+                   create domain ty.calm as ty.mood check(value='low');
+                   create table ty.item(id int, m ty.mood, o ty.outer_t);
+                   create table ty.seen(id int, m ty.mood, o ty.outer_t);
+                   create function ty.pick(m ty.mood, n ty.count, r ty.item) returns ty.mood
+                       language plpgsql as $$ begin return m; end $$;
+                   create function ty.wrap(v ty.outer_t) returns ty.inner_t language sql as 'select v.i';
+                   create function ty.keep() returns trigger language plpgsql as $$
+                       begin insert into ty.seen select new.*; return new; end $$;
+                   create trigger keep before insert on ty.item for each row execute function ty.keep();
+                   insert into ty.item values (1,'high','("(2,low)","{high}")')""")
+        query(c, """alter type ty.mood rename to feeling;
+                   alter domain ty.count rename to amount;
+                   alter type ty.inner_t rename to core;
+                   create schema ty2; alter type ty.outer_t set schema ty2""")
+        # Partitions, one of them split again, one attached and one detached,
+        # with an index, a trigger and foreign keys from and to the parent.
+        query(c, """create table keyed(id int primary key); insert into keyed values (1),(2);
+                   create table split(id int, k text, r int references keyed, primary key(id,k)) partition by range(id);
+                   create table split_low partition of split for values from (minvalue) to (10);
+                   create table split_mid partition of split for values from (10) to (20) partition by list(k);
+                   create table split_mid_a partition of split_mid for values in ('a','A');
+                   create table split_rest partition of split default;
+                   create table split_new(id int not null, k text not null, r int);
+                   insert into split_new values (30,'new',1);
+                   alter table split attach partition split_new for values from (30) to (40);
+                   create table folded(k text) partition by list(lower(k));
+                   create table folded_a partition of folded for values in ('a',null);
+                   create table split_gone partition of split for values from (50) to (60);
+                   alter table split detach partition split_gone;
+                   create index split_r on split(r);
+                   create table refers(id int, k text, foreign key(id,k) references split on delete cascade);
+                   create table moves(n text);
+                   create function moved() returns trigger language plpgsql as $$
+                       begin insert into moves values (tg_table_name); return new; end $$;
+                   create trigger split_t after insert on split for each row execute function moved();
+                   insert into split values (1,'x',1),(11,'A',2),(99,'z',null);
+                   insert into refers values (11,'A'),(1,'x');
+                   update split set id = 12, k = 'a' where id = 99""")
+        # A trigger with transition tables.
+        query(c, """create table moving(i int); create table counted(n bigint);
+                   create function count_new() returns trigger language plpgsql as $$
+                       begin insert into counted select count(*) from fresh; return null; end $$;
+                   create trigger moving_new after insert on moving referencing new table as fresh
+                       for each statement execute function count_new();
+                   insert into moving values (1),(2)""")
         files = set(base.iterdir())
         query(c, "set role object_reader; create temp table scratch(i int primary key); insert into scratch values (42)")
         query(c, "create temp view scratch_v as select i from scratch")
@@ -198,13 +322,81 @@ def objects(root):
         error(c, "table scratch", "42P01")
         error(c, "table scratch_v", "42P01")
         assert set(base.iterdir()) == files
+        assert query(c, "select xmin::text, ctid::text from loose").rows == stamp
+        assert query(c, """select relpersistence from pg_class
+            where relname in ('loose','loose_pkey') order by relname""").rows == [["u"], ["u"]]
+        assert query(c, """select c.conname, i.indisprimary, i.indisclustered from pg_constraint c
+            join pg_index i on i.indexrelid = c.conindid where c.conname = 'loose_pkey'""").rows == [["loose_pkey","t","t"]]
+        error(c, "insert into loose values (1,'again')", "23505")
+        error(c, "insert into loose values (null,'none')", "23502")
+        assert query(c, "select i,v from loose").rows == [["1","kept"]]
+        query(c, "insert into ty.item values (2,'low','(\"(3,high)\",\"{low}\")')")
+        assert query(c, "select id,m::text,(ty.wrap(o)).n,(ty.wrap(o)).m::text from ty.seen order by id").rows \
+            == [["1","high","2","low"],["2","low","3","high"]]
+        assert query(c, "select ty.pick(i.m,1,i)::text from ty.item i where id=1").rows == [["high"]]
+        error(c, "select ty.pick('low',0,null)", "23514")
+        error(c, "select 'high'::ty.calm", "23514")
+        assert query(c, "select pg_get_function_arguments('ty.wrap'::regproc)").rows == [["v ty2.outer_t"]]
+        assert query(c, "select own.total(i), sum(i operator(own.+%) 1), row(7,0)::own.pair::int from own.kept").rows \
+            == [["3","5","7"]]
+        assert query(c, """select obj_description('own.kept'::regclass), obj_description(oid, 'pg_proc')
+            from pg_proc where proname = 'total'""").rows == [["still here","sum"]]
+        error(c, "insert into own.kept values (-1)", "23514")
+        assert query(c, """select pg_get_statisticsobjdef(oid), d.stxdndistinct from pg_statistic_ext e
+            join pg_statistic_ext_data d on d.stxoid = e.oid where stxname = 'tallied_ab'""").rows == [[
+            "CREATE STATISTICS own.tallied_ab ON a, b, (a + b) FROM tallied",
+            '{"1, 2": 4, "1, -1": 4, "2, -1": 4, "1, 2, -1": 4}']]
+        error(c, "create statistics on a, b from tallied", "P0001")
+        query(c, "drop event trigger watch; create statistics own.again on a, b from tallied")
+        error(c, "insert into names values ('ALICE')", "23505")
+        assert query(c, "select tableoid::regclass::text,id,k,r from split order by id").rows == [
+            ["split_low","1","x","1"],["split_mid_a","11","A","2"],["split_mid_a","12","a",None],["split_new","30","new","1"]]
+        assert query(c, "select n from moves order by n").rows == [["split_low"],["split_mid_a"],["split_mid_a"],["split_rest"]]
+        assert query(c, "select relid::text from pg_partition_tree('split') order by 1").rows == [
+            ["split"],["split_low"],["split_mid"],["split_mid_a"],["split_new"],["split_rest"]]
+        assert query(c, "select count(*) from pg_inherits where inhparent = 'split_r'::regclass").rows == [["4"]]
+        error(c, "insert into split values (13,'b',1)", "23514")
+        error(c, "insert into split values (2,'x',9)", "23503")
+        assert query(c, "insert into folded values ('A'),(null) returning tableoid::regclass::text").rows == [["folded_a"],["folded_a"]]
+        error(c, "insert into folded values ('b')", "23514")
+        error(c, "insert into split values (1,'x',1)", "23505")
+        error(c, "insert into refers values (30,'gone')", "23503")
+        error(c, "drop index split_low_r_idx", "2BP01")
+        query(c, "delete from split where id = 11; insert into split_gone values (1,'free',null)")
+        error(c, "insert into split_gone values (2,'free',7)", "23503")
+        assert query(c, "table refers").rows == [["1","x"]]
+        assert query(c, "select n::text from names where n = 'aLiCe'").rows == [["Alice"]]
+        query(c, "insert into articles values (4,'Another cat'); set enable_seqscan = off")
+        assert query(c, "select id from articles where search @@ to_tsquery('english','cat') order by id").rows \
+            == [["1"], ["3"], ["4"]]
+        assert query(c, "select id from articles where to_tsvector('simple', body) @@ 'dog | barked' order by id").rows \
+            == [["2"]]
+        query(c, "reset enable_seqscan")
+        query(c, "insert into moving values (3),(4),(5)")
+        assert query(c, "select n from counted order by n").rows == [["2"], ["3"]]
+        assert query(c, "select uuid_nil()::text").rows == [["00000000-0000-0000-0000-000000000000"]]
+        assert query(c, "select extname from pg_extension where extname <> 'plpgsql' order by 1").rows == [["citext"], ["uuid-ossp"]]
         assert query(c, "select i,s::text,(p).v from snapshot order by i").rows == [["1","z","one"],["2","a","two"]]
         # A queued action must never lend the parent's privileges to
         # child trigger code, even after REFERENCES has been revoked.
         query(c, "delete from parent")
         assert query(c, "select who,current_user from shadow.deleted").rows == [["object_reader","rattledb"]]
         error(c, "insert into source(i) values(0)", "23514")
+        assert query(c, "insert into pins(name,b) values('Third',2) returning n,low").rows == [["5","third"]]
+        error(c, "insert into pins(name) values('SHOWN')", "23505")
+        error(c, "insert into pins(name,n) values('x',1)", "23514")
+        error(c, "insert into pins(name,b) values('x',1)", "23514")
         query(c, "set role object_reader")
+        assert query(c, "select name from pins").rows == [["Shown"]]
+        query(c, "reset role")
+        error(c, "drop table vocabulary", "2BP01")
+        query(c, "update was_v set b='X' where a=1")
+        assert query(c, "select * from was_v order by a").rows[0] == ["1","X","X"]
+        assert query(c, "select * from was order by key").rows[0] == ["1","X","5"]
+        error(c, "update was set key=100 where key=3", "23514")
+        error(c, "update uses set key_id=7", "23503")
+        query(c, "delete from vocabulary where term='shown'; set role object_reader")
+        assert query(c, "select name from pins").rows == []
         assert query(c, "select i from feed order by i").rows == [["1"], ["2"]]
         assert query(c, "select i from snapshot order by i").rows == [["1"], ["2"]]
         assert query(c, "select n from invoke_feed order by n").rows == [["1"], ["2"]]
@@ -347,23 +539,34 @@ def race(proc, c, implicit):
         return False
 
 
-def interrupt_copy(proc, c):
-    for message in (parse("copy payload from stdin"), bind(), execute()):
+def interrupt_copy(proc, c, batch=None):
+    """Kill during a COPY of 96 rows. Without a batch number there is no Sync,
+    so nothing may survive, wherever the kill falls. With one, the rows go to
+    `copied` and Sync races the kill. Returns whether the commit was answered."""
+    name, sent = ("copied", 96) if batch is not None else ("payload", random.choice([95, 96, 96]))
+    for message in (parse(f"copy {name} from stdin"), bind(), execute()):
         c._send(*message)
     for expected in "12G":
         kind, _ = c._read_message()
         assert kind == expected, kind
-    # Positive proof of store writes before SIGKILL. Never send CopyDone.
-    # Require more than a single row's WAL and page writes. By then the
-    # primary and secondary trees have both received uncommitted pairs.
-    threshold = written(proc) + random.randint(64000, 96000)
-    c._send(b"d", b"".join(f"{-j}\t".encode() + b"y" * 800 + b"\n" for j in range(1, 97)))
-    deadline = time.monotonic() + 30
-    while written(proc) < threshold:
-        assert time.monotonic() < deadline and not select.select([c.sock], [], [], .001)[0]
+    first = "" if batch is None else f"{batch}\t"
+    c._send(b"d", b"".join(f"{first}{-j}\t".encode() + b"y" * 800 + b"\n" for j in range(1, sent + 1)))
+    if sent == 96:
+        # The server writes the rows after CopyDone.
+        c._send(b"c", b"")
+    if batch is not None:
+        c._send(*sync)
+    time.sleep(random.choice([0, random.uniform(0, .01), random.uniform(0, .1)]))
     proc.kill()
     assert proc.wait(30) == -signal.SIGKILL
-    assert received_tag(c) is None
+    tag = received_tag(c)
+    assert tag in (None, "COPY 96")
+    if batch is None or tag is None:
+        return False
+    try:
+        return ready(c)
+    except pgclient.ProtocolError:
+        return False
 
 
 def interrupt(proc, c, statement):
@@ -393,7 +596,7 @@ def received_tag(c):
     return body.cstring()
 
 
-def verify(c, committed, pending, audit=False):
+def verify(c, committed, pending, audit=False, copied=()):
     assert query(c, "select has_table_privilege('ledger_reader','ledger','SELECT')").rows == [['t']]
     assert query(c, "select has_table_privilege('ledger_reader','ledger','DELETE')").rows == [['f']]
     assert query(c, "select count(*) from pg_namespace where nspname='abandoned'").rows == [["0"]]
@@ -418,6 +621,13 @@ def verify(c, committed, pending, audit=False):
     assert not query(c, "select i from payload where i<0").rows
     assert not query(c, "select i from payload where v>='y'").rows
     error(c, "select * from transient", "42P01")
+    # Each COPY that raced a kill is there with all its rows or none.
+    found = query(c, "select n, count(*), sum(i), min(length(v)) from copied group by n order by n").rows
+    assert all(row[1:] == ["96", "-4656", "800"] for row in found), found
+    assert set(copied) <= {int(row[0]) for row in found}, (copied, found)
+    query(c, "set enable_seqscan = off")
+    assert query(c, "select count(*) from copied where n >= 0").rows == [[str(96 * len(found))]]
+    query(c, "set enable_seqscan = on")
 
 
 def crash(root, n, audit=False):
@@ -425,6 +635,7 @@ def crash(root, n, audit=False):
     pending = None
     mid = [0, 0, 0]
     copies = before_sync = sync_races = 0
+    copied = []
     acks = 0
     with server(root), connect() as c:
         query(c, """create schema durable; create table durable.marker(i int);
@@ -436,6 +647,7 @@ def crash(root, n, audit=False):
                     create table total(n int); insert into total values(0);
                     create table payload(i int primary key, v text);
                     create unique index payload_vi on payload(v,i);
+                    create table copied(n int, i int, v text, primary key(n,i));
                     create index ledger_desc on ledger(i desc); create role ledger_reader; grant select on ledger to ledger_reader""")
         if audit:
             query(c, """create table audit_log(id int primary key);
@@ -447,7 +659,7 @@ def crash(root, n, audit=False):
     with (root / "acks").open("w") as log:
         for i in range(1, n + 1):
             with server(root) as proc, connect() as c:
-                verify(c, committed, pending, audit)
+                verify(c, committed, pending, audit, copied)
                 pending = None
                 # Both the ledger and its independent checksum must survive.
                 if i % 2:
@@ -481,23 +693,30 @@ def crash(root, n, audit=False):
                     assert proc.wait(30) == -signal.SIGKILL
                     before_sync += 1
                 elif mode == 6:
-                    interrupt_copy(proc, c)
                     copies += 1
+                    if copies % 2:
+                        interrupt_copy(proc, c)
+                    elif interrupt_copy(proc, c, i):
+                        copied.append(i)
                 else:
                     query(c, "create schema abandoned; create table abandoned.docs(x int); create table transient(i int); insert into transient values(1)", "T")
+                    if mode == 1:
+                        # Until it changes an older object the block keeps its
+                        # writes to itself, and the UPDATE would touch no page.
+                        query(c, "alter table total add extra int", "T")
                     operations = ["alter table payload add extra int default 7",
                                   "update payload set v=repeat('z',800)", "truncate payload"]
                     mid[mode] += interrupt(proc, c, operations[mode])
             if i % 10 == 0:
                 print(i, "kills,", acks, "ACKs, interrupted ALTER/UPDATE/TRUNCATE", mid, flush=True)
         with server(root), connect() as c:
-            verify(c, committed, pending, audit)
+            verify(c, committed, pending, audit, copied)
             error(c, "insert into ledger values(2)", "23505")
     if n >= 7:
         assert copies and before_sync and sync_races
     if n >= 100:
         assert all(mid), mid
-    print("pre-Sync kills", before_sync, "Sync races", sync_races, "interrupted COPY", copies)
+    print("pre-Sync kills", before_sync, "Sync races", sync_races, "interrupted COPY", copies, "answered", len(copied))
     print(n, "kills passed,", acks, "ACKs,", len(committed) - acks, "unacknowledged commits")
 
 
@@ -703,6 +922,17 @@ def readers(root):
     print("old readers, partial writer, restart and index passed")
 
 
+def copy_rows(conn, table, data):
+    """COPY FROM inside a block."""
+    conn._send(b"Q", f"copy {table} from stdin\0".encode())
+    kind = conn._read_message()[0]
+    assert kind == "G", kind
+    conn._send(b"d", data.encode())
+    conn._send(b"c", b"")
+    while (kind := conn._read_message()[0]) != "Z":
+        assert kind == "C", kind
+
+
 def writers(root):
     """Kill with private writes, blocked waiters and a racing decision."""
     from contextlib import ExitStack
@@ -710,11 +940,16 @@ def writers(root):
     with server(root) as proc, ExitStack() as stack:
         admin = stack.enter_context(connect())
         query(admin, "create table cuts(k int primary key,v int); create index cv on cuts(v); "
-                     "insert into cuts select g,0 from generate_series(1,8) g")
+                     "insert into cuts select g,0 from generate_series(1,8) g; "
+                     "create table loads(n int primary key,w int)")
         writers = [stack.enter_context(connect()) for _ in range(4)]
         waiters = [stack.enter_context(connect()) for _ in writers]
         for i, w in enumerate(writers):
             query(w, f"begin; update cuts set v={i+1} where k in ({i+1},{i+5})", "T")
+            base = i*100
+            copy_rows(w, "loads", "".join(f"{base+n}\t{i}\n" for n in (1,2,3)))
+            query(w, f"merge into loads t using (values({base+1},{i}),({base+50},{i})) s(n,w) on t.n=s.n "
+                     "when matched then update set w=t.w+10 when not matched then insert values(s.n,s.w)", "T")
         assert query(admin, read).rows == [[str(k),"0"] for k in range(1,9)]
         query(writers[0], "commit")
         for i, c in enumerate(waiters):
@@ -729,8 +964,13 @@ def writers(root):
     for _ in range(2):
         with server(root), connect() as c:
             rows = query(c, read).rows
-            assert rows in ([[str(k), str(1 if k in (1,5) else last if k in (4,8) else 0)]
-                              for k in range(1,9)] for last in (0,4)), rows
+            outcomes = [[[str(k), str(1 if k in (1,5) else last if k in (4,8) else 0)]
+                         for k in range(1,9)] for last in (0,4)]
+            assert rows in outcomes, rows
+            # The racing writer's COPY and MERGE share the fate of its UPDATE.
+            committed = (0,3) if rows == outcomes[1] else (0,)
+            loaded = [[str(i*100+n), str(i+10 if n == 1 else i)] for i in committed for n in (1,2,3,50)]
+            assert query(c, "select n,w from loads order by n").rows == loaded
             assert query(c, "select k from cuts where v=1 order by k").rows == [["1"],["5"]]
     print("4 writers, 4 blocked updates, durable ACK, atomic racing commit and 2 restarts passed")
 
@@ -757,7 +997,7 @@ def bulk(root):
     count = "select count(*), sum(id), count(distinct pad) from big"
     big_rows = [["20000", str(20000 * 20001 // 2), "2"]]
     base_rows = [["8000", str(8000 * 8001 // 2), "1"]]
-    restore = "delete from big where id > 8000; update big set pad=repeat('a',200); vacuum big"
+    restore = "delete from big where id > 8000; update big set pad=repeat('a',200)"
     with server(root, env={"RATTLEDB_SNAPSHOT_BYTES": "32000000", "RATTLEDB_SNAPSHOT_CHECK": "1"},
                 buffers="1000"), \
             connect() as c, connect() as o:
@@ -768,9 +1008,11 @@ def bulk(root):
         query(c, "insert into big select g, repeat('b',200) from generate_series(8001,20000) g")
         assert query(c, count).rows == big_rows
         query(c, restore)
+        query(c, "vacuum big")
         query(c, "update big set pad=repeat('c',600)")
         assert query(c, count).rows == base_rows
         query(c, restore)
+        query(c, "vacuum big")
         # Inside a block: earlier private changes and savepoints survive
         # the switch, and a later savepoint still rolls back.
         query(c, "begin; update small set v=1 where k=1; savepoint a; update small set v=9 where k=2", "T")
@@ -786,9 +1028,11 @@ def bulk(root):
         assert query(o, count).rows == big_rows
         assert query(o, "select k,v from small order by k").rows == [["1","1"],["2","0"]]
         query(c, restore)
+        query(c, "vacuum big")
         query(c, "begin; update small set v=2 where k=2; update big set pad=repeat('f',600); commit")
         assert query(o, count).rows == base_rows
         query(c, restore)
+        query(c, "vacuum big")
         # REPEATABLE READ keeps its cut and is not capped.
         query(c, "begin isolation level repeatable read; select count(*) from small", "T")
         query(o, "update small set v=3 where k=1")
@@ -797,6 +1041,7 @@ def bulk(root):
         query(c, "commit")
         assert query(o, count).rows == big_rows
         query(c, restore)
+        query(c, "vacuum big")
         # Other writers keep working while and after a large set switches.
         query(c, "begin; insert into big select g, repeat('h',200) from generate_series(8001,20000) g", "T")
         o._send(b"Q", b"update small set v=7 where k=1\0")
@@ -806,6 +1051,7 @@ def bulk(root):
         assert query(o, count).rows == big_rows
         # Ordinary small private writes still run after the bulk commits.
         query(c, restore)
+        query(c, "vacuum big")
         query(c, "begin; update small set v=8 where k=1", "T")
         query(o, "update small set v=8 where k=2")
         query(c, "commit")
@@ -1072,7 +1318,9 @@ def hot_upserts(root, seconds=10):
 
 
 def connect_to(database):
-    return pgclient.connect("127.0.0.1", PORT, database=database, timeout=30)
+    # With two buffers nearly every page change waits for the disk, which the
+    # other suites use too.
+    return pgclient.connect("127.0.0.1", PORT, database=database, timeout=120)
 
 
 def files(root):

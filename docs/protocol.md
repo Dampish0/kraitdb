@@ -32,14 +32,26 @@ change result type). SQL EXECUTE checks the same result contract. Transaction
 control prepared over the wire must be run through Bind and Execute.
 Plan caching and constant folding at Bind remain future work.
 
+## Cursors and portals
+
+SQL cursors (see [queries](query.md#cursors)) and protocol portals share one
+namespace. Describe, Execute and Close Portal work on a SQL cursor by name,
+which is how psycopg3's `ServerCursor` reads one: Describe returns its columns
+in text format, Execute reads forward up to the row limit and Close closes it.
+Bind to the name of an open cursor, and DECLARE with the name of an open
+portal, give 42P03. `FETCH` itself can be prepared and bound like a query, and
+Bind chooses text or binary results. A simple-query `FETCH` from a `DECLARE
+BINARY` cursor returns binary rows.
+
 ## Session reset
 
 A pooler hands a session to its next client with `DISCARD ALL`. It returns
 the session to the login role (ending SET SESSION AUTHORIZATION and SET
 ROLE), does RESET ALL, drops every named prepared statement and portal and
-every temporary relation, and forgets `currval`, `lastval` and cached
-sequence values. It commits at once. There is no SQL LISTEN or cursor and
-there are no advisory locks, so none of those need releasing. It is refused
+every temporary relation, closes every cursor, and forgets `currval`, `lastval` and cached
+sequence values. It does `UNLISTEN *` and releases the session's
+[advisory locks](mvcc.md#advisory-locks). Permanent definitions that use a temporary sequence are
+dropped with it (see [sequences](dml.md#sequences)). It commits at once. It is refused
 with 25001 in a transaction block, a query of several statements, a
 function, and after another Execute in the same pipeline.
 
@@ -50,13 +62,46 @@ temporary relations but not sequence values. No ownership check applies.
 generic plans. A DISCARD from a session without temporary relations does
 not wait for the writer lock.
 
+## Notifications
+
+`LISTEN name`, `UNLISTEN name | *`, `NOTIFY name [, 'payload']`,
+`pg_notify(channel, payload)` and `pg_listening_channels()` follow PostgreSQL
+17. All are transactional: LISTEN and UNLISTEN take effect at commit, and a
+notification is delivered only if its transaction commits, after the data is
+visible and in commit order. ROLLBACK and ROLLBACK TO drop what they undo.
+The same channel and payload twice in one transaction is delivered once.
+Channels belong to a database. A channel name is shorter than 64 bytes and a
+payload shorter than 8000. On a standby LISTEN and NOTIFY give 25006.
+Nothing is written to disk and nothing is replicated.
+
+Delivery is a `NotificationResponse` carrying the sender's process ID, the
+channel and the payload. An idle session is sent it within about 10 ms,
+without asking. A session in a transaction block is sent it when the block
+ends, before ReadyForQuery. A session that listens to a channel also gets its
+own notifications.
+
+At most 16 MB may wait for one session, and each notification counts its two
+strings and 64 bytes. A session that goes over is ended with FATAL 54000, so
+one that doesn't read can't slow the others or grow memory without bound. A
+session whose client takes no bytes for 30 s while notifications are written
+to it is closed. One transaction may raise 64 MB of notifications.
+
 ## Transactions
+
+`COMMIT` or `ROLLBACK AND CHAIN` (also `END` and `ABORT`) starts a new block
+with the old one's isolation level, read-only and deferrable flags. In a failed
+block it rolls back and chains. Outside a block, including in an implicit batch
+of several statements or a pipeline, it gives 25P01. `CHECKPOINT` (superuser
+or `pg_checkpoint`) runs the store's fuzzy checkpoint, as the server does by
+itself when the log has grown.
 
 A simple Query or an extended series through Sync is one implicit batch.
 BEGIN extends the batch across Sync and Query boundaries. ReadyForQuery
 reports I outside a transaction, T in a transaction and E after a failure.
 COMMIT in E rolls back. Portals close at transaction end. On disconnect
-the session rolls back any open batch.
+the session rolls back any open batch. If a definition was given one of its
+temporary sequences, it then runs `DISCARD ALL` to drop that definition
+durably.
 
 Metadata-only Parse, Describe and Bind can use a snapshot of committed
 definitions without reserving the single writer. Recovery initializes
@@ -93,6 +138,31 @@ and disconnect roll back the load. COPY TO reads through the same transaction,
 materializes the query and emits one CopyData per record. Server
 files, programs and binary COPY are unsupported.
 
+## Client encoding
+
+The server stores and works in UTF8. `client_encoding` is `UTF8`, `LATIN1`
+(also `ISO_8859_1`) or `SQL_ASCII`, set at startup, by `SET`, `SET NAMES` or
+`set_config`; other names give `22023`.
+
+Under `LATIN1` the session converts at the protocol border: query text,
+statement and portal names, text and binary parameters, `COPY` data both
+ways, column names, row values, notices, errors and notification payloads.
+A character that LATIN1 lacks gives `22P05` in place of the message that
+holds it (rows sent before it stand); in a notification it closes the
+connection. `SQL_ASCII` converts nothing, and input must still be UTF8.
+
+`convert`, `convert_from` and `convert_to` accept `UTF8`, `LATIN1` and
+`SQL_ASCII`. `pg_client_encoding()` gives the session's encoding.
+
+Differences from PostgreSQL:
+
+- PostgreSQL has many more encodings. `pg_char_to_encoding` returns -1 for
+  them.
+- Not converted: the startup packet's user, database and application name,
+  the parameter values reported at startup, fatal errors at login, and the
+  fast-path function call's arguments and result.
+- A non-ASCII `application_name` is not escaped as `\x..`.
+
 ## Cancellation
 
 BackendKeyData contains a session ID and four bytes from /dev/urandom.
@@ -102,5 +172,9 @@ an atomic flag checked during heap decoding, row processing, writes and
 at sort completion. Queued requests check cancellation, disconnect and
 statement_timeout between timed waits. lock_timeout limits each logical
 lock acquisition. Blocking socket I/O can delay cancellation.
+
+After ReadyForQuery the session waits for the next message no longer than
+its [idle and transaction timeouts](settings.md#timeouts) allow, then sends a
+FATAL error and closes.
 
 See [client checks](../tests/clients/README.md) for reproduction commands.

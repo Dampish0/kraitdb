@@ -1,0 +1,398 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS nt CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA nt;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path = nt, public;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');
+--
+tag: CREATE TYPE
+
+=== #5 (line 7)
+CREATE DOMAIN pos AS int CHECK (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #6 (line 8)
+CREATE TYPE pt AS (x int, m mood);
+--
+tag: CREATE TYPE
+
+=== #7 (line 9)
+CREATE TYPE seg AS (a pt, b pt, tags mood[], n pos);
+--
+tag: CREATE TYPE
+
+=== #8 (line 10)
+CREATE DOMAIN happy AS mood CHECK (value = 'happy');
+--
+tag: CREATE DOMAIN
+
+=== #9 (line 11)
+CREATE DOMAIN small AS pos CHECK (value < 10);
+--
+tag: CREATE DOMAIN
+
+=== #10 (line 12)
+CREATE DOMAIN tiny AS small CHECK (value < 5);
+--
+tag: CREATE DOMAIN
+
+=== #11 (line 13)
+SELECT '(1,ok)'::pt::text, row(2, 'sad')::pt::text, ('(1,ok)'::pt).m::text, pg_typeof(('(1,ok)'::pt).m);
+--
+columns: text (text 25) | row (text 25) | m (text 25) | pg_typeof (? 2206)
+row: "(1,ok)" | "(2,sad)" | ok | mood
+tag: SELECT 1
+
+=== #12 (line 14)
+SELECT '("(1,ok)","(2,happy)","{sad,ok}",3)'::seg::text;
+--
+columns: text (text 25)
+row: "(\"(1,ok)\",\"(2,happy)\",\"{sad,ok}\",3)"
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT ((('("(1,ok)","(2,happy)","{sad,ok}",3)'::seg)).b).m::text;
+--
+columns: m (text 25)
+row: happy
+tag: SELECT 1
+
+=== #14 (line 16)
+SELECT '("(1,zz)",,,)'::seg;
+--
+ERROR 22P02 invalid input value for enum mood: "zz" [position 8]
+
+=== #15 (line 17)
+SELECT '(,,,-1)'::seg;
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check" [position 8]
+
+=== #16 (line 18)
+SELECT 'happy'::happy::text, 3::small, 4::tiny;
+--
+columns: text (text 25) | small (int4 23) | tiny (int4 23)
+row: happy | 3 | 4
+tag: SELECT 1
+
+=== #17 (line 19)
+SELECT 'ok'::happy;
+--
+ERROR 23514 value for domain happy violates check constraint "happy_check"
+
+=== #18 (line 20)
+SELECT 11::small;
+--
+ERROR 23514 value for domain small violates check constraint "small_check"
+
+=== #19 (line 21)
+SELECT (-1)::small;
+--
+ERROR 23514 value for domain small violates check constraint "pos_check"
+
+=== #20 (line 22)
+SELECT 7::tiny;
+--
+ERROR 23514 value for domain tiny violates check constraint "tiny_check"
+
+=== #21 (line 23)
+CREATE TABLE t (id int, p pt, l seg, s small, h happy[], ps pos[]);
+--
+tag: CREATE TABLE
+
+=== #22 (line 24)
+INSERT INTO t VALUES (1, '(1,ok)', row(row(1, 'sad'), '(2,ok)', '{happy}', 1), 3, '{happy}', '{1,2}');
+--
+tag: INSERT 0 1
+
+=== #23 (line 25)
+INSERT INTO t (s) VALUES (20);
+--
+ERROR 23514 value for domain small violates check constraint "small_check"
+
+=== #24 (line 26)
+INSERT INTO t (h) VALUES (ARRAY['sad']::mood[]);
+--
+ERROR 23514 value for domain happy violates check constraint "happy_check"
+
+=== #25 (line 27)
+INSERT INTO t (ps) VALUES (ARRAY[1,0]);
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #26 (line 28)
+INSERT INTO t (l) VALUES ('(,,,0)');
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check" [position 27]
+
+=== #27 (line 29)
+SELECT id, p::text, l::text, s, h::text, ps::text FROM t;
+--
+columns: id (int4 23) | p (text 25) | l (text 25) | s (int4 23) | h (text 25) | ps (text 25)
+row: 1 | "(1,ok)" | "(\"(1,sad)\",\"(2,ok)\",{happy},1)" | 3 | {happy} | {1,2}
+tag: SELECT 1
+
+=== #28 (line 30)
+SELECT (p).m::text, ((l).a).m::text, (l).tags[1]::text, h[1]::text, ps[2] + 1 FROM t;
+--
+columns: m (text 25) | m (text 25) | tags (text 25) | h (text 25) | ?column? (int4 23)
+row: ok | sad | happy | happy | 3
+tag: SELECT 1
+
+=== #29 (line 31)
+SELECT attname, atttypid::regtype FROM pg_attribute WHERE attrelid = 'nt.t'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (? 2206)
+row: id | integer
+row: p | pt
+row: l | seg
+row: s | small
+row: h | happy[]
+row: ps | pos[]
+tag: SELECT 6
+
+=== #30 (line 32)
+ALTER TYPE mood ADD VALUE 'meh' BEFORE 'ok';
+--
+tag: ALTER TYPE
+
+=== #31 (line 33)
+SELECT p::text, l::text, p < row(1, 'happy')::pt FROM t;
+--
+columns: p (text 25) | l (text 25) | ?column? (bool 16)
+row: "(1,ok)" | "(\"(1,sad)\",\"(2,ok)\",{happy},1)" | t
+tag: SELECT 1
+
+=== #32 (line 34)
+SELECT (p).m > 'meh' FROM t;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #33 (line 35)
+ALTER TYPE mood RENAME VALUE 'ok' TO 'fine';
+--
+tag: ALTER TYPE
+
+=== #34 (line 36)
+SELECT p::text, l::text FROM t;
+--
+columns: p (text 25) | l (text 25)
+row: "(1,fine)" | "(\"(1,sad)\",\"(2,fine)\",{happy},1)"
+tag: SELECT 1
+
+=== #35 (line 37)
+CREATE FUNCTION mid(l seg) RETURNS pt LANGUAGE plpgsql AS $$ declare a record; begin a := l.a; a.m := 'meh'; return a; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #36 (line 38)
+SELECT mid(l)::text, (mid(l)).m::text FROM t;
+--
+columns: mid (text 25) | m (text 25)
+row: "(1,meh)" | meh
+tag: SELECT 1
+
+=== #37 (line 39)
+CREATE FUNCTION nest(x tiny) RETURNS tiny LANGUAGE sql AS 'SELECT x';
+--
+tag: CREATE FUNCTION
+
+=== #38 (line 40)
+SELECT nest(3);
+--
+columns: nest (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #39 (line 41)
+SELECT nest(6);
+--
+ERROR 23514 value for domain tiny violates check constraint "tiny_check"
+
+=== #40 (line 42)
+ALTER TYPE mood RENAME TO feeling;
+--
+tag: ALTER TYPE
+
+=== #41 (line 43)
+ALTER TYPE pt RENAME TO point2;
+--
+tag: ALTER TYPE
+
+=== #42 (line 44)
+ALTER DOMAIN pos RENAME TO positive;
+--
+tag: ALTER DOMAIN
+
+=== #43 (line 45)
+SELECT '(1,fine)'::point2::text, 'happy'::happy::text, pg_typeof(mid('("(1,sad)",,,)'));
+--
+columns: text (text 25) | text (text 25) | pg_typeof (? 2206)
+row: "(1,fine)" | happy | point2
+tag: SELECT 1
+
+=== #44 (line 46)
+SELECT pg_get_function_arguments('nt.mid'::regproc), pg_get_function_result('nt.mid'::regproc);
+--
+columns: pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: l seg | point2
+tag: SELECT 1
+
+=== #45 (line 47)
+SELECT mid('("(1,sad)",,,)')::text;
+--
+columns: mid (text 25)
+row: "(1,meh)"
+tag: SELECT 1
+
+=== #46 (line 48)
+SELECT 'x'::mood;
+--
+ERROR 42704 type "mood" does not exist [position 13]
+
+=== #47 (line 49)
+CREATE SCHEMA nt2;
+--
+tag: CREATE SCHEMA
+
+=== #48 (line 50)
+ALTER TYPE feeling SET SCHEMA nt2;
+--
+tag: ALTER TYPE
+
+=== #49 (line 51)
+ALTER DOMAIN small SET SCHEMA nt2;
+--
+tag: ALTER DOMAIN
+
+=== #50 (line 52)
+SELECT mid(l)::text, nest(2) FROM t;
+--
+columns: mid (text 25) | nest (int4 23)
+row: "(1,meh)" | 2
+tag: SELECT 1
+
+=== #51 (line 53)
+SELECT 'sad'::nt2.feeling::text, 3::nt2.small;
+--
+columns: text (text 25) | small (int4 23)
+row: sad | 3
+tag: SELECT 1
+
+=== #52 (line 54)
+ALTER TYPE nt2.feeling RENAME TO pos2;
+--
+tag: ALTER TYPE
+
+=== #53 (line 55)
+ALTER TYPE nosuch RENAME TO x;
+--
+ERROR 42704 type "nosuch" does not exist
+
+=== #54 (line 56)
+CREATE TYPE used AS (a int);
+--
+tag: CREATE TYPE
+
+=== #55 (line 57)
+CREATE TABLE u2 (c used);
+--
+tag: CREATE TABLE
+
+=== #56 (line 58)
+ALTER TYPE used ALTER ATTRIBUTE a TYPE text;
+--
+ERROR 0A000 cannot alter type "used" because column "u2.c" uses it
+
+=== #57 (line 59)
+CREATE TYPE free AS (a int, b text);
+--
+tag: CREATE TYPE
+
+=== #58 (line 60)
+CREATE FUNCTION mf() RETURNS free LANGUAGE plpgsql AS $$ declare r free; begin r.a := 1; return r; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #59 (line 61)
+ALTER TYPE free ADD ATTRIBUTE c nt2.pos2;
+--
+tag: ALTER TYPE
+
+=== #60 (line 62)
+SELECT a, b, c::text FROM mf();
+--
+columns: a (int4 23) | b (text 25) | c (text 25)
+row: 1 | NULL | NULL
+tag: SELECT 1
+
+=== #61 (line 63)
+ALTER TYPE free DROP ATTRIBUTE b;
+--
+tag: ALTER TYPE
+
+=== #62 (line 64)
+SELECT a, c::text FROM mf();
+--
+columns: a (int4 23) | c (text 25)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #63 (line 65)
+ALTER TYPE free ALTER ATTRIBUTE a TYPE text;
+--
+tag: ALTER TYPE
+
+=== #64 (line 66)
+ALTER TYPE free RENAME ATTRIBUTE a TO aa;
+--
+tag: ALTER TYPE
+
+=== #65 (line 67)
+SELECT aa, c::text FROM mf();
+--
+ERROR 42703 record "r" has no field "a"
+
+=== #66 (line 68)
+ALTER TYPE free ADD ATTRIBUTE aa int;
+--
+ERROR 42701 column "aa" of relation "free" already exists
+
+=== #67 (line 69)
+ALTER TYPE free DROP ATTRIBUTE nosuch;
+--
+ERROR 42703 column "nosuch" of relation "free" does not exist
+
+=== #68 (line 70)
+ALTER TYPE free DROP ATTRIBUTE IF EXISTS nosuch;
+--
+notice: NOTICE 00000 column "nosuch" of relation "free" does not exist, skipping
+tag: ALTER TYPE
+
+=== #69 (line 71)
+ALTER TYPE free ADD ATTRIBUTE s free;
+--
+ERROR 42P16 composite type free cannot be made a member of itself
+
+=== #70 (line 73)
+-- setup
+DROP SCHEMA nt, nt2 CASCADE;
+--
+(setup: output not checked)

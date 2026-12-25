@@ -1,0 +1,515 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS ft CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA ft;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path = ft, public;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');
+--
+tag: CREATE TYPE
+
+=== #5 (line 7)
+CREATE DOMAIN pos AS int CHECK (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #6 (line 8)
+CREATE DOMAIN req AS text NOT NULL;
+--
+tag: CREATE DOMAIN
+
+=== #7 (line 9)
+CREATE TYPE pair AS (x int, y text);
+--
+tag: CREATE TYPE
+
+=== #8 (line 10)
+CREATE TABLE t (x int, y text);
+--
+tag: CREATE TABLE
+
+=== #9 (line 11)
+INSERT INTO t VALUES (1, 'x');
+--
+tag: INSERT 0 1
+
+=== #10 (line 12)
+CREATE FUNCTION feel(m mood) RETURNS mood LANGUAGE plpgsql AS $$ begin return m; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 13)
+CREATE FUNCTION up(m mood) RETURNS mood LANGUAGE sql AS 'SELECT CASE m WHEN ''sad'' THEN ''ok''::mood ELSE ''happy''::mood END';
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 14)
+SELECT feel('sad')::text, up('sad')::text, pg_typeof(feel('ok')), up(up('sad'))::text;
+--
+columns: feel (text 25) | up (text 25) | pg_typeof (? 2206) | up (text 25)
+row: sad | ok | mood | happy
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT feel('zz');
+--
+ERROR 22P02 invalid input value for enum mood: "zz" [position 13]
+
+=== #14 (line 16)
+SELECT feel(1);
+--
+ERROR 42883 function feel(integer) does not exist [position 8]
+
+=== #15 (line 17)
+SELECT feel(NULL)::text, feel(NULL::mood)::text;
+--
+columns: feel (text 25) | feel (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #16 (line 18)
+CREATE FUNCTION a(m nosuch) RETURNS int LANGUAGE sql AS 'SELECT 1';
+--
+ERROR 42704 type nosuch does not exist
+
+=== #17 (line 19)
+CREATE FUNCTION a() RETURNS nosuch LANGUAGE sql AS 'SELECT 1';
+--
+ERROR 42704 type "nosuch" does not exist
+
+=== #18 (line 20)
+CREATE FUNCTION a(m nosuch.x) RETURNS int LANGUAGE sql AS 'SELECT 1';
+--
+ERROR 3F000 schema "nosuch" does not exist
+
+=== #19 (line 21)
+CREATE FUNCTION a(m nosuch[]) RETURNS int LANGUAGE sql AS 'SELECT 1';
+--
+ERROR 42704 type nosuch[] does not exist
+
+=== #20 (line 22)
+DROP FUNCTION a(nosuch);
+--
+ERROR 42704 type "nosuch" does not exist
+
+=== #21 (line 23)
+DROP FUNCTION IF EXISTS a(nosuch);
+--
+notice: NOTICE 00000 type "nosuch" does not exist, skipping
+tag: DROP FUNCTION
+
+=== #22 (line 24)
+CREATE FUNCTION many(VARIADIC m mood[]) RETURNS int LANGUAGE plpgsql AS $$ begin return cardinality(m); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #23 (line 25)
+SELECT many('sad', 'ok'), many(VARIADIC '{happy,happy,sad}');
+--
+columns: many (int4 23) | many (int4 23)
+row: 2 | 3
+tag: SELECT 1
+
+=== #24 (line 26)
+CREATE FUNCTION firstm(m ft.mood[]) RETURNS ft.mood LANGUAGE sql AS 'SELECT m[1]';
+--
+tag: CREATE FUNCTION
+
+=== #25 (line 27)
+SELECT firstm('{happy,sad}')::text, firstm(ARRAY['ok','sad']::mood[])::text;
+--
+columns: firstm (text 25) | firstm (text 25)
+row: happy | ok
+tag: SELECT 1
+
+=== #26 (line 28)
+CREATE FUNCTION rev(m mood[]) RETURNS mood[] LANGUAGE plpgsql AS $$ begin return array[m[2], m[1]]; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #27 (line 29)
+SELECT rev('{sad,ok}')::text, pg_typeof(rev('{sad,ok}'));
+--
+columns: rev (text 25) | pg_typeof (? 2206)
+row: {ok,sad} | mood[]
+tag: SELECT 1
+
+=== #28 (line 30)
+CREATE FUNCTION p(x pos) RETURNS pos STRICT LANGUAGE plpgsql AS $$ begin return x - 10; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #29 (line 31)
+SELECT p(20), p(NULL);
+--
+columns: p (int4 23) | p (int4 23)
+row: 10 | NULL
+tag: SELECT 1
+
+=== #30 (line 32)
+SELECT p(-1);
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #31 (line 33)
+SELECT p(5);
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #32 (line 34)
+CREATE FUNCTION q(x pos[]) RETURNS int LANGUAGE sql AS 'SELECT cardinality(x)';
+--
+tag: CREATE FUNCTION
+
+=== #33 (line 35)
+SELECT q('{1,2}');
+--
+columns: q (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #34 (line 36)
+SELECT q('{1,-2}');
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check" [position 10]
+
+=== #35 (line 37)
+CREATE FUNCTION r(x req) RETURNS req LANGUAGE sql AS 'SELECT x';
+--
+tag: CREATE FUNCTION
+
+=== #36 (line 38)
+SELECT r(NULL);
+--
+ERROR 23502 domain req does not allow null values
+
+=== #37 (line 39)
+SELECT r('a');
+--
+columns: r (text 25)
+row: a
+tag: SELECT 1
+
+=== #38 (line 40)
+CREATE FUNCTION sm(x int) RETURNS pos LANGUAGE sql AS 'SELECT x';
+--
+tag: CREATE FUNCTION
+
+=== #39 (line 41)
+SELECT sm(3);
+--
+columns: sm (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #40 (line 42)
+SELECT sm(-3);
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #41 (line 43)
+CREATE FUNCTION dom(x int) RETURNS int LANGUAGE sql AS 'SELECT x';
+--
+tag: CREATE FUNCTION
+
+=== #42 (line 44)
+CREATE FUNCTION ov(x int) RETURNS text LANGUAGE sql AS 'SELECT ''int''';
+--
+tag: CREATE FUNCTION
+
+=== #43 (line 45)
+CREATE FUNCTION ov(x pos) RETURNS text LANGUAGE sql AS 'SELECT ''pos''';
+--
+tag: CREATE FUNCTION
+
+=== #44 (line 46)
+SELECT ov(1), ov(1::pos), ov('2');
+--
+ERROR 42725 function ov(unknown) is not unique [position 27]
+
+=== #45 (line 47)
+CREATE FUNCTION bd(x pos) RETURNS text LANGUAGE sql AS 'SELECT ''dom''';
+--
+tag: CREATE FUNCTION
+
+=== #46 (line 48)
+SELECT bd(4);
+--
+columns: bd (text 25)
+row: dom
+tag: SELECT 1
+
+=== #47 (line 49)
+CREATE FUNCTION f(r t) RETURNS text LANGUAGE sql AS 'SELECT r.y';
+--
+tag: CREATE FUNCTION
+
+=== #48 (line 50)
+SELECT f(t), f(t.*), f(row(2, 'y')), f(t.*) IS NULL FROM t;
+--
+columns: f (text 25) | f (text 25) | f (text 25) | ?column? (bool 16)
+row: x | x | y | f
+tag: SELECT 1
+
+=== #49 (line 51)
+SELECT f(row(2));
+--
+ERROR 42846 cannot cast type record to t [position 10]
+
+=== #50 (line 52)
+CREATE FUNCTION g() RETURNS SETOF t LANGUAGE sql AS 'SELECT * FROM ft.t';
+--
+tag: CREATE FUNCTION
+
+=== #51 (line 53)
+SELECT * FROM g();
+--
+columns: x (int4 23) | y (text 25)
+row: 1 | x
+tag: SELECT 1
+
+=== #52 (line 54)
+SELECT g()::text;
+--
+columns: g (text 25)
+row: "(1,x)"
+tag: SELECT 1
+
+=== #53 (line 55)
+SELECT (g()).y;
+--
+columns: y (text 25)
+row: x
+tag: SELECT 1
+
+=== #54 (line 56)
+SELECT y, x FROM g() AS z;
+--
+columns: y (text 25) | x (int4 23)
+row: x | 1
+tag: SELECT 1
+
+=== #55 (line 57)
+CREATE FUNCTION one() RETURNS pair LANGUAGE sql AS 'SELECT 1, ''one''::text';
+--
+tag: CREATE FUNCTION
+
+=== #56 (line 58)
+SELECT * FROM one();
+--
+columns: x (int4 23) | y (text 25)
+row: 1 | one
+tag: SELECT 1
+
+=== #57 (line 59)
+SELECT one()::text, (one()).x, pg_typeof(one());
+--
+columns: one (text 25) | x (int4 23) | pg_typeof (? 2206)
+row: "(1,one)" | 1 | pair
+tag: SELECT 1
+
+=== #58 (line 60)
+CREATE FUNCTION one2() RETURNS pair LANGUAGE sql AS 'SELECT row(2, ''two'')';
+--
+tag: CREATE FUNCTION
+
+=== #59 (line 61)
+SELECT * FROM one2();
+--
+columns: x (int4 23) | y (text 25)
+row: 2 | two
+tag: SELECT 1
+
+=== #60 (line 62)
+CREATE FUNCTION mk(a int, b text) RETURNS pair LANGUAGE plpgsql AS $$ begin return row(a, b); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #61 (line 63)
+SELECT * FROM mk(3, 'c');
+--
+columns: x (int4 23) | y (text 25)
+row: 3 | c
+tag: SELECT 1
+
+=== #62 (line 64)
+SELECT mk(3, 'c')::text, mk(NULL, NULL)::text;
+--
+columns: mk (text 25) | mk (text 25)
+row: "(3,c)" | "(,)"
+tag: SELECT 1
+
+=== #63 (line 65)
+CREATE FUNCTION swap(p pair) RETURNS pair LANGUAGE plpgsql AS $$ declare r pair; begin r.x := p.x + 1; r.y := p.y || '!'; return r; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #64 (line 66)
+SELECT swap(row(1, 'a'))::text, swap('(2,b)')::text;
+--
+columns: swap (text 25) | swap (text 25)
+row: "(2,a!)" | "(3,b!)"
+tag: SELECT 1
+
+=== #65 (line 67)
+CREATE FUNCTION h() RETURNS t LANGUAGE plpgsql AS $$ declare r t; begin return r; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #66 (line 68)
+SELECT * FROM h();
+--
+columns: x (int4 23) | y (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #67 (line 69)
+SELECT h()::text, h() IS NULL;
+--
+columns: h (text 25) | ?column? (bool 16)
+row: NULL | t
+tag: SELECT 1
+
+=== #68 (line 70)
+CREATE FUNCTION i() RETURNS SETOF t LANGUAGE plpgsql AS $$ begin return query select 1; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #69 (line 71)
+SELECT * FROM i();
+--
+ERROR 42804 structure of query does not match function result type
+
+=== #70 (line 72)
+CREATE FUNCTION j() RETURNS SETOF t LANGUAGE plpgsql AS $$ declare r t; begin return query select * from ft.t; r.x := 9; r.y := 'z'; return next r; return next row(8, 'w'::text); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #71 (line 73)
+SELECT * FROM j();
+--
+columns: x (int4 23) | y (text 25)
+row: 1 | x
+row: 9 | z
+row: 8 | w
+tag: SELECT 3
+
+=== #72 (line 74)
+CREATE FUNCTION o(m mood, OUT a mood, OUT b pos) LANGUAGE plpgsql AS $$ begin a := m; b := 2; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #73 (line 75)
+SELECT a::text, b FROM o('ok');
+--
+columns: a (text 25) | b (int4 23)
+row: ok | 2
+tag: SELECT 1
+
+=== #74 (line 76)
+CREATE FUNCTION tab() RETURNS TABLE (m mood, p pair) LANGUAGE plpgsql AS $$ begin m := 'ok'; p := row(1, 'z'); return next; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #75 (line 77)
+SELECT m::text, p::text FROM tab();
+--
+columns: m (text 25) | p (text 25)
+row: ok | "(1,z)"
+tag: SELECT 1
+
+=== #76 (line 78)
+CREATE PROCEDURE pr(m mood, INOUT n pos) LANGUAGE plpgsql AS $$ begin n := n + 1; end $$;
+--
+tag: CREATE PROCEDURE
+
+=== #77 (line 79)
+CALL pr('ok', 1);
+--
+columns: n (int4 23)
+row: 2
+tag: CALL
+
+=== #78 (line 80)
+CALL pr('zz', 1);
+--
+ERROR 22P02 invalid input value for enum mood: "zz" [position 9]
+
+=== #79 (line 81)
+DO $$ declare m ft.mood := 'ok'; p ft.pos := 3; begin raise notice '% %', m, p; end $$;
+--
+notice: NOTICE 00000 ok 3
+tag: DO
+
+=== #80 (line 82)
+SELECT pg_get_function_arguments('ft.feel'::regproc), pg_get_function_result('ft.feel'::regproc);
+--
+columns: pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: m mood | mood
+tag: SELECT 1
+
+=== #81 (line 83)
+SELECT pg_get_functiondef('ft.feel'::regproc);
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION ft.feel(m mood)\n RETURNS mood\n LANGUAGE plpgsql\nAS $function$ begin return m; end $function$\n"
+tag: SELECT 1
+
+=== #82 (line 84)
+SELECT pg_get_function_arguments('ft.q'::regproc), pg_get_function_arguments('ft.many'::regproc), pg_get_function_result('ft.g'::regproc), pg_get_function_result('ft.tab'::regproc);
+--
+columns: pg_get_function_arguments (text 25) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25) | pg_get_function_result (text 25)
+row: x pos[] | VARIADIC m mood[] | SETOF t | TABLE(m mood, p pair)
+tag: SELECT 1
+
+=== #83 (line 85)
+SELECT proname, proargtypes[0]::regtype, prorettype::regtype FROM pg_proc WHERE pronamespace = 'ft'::regnamespace AND proname IN ('feel', 'p', 'q', 'g', 'many', 'f') ORDER BY 1;
+--
+columns: proname (name 19) | proargtypes (? 2206) | prorettype (? 2206)
+row: f | t | text
+row: feel | mood | mood
+row: g | NULL | t
+row: many | mood[] | integer
+row: p | pos | pos
+row: q | pos[] | integer
+tag: SELECT 6
+
+=== #84 (line 86)
+SELECT routine_name, data_type FROM information_schema.routines WHERE routine_schema = 'ft' AND routine_name IN ('feel', 'p', 'rev', 'g') ORDER BY 1;
+--
+columns: routine_name (name 19) | data_type (varchar 1043)
+row: feel | USER-DEFINED
+row: g | USER-DEFINED
+row: p | USER-DEFINED
+row: rev | ARRAY
+tag: SELECT 4
+
+=== #85 (line 87)
+DROP FUNCTION feel(mood);
+--
+tag: DROP FUNCTION
+
+=== #86 (line 88)
+DROP FUNCTION many(mood[]);
+--
+tag: DROP FUNCTION
+
+=== #87 (line 89)
+DROP SCHEMA ft CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 28 other objects
+tag: DROP SCHEMA

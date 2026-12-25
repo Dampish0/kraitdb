@@ -24,6 +24,10 @@ WHERE c.oid='inventory.part'::regclass ORDER BY a.attnum;
 
 The opaque catalog heap and WAL carry all changes. The first byte identifies the record.
 
+An index in memory finds a record by its database and key, so a schema change costs the same with
+ten tables or ten thousand. The first change after a start builds it, a rollback discards it, and
+nothing of it is stored.
+
 | Byte | Contents |
 |---|---|
 | 1 | Original table, no index list |
@@ -33,10 +37,12 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 5 | Ranked columns with element typmods and namespace trailer, without DML flags or rules |
 | 6 | Ordinary table. Ranked columns, legacy small-key flag, identity mode, defaults, indexes, named constraints and namespace trailer |
 | 83 | Namespace |
+| 119 | Not a record: precedes the column names known to a view, inside its envelope |
 | 120 | View envelope followed by the relation definition |
 | 121 | Materialized view envelope followed by the relation definition |
 | 122 | Security invoker view envelope followed by the relation definition |
 | 123 | Column type extension followed by the base table version |
+| 158 | The same, when a column has a built-in domain (`oid`, `name`, `reg*`) |
 | 124 | Enum definition and changes |
 | 125 | Domain definition and changes |
 | 126 | Composite definition |
@@ -45,6 +51,15 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 142 | Object ACL, owner OID and row security flags |
 | 143 | Policy target, command, roles and expressions |
 | 144 | Default ACL for a creator, schema and object kind |
+| 146 | User aggregate, version 1 |
+| 147 | User operator, version 1 |
+| 148 | User cast, version 1 |
+| 149 | Comment, version 1 |
+| 150 | Event trigger, version 1. See [PL/pgSQL](plpgsql.md) |
+| 152 | Extended statistics object with what ANALYZE counted, version 1 |
+| 153 | Range type made by CREATE TYPE, version 1: schema, multirange's schema, then its statements. It owns four OIDs: range, array, multirange, array |
+| 154 | Prepared transaction, version 1, in the partition `u32::MAX` that no database uses. See below |
+| 155 | Large object relations of a database, version 1. See below |
 | 160 | Table with stored generation expressions, extended index definitions or deferrable foreign keys |
 | 200 | Database entry (cluster-wide), versions 1 and 2 |
 | 201 | Login settings for a database and role (cluster-wide), version 1 |
@@ -54,9 +69,24 @@ The opaque catalog heap and WAL carry all changes. The first byte identifies the
 | 246 | Column statistics target from `SET STATISTICS`, version 1 |
 | 247 | Installed extension (name, version), version 1 |
 | 241 | Routine, versions 1 through 3 |
-| 242 | Enabled trigger, versions 1 through 3 |
-| 243 | Disabled trigger, versions 1 through 3 |
+| 242 | Enabled trigger, versions 1 through 5 |
+| 243 | Disabled trigger, versions 1 through 4 |
 | 244 | Sequence. Version 1 belongs to public. Version 2 prefixes the encoded row with a little-endian u32 namespace OID. |
+
+A column's modifier for `time`, `timetz`, `timestamp`, `timestamptz` and
+`interval` is its number of fractional digits, 0 to 6. Catalogs written before
+w18 kept none for the first four, and those columns stay without one.
+
+An entry that doesn't fit on a page, up to 1 GB, is split over system heap
+rows with tag 4: database, key, index and number of parts as u32, then up
+to 8,000 bytes. A smaller entry keeps its single row, so a directory
+changes only when it gets a large definition. Older builds then refuse
+the directory as corrupt. Text of 65,535 bytes or more inside a table
+definition has the length 0xffff followed by its length as u32.
+
+`tests/crash/definitions.py` kills the server while four sessions replace
+small and large definitions, and checks that each transaction is there
+whole or not at all.
 
 Catalog rows live in partitions: one per database plus the shared
 partition (database 0), which holds tags 140, 141, 200, 201 and the 142
@@ -74,6 +104,17 @@ byte, database u32, role u32, a u16 count and that many name/value text
 pairs in the order set. Either may be 0 for "all". Layouts and the
 upgrade path: [databases](databases.md).
 
+Tags 146 to 149 are additions: older directories hold none of them, and
+servers without them refuse a directory that does (XX001). Each record
+starts with the tag and a version byte (1); integers are little-endian u32.
+Tag 147: schema OID, function OID, u16 name length, name, then the
+`CREATE OPERATOR` text without the name it was made under. Tag 148:
+function OID (0 for none), then the `CREATE CAST` text. Tag 149: class OID,
+object OID, column number (i32), then the comment text. Tag 146 keeps the
+aggregate's schema, support function OIDs and definition text
+([objects](objects.md#user-aggregates)). The texts are parsed when the
+catalog loads, so a record follows renames of the objects it names by OID.
+
 Tag 160 extends the v6 table layout. Views and named types still use their
 existing envelopes. Tables without the new features continue to use tag 6.
 Each column adds a presence flag and optional expression after the default.
@@ -88,12 +129,16 @@ adds the timing byte before the parent name.
 
 Tag 220 follows the optional view prefix and the optional 123 column
 extension, immediately before the table version byte. It holds version 1, a u16 count and, per non-btree index, the
-u16 index position, a method byte (1 hash, 2 gin, 3 gist), counted u32
+u16 index position, a method byte (1 hash, 2 gin, 3 gist, 4 bloom, 5 brin, 6 spgist), counted u32
 opclass OIDs, counted exclusion operator texts and counted storage
 parameter (name, value) texts. Those indexes store logical key ordinals
 with zero order flags. The loader derives the physical B+tree spec from the
 opclasses; see [indexes.md](indexes.md). Tables without such an index never
-write tag 220, and servers without it refuse the directory (XX001).
+write tag 220, and servers without it refuse the directory (XX001). A server
+that doesn't know a method byte or an operator class refuses it the same way:
+5, 6 and the classes of GiST over `tsvector`, pg_trgm and geometry are newer
+than 1-4. An operator class parameter is stored among the storage parameters
+as `column:name`.
 
 The loader accepts the older formats unchanged and rebinds expressions
 against the recovered column list before opening each tree. No eager rewrite
@@ -115,10 +160,22 @@ Byte zero introduces a u16 count of u32 bindings. A leading zero in the
 list marks a complete binding list. The remaining entries identify user
 functions, named casts and literal reg* references in binding order. A
 builtin call consumes a zero. Legacy lists contain only routine OIDs.
+After the bindings, byte 119 introduces the names that the source uses for
+renamed inputs: a u16 count of lists, one per FROM entry, each with a u16
+count of names in column order. An empty list means the present names. A
+policy (tag 143) of version 3 has these lists after each clause's bindings,
+then one list for the policy's own table.
 A changed binding or missing input fails closed. Replace legacy
 views with unrecorded nested inputs or routines before use. A column type
 extension contains a u16 column count and two u32 OIDs per column, for
-the domain and named scalar respectively. Zero indicates absence. The
+the domain and named scalar respectively. Zero indicates absence. The domain
+OID is a catalog domain, or a built-in one: `oid` 26, `name` 19, `regproc` 24,
+`regprocedure` 2202, `regclass` 2205, `regtype` 2206, `regrole` 4096 or
+`regnamespace` 4089. Such a column, or its array, has the layout of `bigint`
+(`text` for `name`). The extension then starts with 158 instead of 123, so
+that an older server refuses the database (XX001) rather than take the columns
+for `bigint` or `text` and check nothing. No upgrade step is needed: 123 is read
+as before, and a table is written with 158 once it has such a column. The
 underlying table uses text or text[] as a placeholder for a named scalar
 or its array. An envelope may contain an extension. Both precede the
 ordinary table version byte so the table layout can evolve independently.
@@ -138,6 +195,44 @@ one because no declaration rank was stored. Values still carry their own
 dimensions. Opening a database replaces pre-types text-array index keys,
 including those in the catalog branch's v4.
 
+A table record of version 5 or later may end, after its comments, with a second
+trailer: version byte 1, a flags byte and the data of each flag that is set, in
+this order. It is written only when a flag is set.
+
+| Flag | Data |
+|---:|---|
+| 1 | Unlogged; no data |
+| 2 | Clustered: u16 position of that index in the index list |
+| 4 | Partitioning or inheritance; see [partitioning.md](partitioning.md) and [inheritance.md](inheritance.md#stored-form) |
+| 8 | Storage parameters: counted (name, value) texts, in order |
+| 16 | Replica identity: `f`, `n` or `i`, then the u16 index position plus one, or 0 |
+| 32 | For each column its storage byte, its compression byte (0 is the default of the type) and counted (name, value) options; then for each constraint whether it is `NO INHERIT` |
+| 64 | Collations written with `COLLATE`: a u16 count of (u16 column position, u32 collation OID) pairs, then a u16 count of (u32 index OID, u16 key position, u32 collation OID) triples |
+
+| 128 | Index details: a u16 count of (u32 index OID, u16 key position, u32 operator class OID) triples for written btree classes, then a u16 count of u32 OIDs of invalid indexes. Key position 0x4000, which no class has, holds `deduplicate_items` in the same triples; the value codes its spelling. Older servers ignore it |
+
+Older servers refuse such a record with `XX001`.
+
+The `bloom` extension's objects have fixed OIDs: access method 15520, its
+handler 15521, `int4_ops` 15523 in family 15522, `text_ops` 15525 in family
+15524, pg_amop rows 15526-15527 and pg_amproc rows 15528-15529.
+
+The `btree_gin` extension has a block of seven fixed OIDs per class from
+15600: the family, the class and five `pg_amop` rows (strategies 1 to 5).
+In order: bit, bool, bpchar, bytea, cidr, date, enum, float4, float8, inet,
+int2, int4, int8, interval, macaddr, macaddr8, money, numeric, text, time,
+timestamp, timestamptz, timetz, uuid, varbit, varchar (15600 to 15781).
+Later classes are appended. Index definitions store the class OID in the
+tag 220 record as for any GIN class; there is no new record or key layout,
+and an older server refuses such an index with `XX001`.
+
+Table rows carry the writer for `xmin`. Row format 2 is byte 2, the u32
+transaction id, then the values up to the end of the tuple, so a row is as
+long as in format 1. Format 1 (byte 1, u32 count, values) still
+decodes and counts as written by transaction 2; catalog rows, sequences and
+index keys keep it. Row tags 33 and 34 store `xid` and `tid` values. Older
+servers cannot read format 2 rows.
+
 Routine and trigger records have an independent second byte. Version 1
 contains UTF-8 definition SQL in public. Version 2 prefixes the SQL with
 two little-endian u32 values. Routines store the namespace OID and a named result type OID or zero.
@@ -147,6 +242,28 @@ can change namespaces. Version 3 adds a u16 word count followed by u32
 bindings between the two OIDs and the SQL. A trigger stores one complete
 list for WHEN. A routine stores a zero followed by a u32 count and complete
 list for each argument default and each SQL-standard body statement.
+Version 4 is only written for a constraint trigger with a FROM table or a
+constraint that has another name than the trigger. That table's OID or zero
+follows the function OID, then the constraint's name (a length byte and UTF-8,
+empty when it is the trigger's). The rest is as in version 3, and the count can
+be zero. Older servers refuse version 4, and a constraint trigger's
+SQL in any version.
+Version 5 is only written for a trigger that is `ENABLE REPLICA` or `ENABLE
+ALWAYS`, under tag 242: version 4 with one byte, `R` or `A`, after the FROM
+table's OID. Disabled triggers and ordinary enabled ones keep the form that
+they had, so an old directory opens unchanged and is only rewritten when a
+trigger changes. A server from before version 5 refuses such a record with
+XX001 `invalid table definition in rattleDB catalog` and doesn't open the
+directory. Enable the trigger normally or disable it before going back.
+
+A stored table expression calls a user function as `#user:OID:RESULT:ARGS:PACK`,
+with `:ORDER` for named arguments. For a user operator the order, possibly
+empty, is followed by `:` and the operator's OID, and the function may be a
+built-in one. Older servers refuse that form. Expressions written before it
+have no operator OID and open as before.
+These names, and `#type:OID` for types, go past a schema's USAGE, so SQL
+that a user writes can't hold them (42939): `sql::parse` refuses them, and
+only `sql::parse_stored`, for the source of a definition, reads them.
 Quoted bodies use runtime resolution. Recreate legacy conditional triggers
 to record the intended bindings. They use the bootstrap namespace until then.
 Record size limits still apply. There is no downgrade.
@@ -183,6 +300,15 @@ derived identifiers until rewritten. Attribute defaults
 currently derive an ID from the table and ordinal. That ID can change on
 column removal and is not an independent persistent allocation.
 
+## Row value tags
+
+Stored rows mark each value with a tag byte (`crates/store/src/codec.rs`).
+The newest ones are 42 (`money`, [builtins](builtins.md#money)), 43 to 49
+(the [geometric types](geometry.md)) and 50 and 51, a value of a
+[range or multirange made by CREATE TYPE](range.md#range-types-made-by-create-type):
+the OIDs of range, multirange and subtype, then each range's flags and its two
+bounds as a row.
+
 ## Query execution
 
 `crates/syscat/src/metadata.rs` contains column layouts, type identifiers
@@ -213,6 +339,19 @@ Ordinals follow rattleDB's dense physical column list. DROP COLUMN leaves no
 dropped-column placeholder. The pg_class estimate is -1 until statistics
 exist. Size functions count physical rattleDB pages, including index pages
 for total size. There is no separate PostgreSQL TOAST relation.
+
+`pg_depend` has a row for each object that a definition uses, with
+PostgreSQL's kinds (`n`, `a`, `i`, `P`, `S`), and `pg_rewrite` one for each
+view. Nothing is stored for them: the rows are worked out from the
+definitions when they are read. pg_dump takes its order of objects from them.
+A view needs the columns that its query reads, found by binding the query
+again; `DROP COLUMN` and `ALTER COLUMN ... TYPE` go by the same columns.
+`pg_rewrite.ev_action` holds no node tree, so use `pg_get_viewdef` or
+`pg_get_ruledef`. As in PostgreSQL, built-in objects have no rows. User
+operators show as their functions, and pg_shdepend is empty.
+
+The text search catalogs hold the built-in objects only, and `regconfig` and
+`regdictionary` values are their OIDs; see [full-text search](search.md).
 
 ## Scope and integration
 
@@ -297,3 +436,85 @@ Full restores check three sequence values and a cascading delete.
 Of 34 commands, 33 match, including `\d directory`. The runner reports a difference and exits nonzero for `\dt+`. PostgreSQL includes TOAST storage
 and reports 16 kB for directory, goods and shipments. rattleDB has one 8192-byte heap page. Both
 servers format 8192 as `8192 bytes` with pg_size_pretty.
+
+## Collations
+
+Tag 151 is a user collation: version byte 1, u32 schema OID, i32 encoding,
+then the provider, name, `collcollate`, `collctype` and `colllocale`, each a
+u32 length and UTF-8 bytes. Its owner is in the ownership records. Older
+servers do not open a database that holds one.
+
+## Access methods (tag 157)
+
+`CREATE ACCESS METHOD` writes one record: tag 157, version 1, a 0 byte, the
+kind (`t` or `i`), the handler's OID (u32), then the name. A table made
+`USING` one has a second record: tag 157, version 1, a 1 byte, the table's
+OID and the method's OID (u32 each). Integers are little-endian. The records
+are additions: older directories hold none, and servers without them refuse a
+directory that does (XX001).
+
+## Built-in casts and operators
+
+`pg_cast`, `pg_operator` and `pg_conversion` list PostgreSQL 17's built-in rows
+under its OIDs, for the types that rattleDB has, and `pg_proc` lists the
+functions behind them
+([`builtin_objects.rs`](../crates/syscat/src/builtin_objects.rs), taken from a
+reference server). The rows are for tools to read: nothing resolves or runs
+through them, so a listed function can't always be called by name.
+
+## Extended statistics
+
+`CREATE STATISTICS` over columns and expressions of one table or
+materialized view, with ALTER (RENAME, OWNER, SET SCHEMA, SET STATISTICS),
+DROP and COMMENT, shows in `pg_statistic_ext`, `pg_statistic_ext_data`,
+`pg_stats_ext`, `pg_get_statisticsobjdef` and psql's `\d` and `\dX`. A
+dropped column or table takes its objects along. ANALYZE fills
+`n_distinct` from a sample of up to 30000 rows. Functional dependencies and
+MCV lists aren't built, and the planner uses none of it.
+
+## Large objects (tag 155)
+
+One record per database that has made a [large object](large_objects.md):
+tag 155, version 1, then four u32 relation OIDs, little-endian: the page
+heap, its index, the metadata heap, its index. A page row is (`loid` int8,
+`pageno` int4, `data` bytea of at most 2048 bytes), unique on the first two.
+A metadata row is (`oid` int8, `owner` int8, ACL bytea or null, comment
+text or null), unique on `oid`. The ACL is version 1, a u16 count, then per
+grant u32 grantor, u32 grantee, one byte for the privilege (0 SELECT,
+1 UPDATE) and one for the grant option. The record and relations appear with
+the first large object, so older directories open unchanged; an older build
+refuses a directory that has the record.
+
+## Prepared transactions (tag 154)
+
+One record per [prepared transaction](mvcc.md#two-phase-commit), cut into
+rows of at most 4000 bytes of data: tag 154, version 1, a `u32` that
+identifies the record (the same in each of its rows), the `u32` index of
+the row, the `u32` number of rows, and the data. The data, joined in index
+order, holds the gid, owner OID, database OID, prepared-at time
+(PostgreSQL microseconds), 64-bit transaction ID, whether the transaction
+was on the serialized path, the logical log (row inserts, updates and
+deletes by TID, and index entry additions and removals, each with its
+command ID) and the locks with their modes. The exact bytes are those of
+`encode` and `decode` in
+[`crates/store/src/prepared_codec.rs`](../crates/store/src/prepared_codec.rs). No
+catalog load reads this partition, so an older build opens the directory
+and ignores the records, without their locks.
+
+## Rules (tag 156)
+
+One record for each rule that `CREATE RULE` made, keyed by the rule's OID,
+which is its `pg_rewrite.oid`. A view's `_RETURN` rule has no record: it is
+the view's definition, and its `pg_rewrite` OID is still the view's.
+
+Tag 156, version 1, the relation's OID (`u32`), then one byte each for the
+event (`pg_rewrite.ev_type`), `INSTEAD`, and `ev_enabled`. Then the name, the
+`CREATE RULE` statement, the relation's column names, and each relation that
+the statement's condition and actions name: its OID and column names. A string
+is a `u32` length and UTF-8; a list is a `u32` count and its entries; all
+numbers are little-endian. The names recorded with each OID are those that the
+text was written with, so a rename is followed by position.
+
+There is nothing to upgrade: a directory without rules has no such record. A
+build without rules doesn't know the tag and doesn't open a directory that
+holds one.

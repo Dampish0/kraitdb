@@ -25,7 +25,7 @@ with pgclient.connect(*addr, timeout=30) as c:
         for i in range(0, 5000, 500):
             values = ','.join('(%s)' % j for j in range(i, i + 500))
             assert c.query('insert into proto_cancel values ' + values)[0].tag == 'INSERT 0 500'
-        c._send(b'Q', b'select count(*) from proto_cancel x where (select count(*) from proto_cancel y where y.i=x.i)>0\0')
+        c._send(b'Q', b'select count(*) from proto_cancel x where (select count(*) from proto_cancel y where y.i<=x.i)>0\0')
         time.sleep(0.03)
         cancel(c, c.backend_key ^ 1)
         assert not select.select([c.sock], [], [], 0.02)[0], 'wrong key interrupted statement'

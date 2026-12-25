@@ -5,7 +5,7 @@ use sqlbase::SqlError;
 mod codec;
 mod elements;
 mod ops;
-pub use elements::{Bpchar, Varchar};
+pub use elements::{Bpchar, Semicolon, Varchar};
 pub use ops::{ArrayAgg, string_to_array, quantify};
 
 #[cfg(test)]

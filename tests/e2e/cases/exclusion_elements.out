@@ -1,0 +1,283 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+create extension if not exists btree_gist;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+drop schema if exists w19orm_excl cascade;
+--
+(setup: output not checked)
+
+=== #3 (line 6)
+create schema w19orm_excl;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 7)
+set search_path = w19orm_excl, public;
+--
+tag: SET
+
+=== #5 (line 8)
+create table e(id int, r int4range, ts tstzrange, x text, s timestamptz, j jsonb);
+--
+tag: CREATE TABLE
+
+=== #6 (line 9)
+alter table e add constraint e1 exclude using gist (r with -|-) include (id);
+--
+tag: ALTER TABLE
+
+=== #7 (line 10)
+alter table e add exclude using gist ((id::text) with =);
+--
+tag: ALTER TABLE
+
+=== #8 (line 11)
+alter table e add exclude using gist ((ts * tstzrange('2000-01-01+00', '2001-01-01+00')) with &&);
+--
+tag: ALTER TABLE
+
+=== #9 (line 12)
+alter table e add exclude using gist (tstzrange(s, null) with &&, id with =) include (x, j) where (id > 0);
+--
+tag: ALTER TABLE
+
+=== #10 (line 13)
+alter table e add exclude (lower(x) with =, id with =) include (s);
+--
+tag: ALTER TABLE
+
+=== #11 (line 14)
+alter table e add exclude using hash ((id + 1) with =);
+--
+tag: ALTER TABLE
+
+=== #12 (line 15)
+select conname, pg_get_constraintdef(oid), conkey, conexclop::text from pg_constraint where conrelid = 'e'::regclass order by conname;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25) | conkey (? 1005) | conexclop (text 25)
+row: e1 | "EXCLUDE USING gist (r WITH -|-) INCLUDE (id)" | {2} | {3897}
+row: e_expr_excl | EXCLUDE USING gist (((ts * tstzrange('2000-01-01 00:00:00+00'::timestamp with time zone, '2001-01-01 00:00:00+00'::timestamp with time zone))) WITH &&) | {0} | {3888}
+row: e_expr_excl1 | EXCLUDE USING hash (((id + 1)) WITH =) | {0} | {96}
+row: e_id_excl | EXCLUDE USING gist (((id)::text) WITH =) | {0} | {98}
+row: e_lower_id_s_excl | EXCLUDE USING btree (lower(x) WITH =, id WITH =) INCLUDE (s) | {0,1} | {98,96}
+row: e_tstzrange_id_x_j_excl | EXCLUDE USING gist (tstzrange(s, NULL::timestamp with time zone) WITH &&, id WITH =) INCLUDE (x, j) WHERE ((id > 0)) | {0,1} | {3888,96}
+tag: SELECT 6
+
+=== #13 (line 16)
+select indexname, indexdef from pg_indexes where schemaname = 'w19orm_excl' order by indexname;
+--
+columns: indexname (name 19) | indexdef (text 25)
+row: e1 | CREATE INDEX e1 ON w19orm_excl.e USING gist (r) INCLUDE (id)
+row: e_expr_excl | CREATE INDEX e_expr_excl ON w19orm_excl.e USING gist (((ts * tstzrange('2000-01-01 00:00:00+00'::timestamp with time zone, '2001-01-01 00:00:00+00'::timestamp with time zone))))
+row: e_expr_excl1 | CREATE INDEX e_expr_excl1 ON w19orm_excl.e USING hash (((id + 1)))
+row: e_id_excl | CREATE INDEX e_id_excl ON w19orm_excl.e USING gist (((id)::text))
+row: e_lower_id_s_excl | CREATE INDEX e_lower_id_s_excl ON w19orm_excl.e USING btree (lower(x), id) INCLUDE (s)
+row: e_tstzrange_id_x_j_excl | CREATE INDEX e_tstzrange_id_x_j_excl ON w19orm_excl.e USING gist (tstzrange(s, NULL::timestamp with time zone), id) INCLUDE (x, j) WHERE (id > 0)
+tag: SELECT 6
+
+=== #14 (line 17)
+select c.relname, a.attname from pg_class c join pg_attribute a on a.attrelid = c.oid join pg_index i on i.indexrelid = c.oid where i.indrelid = 'e'::regclass order by c.relname, a.attnum;
+--
+columns: relname (name 19) | attname (name 19)
+row: e1 | r
+row: e1 | id
+row: e_expr_excl | expr
+row: e_expr_excl1 | expr
+row: e_id_excl | id
+row: e_lower_id_s_excl | lower
+row: e_lower_id_s_excl | id
+row: e_lower_id_s_excl | s
+row: e_tstzrange_id_x_j_excl | tstzrange
+row: e_tstzrange_id_x_j_excl | id
+row: e_tstzrange_id_x_j_excl | x
+row: e_tstzrange_id_x_j_excl | j
+tag: SELECT 12
+
+=== #15 (line 18)
+select c.relname, i.indnatts, i.indnkeyatts, i.indkey, i.indisunique, i.indisexclusion from pg_class c join pg_index i on i.indexrelid = c.oid where i.indrelid = 'e'::regclass order by c.relname;
+--
+columns: relname (name 19) | indnatts (int2 21) | indnkeyatts (int2 21) | indkey (? 22) | indisunique (bool 16) | indisexclusion (bool 16)
+row: e1 | 2 | 1 | 2 1 | f | t
+row: e_expr_excl | 1 | 1 | 0 | f | t
+row: e_expr_excl1 | 1 | 1 | 0 | f | t
+row: e_id_excl | 1 | 1 | 0 | f | t
+row: e_lower_id_s_excl | 3 | 2 | 0 1 5 | f | t
+row: e_tstzrange_id_x_j_excl | 4 | 2 | 0 1 4 6 | f | t
+tag: SELECT 6
+
+=== #16 (line 19)
+insert into e(id, r, x) values (1, '[1,2)', 'a');
+--
+tag: INSERT 0 1
+
+=== #17 (line 20)
+insert into e(id, r, x) values (1, '[5,6)', 'b');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "e_id_excl"
+
+=== #18 (line 21)
+insert into e(id, r, x) values (2, '[2,3)', 'b');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "e1"
+
+=== #19 (line 22)
+insert into e(id, r, x) values (2, '[7,8)', 'A');
+--
+tag: INSERT 0 1
+
+=== #20 (line 23)
+alter table e add exclude using hash ((id + 1) with =) include (x);
+--
+ERROR 0A000 access method "hash" does not support included columns
+
+=== #21 (line 24)
+alter table e add exclude (id with =) include (nope);
+--
+ERROR 42703 column "nope" named in key does not exist
+
+=== #22 (line 25)
+alter table e add exclude ((random()) with =);
+--
+ERROR 42P17 functions in index expression must be marked IMMUTABLE
+
+=== #23 (line 26)
+alter table e add exclude ((nope + 1) with =);
+--
+ERROR 42703 column "nope" does not exist [position 29]
+
+=== #24 (line 27)
+alter table e add exclude (nope with =);
+--
+ERROR 42703 column "nope" named in key does not exist
+
+=== #25 (line 28)
+alter table e add exclude ((count(*)) with =);
+--
+ERROR 42803 aggregate functions are not allowed in index expressions [position 29]
+
+=== #26 (line 29)
+alter table e add exclude (((select 1)) with =);
+--
+ERROR 0A000 cannot use subquery in index expression [position 29]
+
+=== #27 (line 30)
+alter table e add exclude using gist (j with =);
+--
+ERROR 42704 data type jsonb has no default operator class for access method "gist"
+
+=== #28 (line 31)
+alter table e add exclude (lower(x) with =, (lower(x)) with =, (case when id > 0 then x end) with =, coalesce(x, 'z') with =, id with =, (id + 2) with =);
+--
+tag: ALTER TABLE
+
+=== #29 (line 32)
+select conname from pg_constraint where conrelid = 'e'::regclass order by conname;
+--
+columns: conname (name 19)
+row: e1
+row: e_expr_excl
+row: e_expr_excl1
+row: e_id_excl
+row: e_lower_id_s_excl
+row: e_lower_lower1_case_coalesce_id_expr_excl
+row: e_tstzrange_id_x_j_excl
+tag: SELECT 7
+
+=== #30 (line 33)
+create table e2(id int, x text, exclude ((x || 'a') with =) include (id) deferrable initially deferred, exclude ((id * 2) with =));
+--
+tag: CREATE TABLE
+
+=== #31 (line 34)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #32 (line 35)
+insert into e2 values (1, 'q'), (3, 'q');
+--
+tag: INSERT 0 2
+transaction status: T
+
+=== #33 (line 36)
+commit;
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "e2_expr_id_excl"
+
+=== #34 (line 37)
+insert into e2 values (1, 'r'), (1, 's');
+--
+ERROR 23P01 conflicting key value violates exclusion constraint "e2_expr_excl"
+
+=== #35 (line 38)
+create table e3(like e2 including all);
+--
+tag: CREATE TABLE
+
+=== #36 (line 39)
+select conrelid::regclass, conname, pg_get_constraintdef(oid) from pg_constraint where conrelid in ('e2'::regclass, 'e3'::regclass) order by 1::text, 2;
+--
+columns: conrelid (? 2205) | conname (name 19) | pg_get_constraintdef (text 25)
+row: e2 | e2_expr_excl | EXCLUDE USING btree (((id * 2)) WITH =)
+row: e2 | e2_expr_id_excl | "EXCLUDE USING btree (((x || 'a'::text)) WITH =) INCLUDE (id) DEFERRABLE INITIALLY DEFERRED"
+row: e3 | e3_expr_excl | EXCLUDE USING btree (((id * 2)) WITH =)
+row: e3 | e3_expr_id_excl | "EXCLUDE USING btree (((x || 'a'::text)) WITH =) INCLUDE (id) DEFERRABLE INITIALLY DEFERRED"
+tag: SELECT 4
+
+=== #37 (line 40)
+alter table e2 rename column x to y;
+--
+tag: ALTER TABLE
+
+=== #38 (line 41)
+select conname, pg_get_constraintdef(oid) from pg_constraint where conrelid = 'e2'::regclass order by conname;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: e2_expr_excl | EXCLUDE USING btree (((id * 2)) WITH =)
+row: e2_expr_id_excl | "EXCLUDE USING btree (((y || 'a'::text)) WITH =) INCLUDE (id) DEFERRABLE INITIALLY DEFERRED"
+tag: SELECT 2
+
+=== #39 (line 42)
+alter table e2 drop column id;
+--
+ERROR 2BP01 cannot drop column id of table e2 because other objects depend on it
+
+=== #40 (line 43)
+alter table e2 drop constraint e2_expr_excl;
+--
+tag: ALTER TABLE
+
+=== #41 (line 44)
+alter table e2 drop constraint e2_expr_id_excl;
+--
+tag: ALTER TABLE
+
+=== #42 (line 45)
+insert into e2 values (1, 'q'), (1, 'q');
+--
+tag: INSERT 0 2
+
+=== #43 (line 46)
+select conname from pg_constraint where conrelid = 'e2'::regclass;
+--
+columns: conname (name 19)
+tag: SELECT 0
+
+=== #44 (line 47)
+drop schema w19orm_excl cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA
+
+=== #45 (line 48)
+drop extension btree_gist;
+--
+tag: DROP EXTENSION

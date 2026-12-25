@@ -18,20 +18,28 @@ creating the view. Planning rebinds the query and pushes simple comparisons
 on projected columns into eligible inputs. The outer query rechecks its
 predicate. A view chain has an independent limit of 16 expansions.
 
-INSERT, UPDATE and DELETE on direct column projections preserve the base
-tuple locator. Each layer checks visibility against its own input. LOCAL
+INSERT, UPDATE, DELETE and MERGE on a view over one relation go to that
+relation. Columns that are expressions, subqueries included, can be read
+and returned but not written (0A000). The base tuple locator is preserved. Each layer checks visibility against its own input. LOCAL
 checks the current filter and any underlying explicit checks. CASCADED
 also checks the underlying filters. A matching row-level INSTEAD OF
 trigger takes precedence over automatic rewriting. Returning NULL skips
 that row. DROP checks transitive dependencies on recorded FROM entries.
 
-The deparser handles simple projections and predicates. Other shapes
-fall back to the original SELECT. Column dependencies use conservative
+`*` and `t.*` are stored as the columns they stand for, so a column added
+later doesn't join in. When an input column is renamed, the view keeps its
+old names for that relation and finds the columns by position: the view's
+output and its other expressions don't change, and a new column may take the
+old name. CHECK constraints, foreign keys, triggers (`UPDATE OF`, `WHEN`) and
+row policies follow a rename too.
+
+`pg_get_viewdef` prints simple projections and predicates as PostgreSQL does.
+Other shapes print the original SELECT, with renamed inputs written as
+`table AS alias(old, names)`. Column dependencies use conservative
 identifier matching. Rebinding checks the original input and routine OIDs.
 See [privileges through views](roles.md#privileges-through-views).
-A projected expression can make the whole view read-only.
-Renaming input columns or changing the shape of SELECT * may require
-replacing the view. Security barriers and rewrite rules are unsupported.
+A view that shows system columns such as `ctid` can't be written.
+Security barriers and rewrite rules are unsupported.
 
 ## Materialized views
 
@@ -91,11 +99,117 @@ and procedural scalar assignments check the domain. Domain expressions
 use the built-in scalar expression binder with a single VALUE slot.
 Validation of an added constraint scans existing table rows.
 
-Composite fields support built-in types. Flat records use PostgreSQL text
-quoting and length-framed binary fields. Field access and expansion work
-on named results, including SQL functions. Nested user types, attribute
-typmods, composite indexes, general row-variable assignment and type
-dependency cascades are incomplete. DROP of a referenced type is rejected.
+Composite fields, domain bases and arrays can be other user types:
+enums, domains (including a domain over a domain, whose constraints all
+apply) and composite types, nested to 32 levels. Flat records use PostgreSQL
+text quoting and length-framed binary fields. A stored composite value with a
+field of a user type has its own row encoding (tag 36); older rows read as
+before. Field access and expansion work on named results, including
+functions, and on table row types ([whole rows](query.md#qualified-names)).
+Attribute typmods and composite indexes are incomplete.
+
+`ALTER TYPE` and `ALTER DOMAIN` rename and move types (`RENAME TO`,
+`SET SCHEMA`). `ALTER TYPE ... ADD | DROP | ALTER | RENAME ATTRIBUTE` changes
+a composite type; all but RENAME are refused (0A000) while a table column
+holds its values. Type definitions refer to other types by OID.
+
+Dropping a type, domain or table follows the
+[dependency rules](dml.md#sequences) of sequences and functions: routines,
+domains, columns and composite fields that use it are reported, and CASCADE
+removes them.
+
+## Object identifier types
+
+`oid`, `name`, `regclass`, `regtype`, `regproc`, `regprocedure`, `regrole`,
+`regnamespace`, `regcollation`, `oid[]` and `name[]` (and the other arrays of these) work as
+types of columns, function arguments and results, PL/pgSQL variables and
+casts:
+
+    CREATE TABLE lob(id oid PRIMARY KEY, label name, owner regrole);
+    INSERT INTO lob VALUES (16400, 'first', current_user);
+
+They are built-in domains: an `oid` or `reg*` value is stored as a `bigint`
+and a `name` as `text`, while the column carries the type's own OID, which the
+wire, the catalogs and `pg_dump` show. Input follows PostgreSQL: `oid` text
+has 32 bits and a negative number wraps (22003 outside), a `name` is cut to
+63 bytes, and a `reg*` value is a name or a number (42P01, 42704, 42883).
+
+`CASE`, `COALESCE`, `GREATEST`, `LEAST`, `NULLIF`, `ARRAY[...]` and set
+operations that mix these with other types find their type as PostgreSQL's
+`select_common_type` does: `coalesce(o, 1)` is `oid`, `array[o, 1]` is
+`oid[]`, and mixed with a number that does not convert it is 42846 or 42804.
+`oid` orders unsigned.
+
+Because the value is a `bigint` or `text`, some things differ from PostgreSQL:
+
+- arithmetic and `sum` on an `oid` work (PostgreSQL: 42883);
+- a field of a composite type, `(row).field`, is reported as `bigint` or
+  `text`;
+- a domain over one of these types has the input rules and the wire type of
+  `bigint` or `text`;
+- `RAISE` prints a `reg*` variable as its number.
+
+## Comments
+
+`COMMENT ON` works for tables, views, materialized views, indexes,
+sequences, columns, constraints, triggers, policies, schemas, databases,
+roles, types, domains, functions, procedures, aggregates, operators, casts
+and extensions. `obj_description`, `col_description`, `shobj_description`,
+`pg_description` and `pg_shdescription` show them, psql's `\d+` lists them
+and pg_dump writes them. A comment goes with its object. Languages and
+collations refuse with 0A000. [Large objects](large_objects.md) keep theirs
+with the object.
+
+## User aggregates
+
+    CREATE AGGREGATE total(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
+    SELECT total(n), total(DISTINCT n) FILTER (WHERE n > 0) FROM readings;
+
+An aggregate works with GROUP BY, DISTINCT, FILTER, ORDER BY and as a
+window function, and may be polymorphic or variadic. Support functions are
+user functions or one of a list of built-in ones. Moving-window and
+combine functions are accepted and not used: a window recomputes its frame.
+Ordered-set and hypothetical-set aggregates are refused.
+
+## User operators
+
+    CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq);
+    SELECT 1 === 1, 1 OPERATOR(public.===) 2, 3 === ANY (ARRAY[1, 3]);
+
+Prefix and binary operators of any PostgreSQL operator name, with
+`OPERATOR(schema.op)` and `ANY`/`ALL`. Resolution takes a built-in operator
+of the same operand types first. COMMUTATOR, NEGATOR, HASHES and MERGES
+show in `pg_operator`; no plan uses them, nor RESTRICT and JOIN. In a CHECK,
+default or index predicate the stored expression keeps what the operator
+ran, so dropping the operator leaves it working, where PostgreSQL refuses
+or cascades to the object. A view looks the written operator up again, so
+dropping or moving one breaks the view. Operator classes and families are
+refused.
+
+## User casts
+
+    CREATE TYPE pt AS (x integer, y integer);
+    CREATE FUNCTION pt_x(pt) RETURNS integer LANGUAGE sql AS 'SELECT ($1).x';
+    CREATE CAST (pt AS integer) WITH FUNCTION pt_x(pt) AS ASSIGNMENT;
+    SELECT ROW(1,2)::pt::integer;
+
+WITH FUNCTION, WITHOUT FUNCTION and WITH INOUT, explicit, AS ASSIGNMENT or
+AS IMPLICIT, where one of the two types is a user type.
+
+## Access methods
+
+A superuser can give heap another name with `CREATE ACCESS METHOD name TYPE
+TABLE HANDLER heap_tableam_handler` and use it in `CREATE TABLE ... USING`,
+`CREATE TABLE AS` and `CREATE MATERIALIZED VIEW`. Such a table is an ordinary
+heap table; only `pg_class.relam` shows the name. `TYPE INDEX` with a built-in
+handler is recorded in `pg_am` too. `DROP ACCESS METHOD` refuses with `2BP01`
+while tables use the method; `CASCADE` drops them.
+
+Differences from PostgreSQL: an index method made this way can't build an
+index, `ALTER TABLE ... SET ACCESS METHOD` is missing,
+`default_table_access_method` accepts only `heap` (so a dump of such tables
+reports an error on restore and makes them heap tables), and `pg_depend` has
+no row for a table's access method.
 
 ## Reproduction
 

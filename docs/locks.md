@@ -42,25 +42,130 @@ deletes raise `23503`.
 LOCK TABLE supports PostgreSQL's eight table modes and NOWAIT in
 explicit transactions. The default is ACCESS EXCLUSIVE. Ordinary
 scans request ACCESS SHARE, locking scans ROW SHARE and modifications
-ROW EXCLUSIVE. Schema changes take a coarse database-wide barrier.
+ROW EXCLUSIVE. Making new objects needs no barrier (see
+[below](#new-objects)). Other schema changes take a coarse database-wide
+one: a transaction that altered or dropped something keeps out every other
+session's queries until it ends. One that only created functions or
+extensions, indexed an older table, set comments or used CALL lets
+READ COMMITTED and read-only queries go on, on the committed
+definitions, but no writers and no other schema changes, even of
+unrelated objects, where PostgreSQL lets them go on.
 Serialized operations exclude private writers before claiming the
 physical installer. SERIALIZABLE runs on snapshots and private write
 sets with predicate-locking [SSI](mvcc.md#serializable-snapshot-isolation),
 only taking the installer lease when a statement falls back to the
 serialized path.
 
+## New objects
+
+These stay private to their transaction until COMMIT, while other sessions
+read, write and make their own objects:
+
+- CREATE TABLE, CREATE TABLE AS, CREATE VIEW, CREATE SEQUENCE, CREATE SCHEMA,
+  CREATE TYPE (enum, composite, range or domain), CREATE FUNCTION, PROCEDURE
+  and AGGREGATE;
+- CREATE INDEX, ALTER TABLE, DROP TABLE and DROP INDEX on tables that the same
+  transaction made, and all its writes to them;
+- CREATE TRIGGER, POLICY and RULE, ENABLE ROW LEVEL SECURITY and ALTER ...
+  OWNER on a table, function, sequence or schema that the same transaction
+  made. A trigger's function may be older;
+- CREATE OR REPLACE FUNCTION and VIEW, COMMENT ON and GRANT or REVOKE on any
+  object, older ones too.
+
+The last group changes what others have. They see it from their next
+statement after the COMMIT, a REVOKE and a replaced function included; a
+running statement ends with what it began with. A REPEATABLE READ
+transaction keeps its definitions, so its next write gets `40001`.
+
+A second change of the same object waits for the first transaction:
+
+- COMMENT and CREATE OR REPLACE VIEW then run on its result (REPEATABLE
+  READ: `40001`);
+- CREATE OR REPLACE FUNCTION, GRANT and REVOKE raise `XX000` "tuple
+  concurrently updated", as PostgreSQL. All grants on one object are one
+  record, so this also holds for different rights or roles. Grants on
+  different objects don't wait.
+
+Two transactions that make two views refer to each other this way both commit,
+as in PostgreSQL. Queries of them raise `54001`, not `42P17`.
+
+They need the serialized path after all when they refer to an older table
+with a foreign key, as a partition's parent, by INHERITS or by OWNED BY,
+when the database has event triggers, in SERIALIZABLE, and for temporary or
+replaced objects other than functions and views.
+
+The serialized path is still needed for foreign keys to older tables,
+triggers, policies and rules on older tables, ALTER and DROP of older
+objects, ALTER ... OWNER of older objects, default privileges, grants on
+databases and large objects, grants of roles, comments on roles, databases,
+extensions, large objects and event triggers, and CREATE OPERATOR, CAST and
+COLLATION. Two transactions that have each made objects and then get to such
+a statement cannot both go on, even in different schemas: one gets `40P01`,
+where PostgreSQL runs both. Run it again, or start with that statement.
+
+A name that another open transaction is defining makes the second one wait,
+in the usual ways (`lock_timeout`, deadlock detection). A function's name
+counts with its argument types, so overloads don't wait for each other. If
+the first commits, the statement runs again and reports the name as taken:
+`42P07`, `42710` or `42723`, or with IF NOT EXISTS the notice, where
+PostgreSQL raises `23505` on a catalog index. REPEATABLE READ raises `40001`.
+Definitions with other names that are committed meanwhile don't matter to
+either.
+
 ## What runs privately
 
 Private execution covers plain INSERT, UPDATE and DELETE (including
 RETURNING and FROM/USING sources), INSERT ... ON CONFLICT, `nextval`,
-`setval` and serial or identity defaults, SELECT with a locking
+`setval` and serial or identity defaults, [MERGE](dml.md#merge),
+[COPY FROM](#copy-from), SELECT with a locking
 clause, LOCK TABLE, and foreign key and unique checks on those
-statements. Every other write runs on the serialized path, holding
-exclusive writer admission through transaction end. That includes any
-statement that fires a trigger, writes through views, referential
-actions (CASCADE, SET NULL, SET DEFAULT), TRUNCATE, COPY FROM, DO,
-CALL, effectful functions, row security policies that call them,
-and DDL. The classifier errs toward serializing.
+statements. The same holds when they write a partitioned table or go
+through an updatable view, which locks the row of the table below, when
+they fire triggers, and for the referential actions (CASCADE, SET NULL,
+SET DEFAULT) they cause. Every other write runs on the serialized path,
+holding exclusive writer admission through transaction end. That includes
+TRUNCATE (except of tables that the transaction made), DO, CALL, effectful functions in a statement of
+their own, row security policies that call them and DDL other than what [New objects](#new-objects) lists. The classifier
+errs toward serializing.
+
+### COPY FROM
+
+The server reads all of the data before it writes the first row, so a slow
+client holds no row lock and no key while it sends, and other writers go
+on. As in an open transaction that has written, a statement that needs the
+serialized path waits for the COPY, and later writers queue behind that
+statement. The rows are then one statement on the newest snapshot: its
+triggers, defaults, unique checks and foreign keys work and wait as for
+INSERT. A COPY that the private path can't finish, for example one larger
+than the private write set may be, is applied again on the serialized
+path from the server's copy of the data, so that lock is held only while
+the server works. Data over 8 MiB waits in a file in the data directory,
+which has no name once it is open. COPY of a table that the statement
+alone would send to the serialized path (an effectful default, say) holds
+writer admission while the client sends, as before.
+
+PostgreSQL writes each row as it arrives. rattleDB therefore reports a bad
+row only after the client has sent all of the data, and a row that
+conflicts with one that another transaction committed during the transfer
+raises `23505` at its end.
+
+A trigger function may write to any table. In READ COMMITTED each
+statement of a VOLATILE one sees the newest commits, and a STABLE one
+sees what the statement around it sees. When a query calls a function
+that writes while it reads rows, inside a trigger too, the whole
+statement moves to the serialized path.
+
+A referential action locks the rows that refer to the key before it
+changes them. It waits for another transaction that changed one, then
+leaves it alone if it no longer refers to the key. REPEATABLE READ
+raises `40001` instead, also for a row that the snapshot doesn't see.
+
+Some of these are only noticed while the statement runs. It is then
+rolled back to its start, gives up the writer admission and row locks it
+took, and runs again on the serialized path. A transaction that wrote
+privately before keeps both, so two such transactions that each need the
+serialized path cannot both go on: one gets `40P01`, without waiting for
+`deadlock_timeout`.
 
 An upsert follows PostgreSQL's speculative insertion. It reserves the
 arbiter keys (waiting for an in-progress inserter), probes the latest
@@ -111,6 +216,18 @@ row the switching transaction holds, the deadlock detector raises
   upgrades, and restores the earlier modes. A switch to serialized
   execution retains coarse admission through transaction end.
 
+## Prepared transactions
+
+A [prepared transaction](mvcc.md#two-phase-commit) has no session. PREPARE
+hands its locks to a stand-in owner, a number from 3000000000 up that no
+backend process ID can equal, so ending the session leaves them. They are
+waited for like any others, with `lock_timeout`, cancellation and
+deadlock detection, and `pg_locks` shows them with a null `pid`. Because
+row IDs are process-local, the record names a locked row by relation and
+TID, and the manager follows the row on each published image. A KEY SHARE
+row lock, which lets others move the row, is also kept by a unique key of
+the row. Session-level advisory locks stay with the session.
+
 ## Waiting and observability
 
 One mutex protects the queues and wait graph. Each waiting session
@@ -119,7 +236,8 @@ request except when a conversion already blocks that predecessor.
 Each queued request has a condition variable. Releasing a lock
 wakes eligible waiters on that resource. Timed waits release the mutex. Cancellation and
 socket checks run outside it. NOWAIT and lock_timeout raise `55P03`.
-Cancellation and statement_timeout raise `57014`. Zero disables
+Cancellation and statement_timeout raise `57014`. transaction_timeout ends the
+session with `25P04`. Zero disables
 lock_timeout. Negative timeouts and a zero deadlock_timeout raise
 `22023` as in PostgreSQL. The commit-time wait for the installer also
 honours cancellation and disconnect. After deadlock_timeout (default one second), a waiter
@@ -147,9 +265,11 @@ operator can stop a session that queued DDL is waiting behind.
 ## Limits
 
 Locking SELECT materializes the joined candidates before locking.
-Joins without an index probe are nested loops. Outer joins, derived
-sources, grouped queries, windows, DISTINCT, set operations and WITH
-TIES in locking queries can raise `0A000`. A read-only transaction
+Joins without an index probe are nested loops. Locks reach through outer
+joins, parenthesized joins, subqueries in FROM and views, and a
+conflicting commit makes the whole join run again on the new row. WITH
+TIES in a locking query raises `0A000`, which PostgreSQL accepts with a
+plain lock and refuses with SKIP LOCKED. A read-only transaction
 cannot lock rows (`25006`). Some key assignments take a stronger
 mode than needed. Serialized statements (listed above) exclude every
 private writer for the rest of their transaction. A READ COMMITTED

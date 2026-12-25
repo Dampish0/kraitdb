@@ -159,6 +159,8 @@ impl<'a, F: FnMut() -> bool> Matcher<'a, F> {
             if which == 0 || which == index {
                 out.push_str(&self.text((copied, s.0)));
                 self.expand(&mut out, replacement, &groups)?;
+                // The longest text a value can be, as in PostgreSQL.
+                if out.len() > 0x3fff_ffff { return Err(SqlError::new("54000", "out of memory".to_string())); }
                 copied = s.1;
                 if which != 0 { break; }
             }

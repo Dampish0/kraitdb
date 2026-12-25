@@ -1,43 +1,116 @@
 //! COPY records may span any number of CopyData frames, including a split
 //! UTF-8 sequence, escape, doubled quote or CRLF. Buffer one logical row.
+use crate::encoding;
 use super::*;
 use batch::Batch;
 use protocol::{Failure, Response};
 use sql::{CopySource, CopyStatement};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use types::Value;
 
-pub(super) fn run(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch,
-                  spec: &CopyStatement, context: &mut Option<String>) -> Result<usize, Failure> {
-    if spec.input {
-        let (table, list) = match &spec.source {
-            CopySource::Table(t, l) => (t, l),
-            _ => return Err(SqlError::new("0A000", String::from("COPY FROM requires a table")).into()),
-        };
-        let target = batch.acquire()?.copy_target(table, list)?;
-        wire::put_copy_response(out, true, target.columns.len());
-        stream.flush_batch(out,false)?;
-        let mut input = Input {
-            spec, batch, target, context, name: &table.name, line: 0, count: 0, raw: Vec::new(),
-            quoted: false, escaped: false, cr: false, ended: false,
-        };
-        let result = input.read(stream);
-        if result.is_err() {
-            input.batch.rollback_copy(&input.target)?;
-        }
-        result
+/// Read all of COPY FROM's data, before any of it is written. No lock that
+/// keeps other writers out is needed while the client sends it, and the rows
+/// can be applied again on the serialized path.
+pub(super) fn receive(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch,
+                      spec: &CopyStatement, context: &mut Option<String>) -> Result<Spool, Failure> {
+    let (table, list) = source(spec)?;
+    let width = batch.acquire()?.copy_width(table,list)?;
+    wire::put_copy_response(out, true, width);
+    stream.flush_batch(out,false)?;
+    let path = format!("{}/copy_spool.{}", batch.settings.value("data_directory").unwrap_or("."), batch.settings.pid);
+    let mut input = Input {
+        spec, batch, context, name: &table.name, raw: Vec::new(),
+        // One name for each session that the process serves.
+        spool: Spool { memory: Vec::new(), file: None, records: 0, path },
+        quoted: false, escaped: false, cr: false, ended: false,
+    };
+    input.read(stream)?;
+    Ok(input.spool)
+}
+
+fn source(spec: &CopyStatement) -> Result<(&sql::QualifiedName,&Option<Vec<sql::Ident>>), SqlError> {
+    match &spec.source {
+        CopySource::Table(t, l) => Ok((t, l)),
+        _ => Err(SqlError::new("0A000", String::from("COPY FROM requires a table"))),
+    }
+}
+
+/// Write the rows that `receive` read, and fire the statement's triggers.
+/// A failure leaves nothing of them behind.
+pub(super) fn apply(batch: &mut Batch, spec: &CopyStatement, spool: &mut Spool,
+                    context: &mut Option<String>) -> Result<usize, Failure> {
+    let (table, list) = source(spec)?;
+    let mut target = batch.acquire()?.copy_target(table,list)?;
+    let result = rows(batch, spec, &table.name, &mut target, spool, context);
+    if result.is_err() {
+        batch.rollback_copy(&target)?;
+    }
+    result
+}
+
+/// The most bytes of COPY data kept in memory.
+const MEMORY: usize = 8 << 20;
+
+/// The records of one COPY, each after its length. What does not fit in
+/// memory goes to a file that has no name, so it leaves nothing behind.
+pub(super) struct Spool {
+    memory: Vec<u8>,
+    file: Option<File>,
+    path: String,
+    records: usize,
+}
+
+fn spool_error(e: io::Error) -> SqlError {
+    if e.kind() == io::ErrorKind::StorageFull {
+        SqlError::new("53100", format!("could not write to temporary file: {}", e))
     } else {
-        output(stream, out, batch, spec)
+        SqlError::new("58030", format!("could not access temporary file: {}", e))
+    }
+}
+
+impl Spool {
+    fn push(&mut self, record: &[u8]) -> Result<(), SqlError> {
+        let length = u32::try_from(record.len()).map_err(|_| SqlError::new("54000", String::from("COPY row too long")))?;
+        self.memory.extend_from_slice(&length.to_le_bytes());
+        self.memory.extend_from_slice(record);
+        self.records = self.records.saturating_add(1);
+        if self.memory.len() >= MEMORY { self.spill()?; }
+        Ok(())
+    }
+
+    fn spill(&mut self) -> Result<(), SqlError> {
+        if self.file.is_none() {
+            let file = OpenOptions::new().read(true).write(true).create(true).truncate(true)
+                .open(&self.path).map_err(spool_error)?;
+            fs::remove_file(&self.path).map_err(spool_error)?;
+            self.file = Some(file);
+        }
+        let file = self.file.as_mut().ok_or_else(|| spool_error(io::Error::from(io::ErrorKind::Other)))?;
+        file.write_all(&self.memory).map_err(spool_error)?;
+        self.memory.clear();
+        Ok(())
+    }
+
+    /// The records from the first.
+    fn reader(&mut self) -> Result<Box<dyn Read + '_>, SqlError> {
+        if self.file.is_some() { self.spill()?; }
+        match &mut self.file {
+            Some(file) => {
+                file.seek(SeekFrom::Start(0)).map_err(spool_error)?;
+                Ok(Box::new(BufReader::new(file)))
+            }
+            None => Ok(Box::new(self.memory.as_slice())),
+        }
     }
 }
 
 struct Input<'a, 'b> {
     spec: &'a CopyStatement,
     batch: &'a mut Batch<'b>,
-    target: engine::CopyTarget,
     context: &'a mut Option<String>,
     name: &'a str,
-    line: usize,
-    count: usize,
+    spool: Spool,
     raw: Vec<u8>,
     quoted: bool,
     escaped: bool,
@@ -46,23 +119,24 @@ struct Input<'a, 'b> {
 }
 
 impl Input<'_, '_> {
-    fn read(&mut self, stream: &mut TcpStream) -> Result<usize, Failure> {
+    fn read(&mut self, stream: &mut TcpStream) -> Response {
         loop {
-            let (tag, body) = protocol::frame(stream)?;
+            let (tag, mut body) = protocol::frame(stream)?;
             self.batch.check_cancel()?;
+            if matches!(tag, b'd' | b'f') && encoding::latin1(&self.batch.settings) {
+                body = encoding::request(tag, body);
+            }
             match tag {
                 b'd' => {
                     for byte in body { self.byte(byte)?; }
                 }
                 b'c' if body.is_empty() => {
                     if !self.raw.is_empty() { self.record()?; }
-                    *self.context = None;
-                    self.batch.acquire()?.copy_finish(&mut self.target)?;
-                    return Ok(self.count);
+                    return Ok(());
                 }
                 b'f' => {
                     if let wire::Frontend::CopyFail(message) = wire::decode(tag, &body)? {
-                        *self.context = Some(format!("COPY {}, line {}", self.name, self.line.saturating_add(1)));
+                        *self.context = Some(format!("COPY {}, line {}", self.name, self.spool.records.saturating_add(1)));
                         return Err(SqlError::new("57014", format!("COPY from stdin failed: {}", message)).into());
                     }
                 }
@@ -104,50 +178,88 @@ impl Input<'_, '_> {
             self.ended = true;
             return Ok(());
         }
-        self.line = self.line.saturating_add(1);
-        let prefix = format!("COPY {}, line {}", self.name, self.line);
-        let text = wire::binary::text(&raw)?;
-        let line = format!("{}: \"{}\"", prefix, text.chars().take(100).collect::<String>());
-        *self.context = Some(line.clone());
-        if self.quoted { return Err(bad("unterminated CSV quoted field").into()); }
-        if self.spec.header && self.line == 1 { return Ok(()); }
-        let columns = &self.target.columns;
-        let values = fields(self.spec, &raw, columns.len())?;
-        if let Some((name, _)) = columns.get(values.len()) {
-            return Err(bad(&format!("missing data for column \"{}\"", name)).into());
-        }
-        let mut row = Vec::new();
-        for ((name, ty), field) in columns.iter().zip(&values) {
-            row.push(match field {
-                None => Value::Null,
-                Some(value) => match types::parse_in(*ty, &value, self.batch.settings.clock()?) {
-                    Ok(v) => v,
-                    Err(error) => {
-                        *self.context = Some(format!("{}, column {}: \"{}\"", prefix, name, value.chars().take(100).collect::<String>()));
-                        return Err(error.into());
-                    }
-                },
-            });
-        }
-        // PostgreSQL reports only the line number during index insertion.
-        match self.batch.acquire()?.copy_row(&mut self.target, row) {
-            Err(e) => {
-                if let Some(i) = self.target.invalid_field {
-                    if let Some((name,_)) = self.target.columns.get(i) {
-                        let value = values.get(i).and_then(|v| v.as_ref()).map_or_else(|| "null input".to_string(),
-                            |s| format!("\"{}\"",s.chars().take(100).collect::<String>()));
-                        *self.context = Some(format!("{}, column {}: {}",prefix,name,value));
-                    }
-                }
-                if e.code == "23505" { *self.context = Some(prefix); }
-                return Err(e.into());
-            }
-            Ok(true) => self.count = self.count.saturating_add(1),
-            Ok(false) => {}
-        }
-        *self.context = None;
+        self.spool.push(&raw)?;
         Ok(())
     }
+}
+
+fn rows(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine::CopyTarget,
+        spool: &mut Spool, context: &mut Option<String>) -> Result<usize, Failure> {
+    let records = spool.records;
+    let mut reader = spool.reader()?;
+    let mut raw = Vec::new();
+    let mut count = 0usize;
+    for line in 1..=records {
+        batch.check_cancel()?;
+        let mut length = [0u8;4];
+        reader.read_exact(&mut length).map_err(spool_error)?;
+        raw.resize(u32::from_le_bytes(length) as usize, 0);
+        reader.read_exact(&mut raw).map_err(spool_error)?;
+        if row(batch, spec, name, target, line, &raw, context)? { count = count.saturating_add(1); }
+    }
+    *context = None;
+    batch.acquire()?.copy_finish(target)?;
+    Ok(count)
+}
+
+/// Parse and write one record. False for the header and for a row that a
+/// trigger dropped.
+fn row(batch: &mut Batch, spec: &CopyStatement, name: &str, target: &mut engine::CopyTarget,
+       number: usize, raw: &[u8], context: &mut Option<String>) -> Result<bool, Failure> {
+    let prefix = format!("COPY {}, line {}", name, number);
+    let text = wire::binary::text(raw)?;
+    let line = format!("{}: \"{}\"", prefix, text.chars().take(100).collect::<String>());
+    *context = Some(line);
+    // An unfinished quoted field runs to the end of the data.
+    if spec.csv && unterminated(spec, raw) { return Err(bad("unterminated CSV quoted field").into()); }
+    if spec.header && number == 1 { return Ok(false); }
+    let columns = &target.columns;
+    let values = fields(spec, raw, columns.len())?;
+    if let Some((name, _)) = columns.get(values.len()) {
+        return Err(bad(&format!("missing data for column \"{}\"", name)).into());
+    }
+    let mut row = Vec::new();
+    for (i, ((name, ty), field)) in columns.iter().zip(&values).enumerate() {
+        row.push(match field {
+            None => Value::Null,
+            Some(value) if target.unparsed(i) => Value::Text(value.to_string()),
+            Some(value) => match types::parse_in(*ty, &value, batch.settings.clock()?) {
+                Ok(v) => v,
+                Err(error) => {
+                    *context = Some(format!("{}, column {}: \"{}\"", prefix, name, value.chars().take(100).collect::<String>()));
+                    return Err(error.into());
+                }
+            },
+        });
+    }
+    // PostgreSQL reports only the line number during index insertion.
+    let written = match batch.acquire()?.copy_row(target, row) {
+        Err(e) => {
+            if let Some(i) = target.invalid_field {
+                if let Some((name,_)) = target.columns.get(i) {
+                    let value = values.get(i).and_then(|v| v.as_ref()).map_or_else(|| "null input".to_string(),
+                        |s| format!("\"{}\"",s.chars().take(100).collect::<String>()));
+                    *context = Some(format!("{}, column {}: {}",prefix,name,value));
+                }
+            }
+            if e.code == "23505" { *context = Some(prefix); }
+            return Err(e.into());
+        }
+        Ok(written) => written,
+    };
+    *context = None;
+    Ok(written)
+}
+
+/// Whether a CSV record ends inside quotes.
+fn unterminated(s: &CopyStatement, raw: &[u8]) -> bool {
+    let (mut quoted,mut escaped) = (false,false);
+    for &b in raw {
+        if escaped { escaped = false; }
+        else if b == s.quote { quoted = !quoted; }
+        else if quoted && b == s.escape { escaped = true; }
+    }
+    quoted
 }
 
 fn bad(message: &str) -> SqlError { SqlError::new("22P04", String::from(message)) }
@@ -244,7 +356,7 @@ fn encode(s: &CopyStatement, out: &mut Vec<u8>, value: &str, force: bool, single
     }
 }
 
-fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &CopyStatement) -> Result<usize, Failure> {
+pub(super) fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &CopyStatement) -> Result<usize, Failure> {
     let result = batch.acquire()?.copy_source(&s.source)?;
     let columns = result.columns.as_deref().unwrap_or_default();
     let mut force = vec![false; columns.len()];
@@ -257,6 +369,7 @@ fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &Copy
         if names.is_empty() { for f in &mut force { *f = true; } }
     }
     wire::put_copy_response(out, false, columns.len());
+    let latin1 = encoding::latin1(&batch.settings);
     let mut line = Vec::new();
     if s.header {
         for (i,c) in columns.iter().enumerate() {
@@ -264,6 +377,7 @@ fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &Copy
             encode(s, &mut line, &c.name, false, columns.len() == 1);
         }
         line.push(b'\n');
+        if latin1 { line = encoding::encode(&line)?; }
         wire::put_copy_data(out, &line);
     }
     for row in &result.rows {
@@ -277,7 +391,11 @@ fn output(stream: &mut TcpStream, out: &mut Vec<u8>, batch: &mut Batch, s: &Copy
             }
         }
         line.push(b'\n');
-        wire::put_copy_data(out, &line);
+        if latin1 {
+            wire::put_copy_data(out, &encoding::encode(&line)?);
+        } else {
+            wire::put_copy_data(out, &line);
+        }
         flush_large(stream, out)?;
     }
     wire::put_empty(out, b'c');

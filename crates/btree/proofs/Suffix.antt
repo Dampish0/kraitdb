@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Suffix {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.btree.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from std.List use append_assoc, ◌++◌
+from std.Path use ap, ap₂, ◌∙◌
+
+pub suffix-physical-returns : needs.suffix-physical-returns-goal
+suffix-physical-returns known =
+    equal_appends known.extend_from_slice-2.ensures.value
+    ∙ ap (λ front. front ++ known.to_be_bytes-2.result) (equal_appends known.extend_from_slice.ensures.value)
+    ∙ append_assoc known.args.key known.to_be_bytes.result known.to_be_bytes-2.result
+    ∙ ap (λ back. known.args.key ++ back)
+        (ap₂ ◌++◌ known.to_be_bytes.ensures.value known.to_be_bytes-2.ensures.value)

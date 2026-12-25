@@ -1,0 +1,28 @@
+-- User aggregates as window functions.
+drop schema if exists w18_aggw cascade;
+create schema w18_aggw;
+set search_path = w18_aggw;
+create function st(int,int) returns int language sql strict as 'select $1*10+$2';
+create aggregate s1(int) (sfunc = st, stype = int);
+create aggregate s2(int) (sfunc = st, stype = int, initcond = '0');
+create function fin(int) returns text language sql as 'select coalesce($1::text, ''-'') || ''!''';
+create aggregate s3(int) (sfunc = st, stype = int, finalfunc = fin);
+create aggregate tc(text) (sfunc = textcat, stype = text, initcond = '');
+create aggregate app(anycompatible) (sfunc = array_append, stype = anycompatiblearray);
+create aggregate av(int) (sfunc = int4_avg_accum, stype = int8[], finalfunc = int8_avg, initcond = '{0,0}', msfunc = int4_avg_accum, minvfunc = int4_avg_accum_inv, mstype = int8[], mfinalfunc = int8_avg, minitcond = '{0,0}');
+create table t (g int, x int);
+insert into t values (1,1),(1,2),(1,3),(1,null),(2,4),(2,5),(3,null);
+select g, x, s1(x) over (order by g, x), s2(x) over (partition by g order by x) from t order by g, x;
+select g, x, s3(x) over (partition by g order by x rows between 1 preceding and 1 following) from t order by g, x;
+select g, x, s3(x) over (order by g, x rows between 1 following and 2 following) from t order by g, x;
+select x, s2(x) over (order by x), s2(x) over (order by x rows between 1 preceding and 1 following), s2(x) filter (where x%2=1) over () from generate_series(1,5) x;
+select x, s1(x) over (partition by x%2 order by x desc), tc(x::text) over (order by x rows between current row and unbounded following exclude current row) from generate_series(1,5) x;
+select x, app(x) over w, av(x) over w from generate_series(1,5) x window w as (order by x rows between 2 preceding and current row) order by x;
+select x, tc(x::text) over (order by x % 3, x range between unbounded preceding and current row) from generate_series(1,7) x order by x % 3, x;
+select sum(x), s2(x), s2(x) * 2 from t;
+select tc(x::text order by x desc), count(*) from t;
+select g, s2(x), rank() over (order by s2(x)), s2(s2(x)) over (order by g) from t group by g order by g;
+select g, s2(x) from t group by rollup (g) order by g;
+select s1(distinct x) over () from t;
+select s1(x order by x) over () from t;
+drop schema w18_aggw cascade;

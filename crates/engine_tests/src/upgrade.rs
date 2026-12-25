@@ -247,3 +247,45 @@ fn upgrade_catalogs() {
         db.close().unwrap();
     }
 }
+
+/// Trigger records from before ENABLE REPLICA and ALWAYS open as ordinary or
+/// disabled ones, and the new states survive a restart.
+#[test]
+fn triggers_of_an_old_catalog() {
+    // t(x int4), no default or primary key.
+    let table = [1,1,0,b't',0,0,1,0,1,0,b'x',23,0,255,255,255,255,0,0,0,0];
+    let dir = format!("{}/upgrade-triggers",std::env::var("TEST_TMPDIR").unwrap());
+    let store = store::Store::open(&dir, store::Options::default()).unwrap();
+    let mut tx = store.begin().unwrap();
+    let t = tx.create_relation().unwrap();
+    tx.insert(t,&[types::Value::Int4(7)]).unwrap();
+    tx.catalog_put(t,&table).unwrap();
+    for (tag,name,body) in [(0xf2u8,"skip","return null"),(0xf3u8,"fail","raise exception 'ran'")] {
+        let function = tx.create_relation().unwrap();
+        let mut routine = vec![0xf1,1];
+        routine.extend_from_slice(format!(
+            "create function {name}() returns trigger language plpgsql as 'begin {}; end'",body.replace('\'',"''")).as_bytes());
+        tx.catalog_put(function,&routine).unwrap();
+        let trigger = tx.create_relation().unwrap();
+        let mut record = vec![tag,2];
+        record.extend_from_slice(&t.to_le_bytes());
+        record.extend_from_slice(&function.to_le_bytes());
+        record.extend_from_slice(format!(
+            "create trigger {name} before insert on t for each row execute function {name}()").as_bytes());
+        tx.catalog_put(trigger,&record).unwrap();
+    }
+    tx.commit().unwrap();
+    store.close().unwrap();
+    let mut db = open_upgraded(&dir);
+    let states = "select string_agg(tgname || tgenabled::text, ',' order by tgname) from pg_trigger";
+    assert!(row(&mut db,states) == "failD,skipO");
+    for s in sql::parse("insert into t values (8)").unwrap() { db.execute(&s).unwrap(); }
+    assert!(row(&mut db,"select count(*) from t") == "1");
+    for s in sql::parse("alter table t enable always trigger skip; alter table t enable replica trigger fail").unwrap() {
+        db.execute(&s).unwrap();
+    }
+    db.close().unwrap();
+    let mut db = open_upgraded(&dir);
+    assert!(row(&mut db,states) == "failR,skipA");
+    db.close().unwrap();
+}

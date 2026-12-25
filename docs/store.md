@@ -58,8 +58,9 @@ immediately on success. A stale savepoint gives 3B001.
 Use the returned relation id as the table OID. Put the definition under
 that key in the same transaction. Delete both on DROP. Keys are independent
 of the registry. Put replaces an existing entry and deleting a missing key
-succeeds. Catalog values have at most 8155 bytes. Heap rows have at most
-8160 encoded bytes (54000). TIDs are `(u32, u16)`. Scan materializes rows
+succeeds. A large value takes [several rows](catalog.md). A table row may
+encode to 1 GB (0x3fffffff bytes, 54000 above it); longer than 8160 bytes it
+takes several tuples (see Long rows). TIDs are `(u32, u16)`. Scan materializes rows
 in TID order so mutations cannot revisit moved rows. Always retain the
 new TID from update. Deleted slots are immediately reusable.
 
@@ -77,6 +78,72 @@ column count. Tags 0, 1 and 2 mean NULL, false and true. Tags 3 through
 7 carry i32, i64, raw f64 bits, u32 length plus UTF-8 bytes, or i128
 mantissa and u32 scale. The decoder rejects unknown tags, truncation,
 invalid UTF-8 and trailing bytes. Float payloads and numeric scale survive.
+A table row is version 2: the writing transaction's id (u32) takes the place
+of the column count.
+
+### Long rows
+
+A row of a user table that encodes to more than 8160 bytes is split inside its
+own heap (`crates/store/src/spill.rs`). There is no second relation and no
+compression. A shorter row is one tuple, as before.
+
+* Head: 3, the row's length (u32), the first part's address (u32 block, u16
+  slot), then the first bytes of the row, at least 5 so that it holds the
+  `xmin`. The head's address is the row's address: indexes, `ctid` and
+  snapshots see no other.
+* Part: 4, the next part's address (0xffffffff, 0xffff in the last), then the
+  following bytes.
+
+The joined bytes are the row as version 2 encodes it. Parts are written last
+to first, then the head, each as an ordinary logged tuple edit, so undo,
+recovery, replication and database copies treat them like any row. An update
+writes new parts, changes the head, then removes the old parts. A chain that
+does not add up to the head's length, or that names a missing or other tuple,
+gives XX001.
+
+A build without long rows opens such a directory and reports the table as
+invalid (XX001) when it reads a head or a part. Directories without long rows
+are unchanged.
+
+No free space map outlives the process. After a restart the heap learns its
+pages' room again as it goes ([storage](storage.md#free-space)).
+
+## VACUUM
+
+Plain `VACUUM` calls `tx.survey_relation`, which reads every page of the heap
+and notes its free room. Then `tx.sweep_index` takes the empty leaves out of
+each index of the table, for later splits to use
+([btree](btree.md#pages-used-again)); `INDEX_CLEANUP off` leaves that out. The
+heap is not written. Each step of a sweep is redo-only, like a split, and stays
+whatever becomes of the transaction.
+
+`VACUUM FULL` calls `tx.rewrite_relation(rel, indexes)` (`vacuum.rs`). In one
+transaction, under the engine's exclusion of other writers, it:
+
+1. gives the table's OID a new, empty physical file (the drop and the create
+   of a relation membership, each an ordinary system heap edit);
+2. writes the rows into it in the order of their addresses, long rows split
+   anew, the bytes of each row unchanged, so `xmin` stays. A page is filled in
+   memory and logged once as a redo-only full image, as a database copy does;
+3. for each index, reads its (key, address) pairs in order, maps each address
+   to the row's new one and builds a new tree into a new file under the
+   index's OID. An entry without a row stops the command with `XX002`.
+
+No record type, page type or file format is new. Before the commit record the
+old files are untouched: a rollback, or recovery after a kill, restores the old
+membership and removes the new files. After it the new files hold everything
+(the images are in the WAL ahead of the commit, and the directory is synced),
+and the old files go, at the latest at the next start. A standby or a restored
+base backup replays the same records as for any create and drop. The snapshot
+image names rows by address, so the commit drops the relation and its indexes
+from it and reads the new files. An older image that a reader still holds is
+kept, as it names no file. The commit counts as a definition change, so
+`VACUUM FULL` waits for the open transactions. Beyond that a transaction with
+an older snapshot cannot write at an old address, and a cursor remembers which
+files its rows came from: both give `40001`.
+
+The new files are written before the old ones go, so the command needs room
+for both, plus the WAL, and memory for one entry per row and per index entry.
 
 System heap 1 stores a tag and u32 key followed by bytes. Tag 0 registers
 a live relation with an empty value. Tag 1 holds opaque engine metadata.
@@ -84,9 +151,11 @@ Both use the same heap, redo and undo as user tables.
 
 Logical WAL payloads have three tag values.
 
-* 0 followed by u32 OID reserves an id, starting at 16384. Force this
-  xid-zero record before creating the file, then sync the base directory.
-  An aborted create consumes an id.
+* 0 followed by u32 OID reserves an id, starting at 16384. Append this
+  xid-zero record before creating the file. An aborted create consumes an
+  id. Nothing waits for the disk here: if the record is lost, so is every
+  later record of the relation. A transaction that created files syncs the
+  base directory once, before it appends Commit.
 * 1 followed by relation u32, block u32, slot u16 and old slot count u16
   records a vacant slot.
 * 2 has the same header followed by the former tuple bytes.
@@ -107,9 +176,10 @@ them. Page LSN checks make repeated recovery safe. Abort ends a completed
 undo chain. A partial rollback leaves the CLR chain for subsequent undo.
 
 Dropping only hides a heap and deletes the registry row until commit.
-Always force a drop commit before discarding frames and unlinking.
-Likewise force the inverse registry change before removing a rolled-back
-create. Startup skips redo for absent files, then checks that every live
+Always force a drop commit before discarding frames and unlinking. A
+rolled-back create needs no such wait, and removals never sync the
+directory: a power loss can bring a file back or lose one that no
+committed row registers. Startup skips redo for absent files, then checks that every live
 registration has a file and removes unregistered files. OIDs never alias
 those old WAL references.
 

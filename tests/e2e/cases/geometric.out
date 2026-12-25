@@ -1,0 +1,676 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+SELECT '(1,2)'::point, ' ( 1.5 , -2 ) '::point, '1e300,4'::point, 'NaN,Infinity'::point;
+--
+columns: point (? 600) | point (? 600) | point (? 600) | point (? 600)
+row: "(1,2)" | "(1.5,-2)" | "(1e+300,4)" | "(NaN,Infinity)"
+tag: SELECT 1
+
+=== #2 (line 3)
+SELECT '[(1,2),(3,4)]'::lseg, '((1,2),(3,4))'::lseg, '1,2,3,4'::lseg;
+--
+columns: lseg (? 601) | lseg (? 601) | lseg (? 601)
+row: [(1,2),(3,4)] | [(1,2),(3,4)] | [(1,2),(3,4)]
+tag: SELECT 1
+
+=== #3 (line 4)
+SELECT '(1,2),(3,4)'::box, '((3,4),(1,2))'::box, '1,4,3,2'::box;
+--
+columns: box (? 603) | box (? 603) | box (? 603)
+row: "(3,4),(1,2)" | "(3,4),(1,2)" | "(3,4),(1,2)"
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT '[(0,0),(1,1),(2,0)]'::path, '((0,0),(1,1),(2,0))'::path, '(0,0),(1,1)'::path, '0,0,1,1'::path;
+--
+columns: path (? 602) | path (? 602) | path (? 602) | path (? 602)
+row: [(0,0),(1,1),(2,0)] | "((0,0),(1,1),(2,0))" | "((0,0),(1,1))" | "((0,0),(1,1))"
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT '((0,0),(4,0),(4,4))'::polygon, '0,0,4,0,4,4'::polygon;
+--
+columns: polygon (? 604) | polygon (? 604)
+row: "((0,0),(4,0),(4,4))" | "((0,0),(4,0),(4,4))"
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT '{1,-1,0}'::line, '[(0,0),(1,1)]'::line, '(0,1),(5,1)'::line, '(2,0),(2,9)'::line;
+--
+columns: line (? 628) | line (? 628) | line (? 628) | line (? 628)
+row: {1,-1,0} | {1,-1,0} | {0,-1,1} | {-1,0,2}
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT '<(1,2),3>'::circle, '((1,2),3)'::circle, '(1,2),3'::circle, '1,2,3'::circle;
+--
+columns: circle (? 718) | circle (? 718) | circle (? 718) | circle (? 718)
+row: <(1,2),3> | <(1,2),3> | <(1,2),3> | <(1,2),3>
+tag: SELECT 1
+
+=== #8 (line 9)
+SELECT '(1,2'::point;
+--
+ERROR 22P02 invalid input syntax for type point: "(1,2" [position 8]
+
+=== #9 (line 10)
+SELECT '(1,2),(3)'::box;
+--
+ERROR 22P02 invalid input syntax for type box: "(1,2),(3)" [position 8]
+
+=== #10 (line 11)
+SELECT '[(1,2),(3,4)]'::polygon;
+--
+ERROR 22P02 invalid input syntax for type polygon: "[(1,2),(3,4)]" [position 8]
+
+=== #11 (line 12)
+SELECT '{0,0,1}'::line;
+--
+ERROR 22P02 invalid line specification: A and B cannot both be zero [position 8]
+
+=== #12 (line 13)
+SELECT '(1,1),(1,1)'::line;
+--
+ERROR 22P02 invalid line specification: must be two distinct points [position 8]
+
+=== #13 (line 14)
+SELECT '<(0,0),-1>'::circle;
+--
+ERROR 22P02 invalid input syntax for type circle: "<(0,0),-1>" [position 8]
+
+=== #14 (line 15)
+SELECT '(1,a)'::point;
+--
+ERROR 22P02 invalid input syntax for type point: "(1,a)" [position 8]
+
+=== #15 (line 16)
+SELECT '1e400,0'::point;
+--
+ERROR 22003 "1e400" is out of range for type double precision [position 8]
+
+=== #16 (line 17)
+SELECT pg_typeof(point '(1,1)'), pg_typeof(box '(1,1),(0,0)');
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206)
+row: point | box
+tag: SELECT 1
+
+=== #17 (line 19)
+SELECT p[0], p[1], p[2] FROM (SELECT point '(3,4)' AS p) x;
+--
+columns: p (float8 701) | p (float8 701) | p (float8 701)
+row: 3 | 4 | NULL
+tag: SELECT 1
+
+=== #18 (line 20)
+SELECT (lseg '1,2,3,4')[0], (box '1,2,3,4')[1], (line '{1,2,3}')[2];
+--
+columns: lseg (? 600) | box (? 600) | line (float8 701)
+row: "(1,2)" | "(1,2)" | 3
+tag: SELECT 1
+
+=== #19 (line 21)
+SELECT point(1,2), point(1.5,2::float8), box(point(0,0),point(2,3)), box(point '(1,1)');
+--
+columns: point (? 600) | point (? 600) | box (? 603) | box (? 603)
+row: "(1,2)" | "(1.5,2)" | "(2,3),(0,0)" | "(1,1),(1,1)"
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT lseg(point '(0,0)', point '(1,1)'), line(point '(0,0)', point '(2,4)');
+--
+columns: lseg (? 601) | line (? 628)
+row: [(0,0),(1,1)] | {2,-1,0}
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT circle(point '(1,1)', 2), circle(box '0,0,2,2'), circle(polygon '((0,0),(2,0),(2,2),(0,2))');
+--
+columns: circle (? 718) | circle (? 718) | circle (? 718)
+row: <(1,1),2> | <(1,1),1.4142135623730951> | <(1,1),1.4142135623730951>
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT polygon(box '0,0,2,2'), polygon(path '((0,0),(1,1),(2,0))'), path(polygon '((0,0),(1,1),(2,0))');
+--
+columns: polygon (? 604) | polygon (? 604) | path (? 602)
+row: "((0,0),(0,2),(2,2),(2,0))" | "((0,0),(1,1),(2,0))" | "((0,0),(1,1),(2,0))"
+tag: SELECT 1
+
+=== #23 (line 25)
+SELECT polygon(4, circle '<(0,0),1>');
+--
+columns: polygon (? 604)
+row: "((-1,0),(-6.123233995736766e-17,1),(1,1.2246467991473532e-16),(1.8369701987210297e-16,-1))"
+tag: SELECT 1
+
+=== #24 (line 26)
+SELECT npoints(polygon(circle '<(0,0),2>'));
+--
+columns: npoints (int4 23)
+row: 12
+tag: SELECT 1
+
+=== #25 (line 27)
+SELECT polygon(path '[(0,0),(1,1)]');
+--
+ERROR 22023 open path cannot be converted to polygon
+
+=== #26 (line 28)
+SELECT polygon(1, circle '<(0,0),1>');
+--
+ERROR 22023 must request at least 2 points
+
+=== #27 (line 29)
+SELECT polygon(circle '<(0,0),0>');
+--
+ERROR 0A000 cannot convert circle with radius zero to polygon
+
+=== #28 (line 30)
+SELECT area(box '0,0,2,3'), area(circle '<(0,0),1>'), area(path '((0,0),(4,0),(4,3))'), area(path '[(0,0),(4,0),(4,3)]');
+--
+columns: area (float8 701) | area (float8 701) | area (float8 701) | area (float8 701)
+row: 6 | 3.141592653589793 | 6 | NULL
+tag: SELECT 1
+
+=== #29 (line 31)
+SELECT center(box '0,0,2,3'), center(circle '<(5,6),1>'), diagonal(box '0,0,2,3'), diameter(circle '<(0,0),3>');
+--
+columns: center (? 600) | center (? 600) | diagonal (? 601) | diameter (float8 701)
+row: "(1,1.5)" | "(5,6)" | [(2,3),(0,0)] | 6
+tag: SELECT 1
+
+=== #30 (line 32)
+SELECT height(box '0,0,2,3'), width(box '0,0,2,3'), radius(circle '<(0,0),3>'), slope(point '(0,0)', point '(2,1)'), slope(point '(1,0)', point '(1,5)');
+--
+columns: height (float8 701) | width (float8 701) | radius (float8 701) | slope (float8 701) | slope (float8 701)
+row: 3 | 2 | 3 | 0.5 | Infinity
+tag: SELECT 1
+
+=== #31 (line 33)
+SELECT npoints(path '((0,0),(1,1))'), npoints(polygon '((0,0),(1,1),(2,2))'), isclosed(path '((0,0),(1,1))'), isopen(path '((0,0),(1,1))');
+--
+columns: npoints (int4 23) | npoints (int4 23) | isclosed (bool 16) | isopen (bool 16)
+row: 2 | 3 | t | f
+tag: SELECT 1
+
+=== #32 (line 34)
+SELECT pclose(path '[(0,0),(1,1)]'), popen(path '((0,0),(1,1))'), length(lseg '0,0,3,4'), length(path '((0,0),(3,4),(3,0))');
+--
+columns: pclose (? 602) | popen (? 602) | length (float8 701) | length (float8 701)
+row: "((0,0),(1,1))" | [(0,0),(1,1)] | 5 | 12
+tag: SELECT 1
+
+=== #33 (line 35)
+SELECT bound_box(box '0,0,1,1', box '2,2,3,3'), point(box '0,0,2,2'), point(circle '<(1,1),1>'), point(lseg '0,0,2,2'), point(polygon '((0,0),(3,0),(3,3))');
+--
+columns: bound_box (? 603) | point (? 600) | point (? 600) | point (? 600) | point (? 600)
+row: "(3,3),(0,0)" | "(1,1)" | "(1,1)" | "(1,1)" | "(2,1)"
+tag: SELECT 1
+
+=== #34 (line 36)
+SELECT ishorizontal(lseg '0,0,1,0'), isvertical(line '{1,0,0}'), ishorizontal(point '(0,1)', point '(5,1)'), isparallel(lseg '0,0,1,1', lseg '1,0,2,1'), isperp(line '{1,0,0}', line '{0,1,0}');
+--
+columns: ishorizontal (bool 16) | isvertical (bool 16) | ishorizontal (bool 16) | isparallel (bool 16) | isperp (bool 16)
+row: t | t | t | t | t
+tag: SELECT 1
+
+=== #35 (line 38)
+SELECT '(1,2)'::point::box, '0,0,2,2'::box::point, '0,0,2,2'::box::lseg, '0,0,2,2'::box::circle, '0,0,2,2'::box::polygon;
+--
+columns: box (? 603) | point (? 600) | lseg (? 601) | circle (? 718) | polygon (? 604)
+row: "(1,2),(1,2)" | "(1,1)" | [(2,2),(0,0)] | <(1,1),1.4142135623730951> | "((0,0),(0,2),(2,2),(2,0))"
+tag: SELECT 1
+
+=== #36 (line 39)
+SELECT '0,0,4,4'::lseg::point, '((0,0),(4,0),(4,4))'::polygon::point, '((0,0),(4,0),(4,4))'::polygon::box, '((0,0),(4,0),(4,4))'::polygon::circle, '((0,0),(4,0),(4,4))'::polygon::path;
+--
+columns: point (? 600) | point (? 600) | box (? 603) | circle (? 718) | path (? 602)
+row: "(2,2)" | "(2.6666666666666665,1.3333333333333333)" | "(4,4),(0,0)" | <(2.6666666666666665,1.3333333333333333),2.616155341054522> | "((0,0),(4,0),(4,4))"
+tag: SELECT 1
+
+=== #37 (line 40)
+SELECT '<(1,1),2>'::circle::box, '<(1,1),2>'::circle::point, '((0,0),(1,1),(1,0))'::path::polygon;
+--
+columns: box (? 603) | point (? 600) | polygon (? 604)
+row: "(2.414213562373095,2.414213562373095),(-0.4142135623730949,-0.4142135623730949)" | "(1,1)" | "((0,0),(1,1),(1,0))"
+tag: SELECT 1
+
+=== #38 (line 41)
+SELECT '(1,2)'::point::lseg;
+--
+ERROR 42846 cannot cast type point to lseg [position 22]
+
+=== #39 (line 43)
+SELECT point '(1,2)' + point '(3,4)', point '(1,2)' - point '(3,4)', point '(1,2)' * point '(3,4)', point '(1,2)' / point '(3,4)';
+--
+columns: ?column? (? 600) | ?column? (? 600) | ?column? (? 600) | ?column? (? 600)
+row: "(4,6)" | "(-2,-2)" | "(-5,10)" | "(0.44,0.08)"
+tag: SELECT 1
+
+=== #40 (line 44)
+SELECT point '(1,2)' / point '(0,0)';
+--
+ERROR 22012 division by zero
+
+=== #41 (line 45)
+SELECT point '(1e308,0)' * point '(10,0)';
+--
+ERROR 22003 value out of range: overflow
+
+=== #42 (line 46)
+SELECT point '(1,2)' <-> point '(4,6)', point '(1,2)' ~= point '(1.0000001,2)', point '(1,2)' << point '(2,0)', point '(1,2)' >> point '(2,0)';
+--
+columns: ?column? (float8 701) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: 5 | t | t | f
+tag: SELECT 1
+
+=== #43 (line 47)
+SELECT point '(1,2)' <<| point '(0,3)', point '(1,2)' |>> point '(0,3)', point '(1,2)' <^ point '(0,3)', point '(1,2)' >^ point '(0,3)';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | f
+tag: SELECT 1
+
+=== #44 (line 48)
+SELECT point '(1,2)' ?- point '(5,2)', point '(1,2)' ?| point '(1,9)', point '(1,2)' <> point '(1,2)';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f
+tag: SELECT 1
+
+=== #45 (line 49)
+SELECT point '(1,2)' = point '(1,2)';
+--
+ERROR 42883 operator does not exist: point = point [position 22]
+
+=== #46 (line 50)
+SELECT box '0,0,2,2' + point '(1,1)', box '0,0,2,2' - point '(1,1)', box '0,0,2,2' * point '(0,1)', box '0,0,2,2' / point '(2,0)';
+--
+columns: ?column? (? 603) | ?column? (? 603) | ?column? (? 603) | ?column? (? 603)
+row: "(3,3),(1,1)" | "(1,1),(-1,-1)" | "(0,2),(-2,0)" | "(1,1),(0,0)"
+tag: SELECT 1
+
+=== #47 (line 51)
+SELECT path '[(0,0),(1,1)]' + point '(1,1)', path '((0,0),(1,1))' - point '(1,1)', path '[(0,0),(1,1)]' * point '(2,0)', path '[(0,0),(1,1)]' / point '(0,2)';
+--
+columns: ?column? (? 602) | ?column? (? 602) | ?column? (? 602) | ?column? (? 602)
+row: [(1,1),(2,2)] | "((-1,-1),(0,0))" | [(0,0),(2,2)] | [(0,0),(0.5,-0.5)]
+tag: SELECT 1
+
+=== #48 (line 52)
+SELECT path '[(0,0),(1,1)]' + path '[(2,2),(3,3)]', path '((0,0),(1,1))' + path '[(2,2),(3,3)]';
+--
+columns: ?column? (? 602) | ?column? (? 602)
+row: [(0,0),(1,1),(2,2),(3,3)] | NULL
+tag: SELECT 1
+
+=== #49 (line 53)
+SELECT circle '<(1,1),1>' + point '(1,1)', circle '<(1,1),1>' - point '(1,1)', circle '<(1,1),1>' * point '(3,4)', circle '<(1,1),2>' / point '(3,4)';
+--
+columns: ?column? (? 718) | ?column? (? 718) | ?column? (? 718) | ?column? (? 718)
+row: <(2,2),1> | <(0,0),1> | <(-1,7),5> | <(0.28,-0.04),0.4>
+tag: SELECT 1
+
+=== #50 (line 55)
+SELECT point '(0,0)' <-> lseg '1,1,1,-1', point '(0,0)' <-> box '1,1,2,2', point '(0,0)' <-> path '[(1,1),(1,-1)]', point '(0,0)' <-> line '{1,0,-3}', point '(0,0)' <-> circle '<(5,0),1>', point '(0,0)' <-> polygon '((1,1),(2,1),(2,2))';
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701)
+row: 1 | 1.4142135623730951 | 1 | 3 | 4 | 1.4142135623730951
+tag: SELECT 1
+
+=== #51 (line 56)
+SELECT lseg '1,1,1,-1' <-> point '(0,0)', box '1,1,2,2' <-> point '(0,0)', path '[(1,1),(1,-1)]' <-> point '(0,0)', line '{1,0,-3}' <-> point '(0,0)', circle '<(5,0),1>' <-> point '(0,0)', polygon '((1,1),(2,1),(2,2))' <-> point '(0,0)';
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701)
+row: 1 | 1.4142135623730951 | 1 | 3 | 4 | 1.4142135623730951
+tag: SELECT 1
+
+=== #52 (line 57)
+SELECT lseg '0,0,1,0' <-> lseg '0,2,1,2', lseg '0,0,1,0' <-> box '3,3,4,4', box '3,3,4,4' <-> lseg '0,0,1,0', lseg '0,0,1,0' <-> line '{0,1,-5}', line '{0,1,-5}' <-> lseg '0,0,1,0';
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701)
+row: 2 | 3.6055512754639896 | 3.6055512754639896 | 5 | 5
+tag: SELECT 1
+
+=== #53 (line 58)
+SELECT line '{0,1,-5}' <-> line '{0,1,0}', line '{1,0,0}' <-> line '{0,1,0}', box '0,0,2,2' <-> box '4,0,6,2', path '[(0,0),(1,0)]' <-> path '[(0,3),(1,3)]';
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701)
+row: 5 | 0 | 4 | 3
+tag: SELECT 1
+
+=== #54 (line 59)
+SELECT circle '<(0,0),1>' <-> circle '<(5,0),1>', circle '<(0,0),9>' <-> circle '<(5,0),1>', circle '<(9,0),1>' <-> polygon '((0,0),(2,0),(2,2))', polygon '((0,0),(2,0),(2,2))' <-> circle '<(9,0),1>';
+--
+columns: ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701) | ?column? (float8 701)
+row: 3 | 0 | 6 | 6
+tag: SELECT 1
+
+=== #55 (line 60)
+SELECT polygon '((0,0),(2,0),(2,2))' <-> polygon '((5,0),(7,0),(7,2))', polygon '((0,0),(4,0),(4,4))' <-> polygon '((1,0),(2,0),(2,1))';
+--
+columns: ?column? (float8 701) | ?column? (float8 701)
+row: 3 | 0
+tag: SELECT 1
+
+=== #56 (line 62)
+SELECT point '(0,0)' ## lseg '1,1,1,-1', point '(0,0)' ## box '1,1,2,2', point '(0,0)' ## line '{1,1,-2}';
+--
+columns: ?column? (? 600) | ?column? (? 600) | ?column? (? 600)
+row: "(1,0)" | "(1,1)" | "(1,1)"
+tag: SELECT 1
+
+=== #57 (line 63)
+SELECT lseg '0,0,1,0' ## lseg '2,2,3,5', lseg '0,0,1,0' ## lseg '0,1,1,1', lseg '0,0,1,0' ## box '3,3,4,4', line '{0,1,-5}' ## lseg '0,0,1,2';
+--
+columns: ?column? (? 600) | ?column? (? 600) | ?column? (? 600) | ?column? (? 600)
+row: "(2,2)" | NULL | "(3,3)" | "(1,2)"
+tag: SELECT 1
+
+=== #58 (line 64)
+SELECT lseg '0,0,2,2' # lseg '0,2,2,0', lseg '0,0,1,1' # lseg '2,0,3,1', line '{1,-1,0}' # line '{1,1,-2}', line '{1,-1,0}' # line '{1,-1,1}';
+--
+columns: ?column? (? 600) | ?column? (? 600) | ?column? (? 600) | ?column? (? 600)
+row: "(1,1)" | NULL | "(1,1)" | NULL
+tag: SELECT 1
+
+=== #59 (line 65)
+SELECT box '0,0,2,2' # box '1,1,3,3', box '0,0,1,1' # box '2,2,3,3';
+--
+columns: ?column? (? 603) | ?column? (? 603)
+row: "(2,2),(1,1)" | NULL
+tag: SELECT 1
+
+=== #60 (line 66)
+SELECT # path '((0,0),(1,1),(2,2))', # polygon '((0,0),(1,1))', @-@ path '[(0,0),(3,4)]', @-@ lseg '0,0,3,4';
+--
+columns: ?column? (int4 23) | ?column? (int4 23) | ?column? (float8 701) | ?column? (float8 701)
+row: 3 | 2 | 5 | 5
+tag: SELECT 1
+
+=== #61 (line 67)
+SELECT @@ box '0,0,2,2', @@ lseg '0,0,2,2', @@ circle '<(1,2),3>', @@ polygon '((0,0),(3,0),(3,3))';
+--
+columns: ?column? (? 600) | ?column? (? 600) | ?column? (? 600) | ?column? (? 600)
+row: "(1,1)" | "(1,1)" | "(1,2)" | "(2,1)"
+tag: SELECT 1
+
+=== #62 (line 69)
+SELECT a && b, a << b, a >> b, a &< b, a &> b, a <<| b, a |>> b, a &<| b, a |&> b, a <@ b, a @> b, a ~= b FROM (VALUES (box '0,0,2,2', box '1,1,3,3'), (box '0,0,1,1', box '2,2,3,3'), (box '1,1,2,2', box '0,0,3,3'), (box '2,2,3,3', box '0,0,1,1')) v(a,b);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | f | t | f | f | f | t | f | f | f | f
+row: f | t | f | t | f | t | f | t | f | f | f | f
+row: t | f | f | t | t | f | f | t | t | t | f | f
+row: f | f | t | f | t | f | t | f | t | f | f | f
+tag: SELECT 4
+
+=== #63 (line 70)
+SELECT a <^ b, a >^ b, a ?# b, a = b, a < b, a <= b, a > b, a >= b FROM (VALUES (box '0,0,1,1', box '0,1,1,2'), (box '0,0,3,3', box '1,1,2,2')) v(a,b);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | t | f | t | f | t
+row: f | f | t | f | f | f | t | t
+tag: SELECT 2
+
+=== #64 (line 71)
+SELECT a && b, a << b, a >> b, a &< b, a &> b, a <<| b, a |>> b, a &<| b, a |&> b, a <@ b, a @> b, a ~= b FROM (VALUES (polygon '((0,0),(4,0),(4,4),(0,4))', polygon '((1,1),(2,1),(2,2))'), (polygon '((0,0),(4,0),(2,4))', polygon '((5,5),(6,5),(6,6))'), (polygon '((0,0),(4,0),(4,4),(0,4))', polygon '((4,4),(0,4),(0,0),(4,0))'), (polygon '((0,0),(2,0),(2,2))', polygon '((1,0),(3,0),(3,2))'), (polygon '((0,0),(10,0),(10,10),(5,5),(0,10))', polygon '((1,9),(9,9),(5,1))')) v(a,b);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | f | f | f | f | f | f | f | f | t | f
+row: f | t | f | t | f | t | f | t | f | f | f | f
+row: t | f | f | t | t | f | f | t | t | t | t | t
+row: t | f | f | t | f | f | f | t | t | f | f | f
+row: t | f | f | f | f | f | f | f | f | f | f | f
+tag: SELECT 5
+
+=== #65 (line 72)
+SELECT a && b, a << b, a >> b, a &< b, a &> b, a <<| b, a |>> b, a &<| b, a |&> b, a <@ b, a @> b, a ~= b, a = b, a <> b, a < b, a > b FROM (VALUES (circle '<(0,0),2>', circle '<(1,0),1>'), (circle '<(0,0),1>', circle '<(5,5),1>'), (circle '<(0,0),1>', circle '<(2,0),1>')) v(a,b);
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | f | t | f | f | f | f | f | f | t | f | f | t | f | t
+row: f | t | f | t | f | t | f | t | f | f | f | f | t | f | f | f
+row: t | f | f | t | f | f | f | t | t | f | f | f | t | f | f | f
+tag: SELECT 3
+
+=== #66 (line 73)
+SELECT point '(1,1)' <@ box '0,0,2,2', point '(1,1)' <@ path '((0,0),(2,0),(2,2),(0,2))', point '(1,1)' <@ path '[(0,0),(2,2)]', point '(1,0)' <@ path '[(0,0),(2,2)]', point '(1,1)' <@ polygon '((0,0),(2,0),(2,2),(0,2))', point '(1,1)' <@ circle '<(0,0),1>', point '(1,1)' <@ line '{1,-1,0}', point '(1,1)' <@ lseg '0,0,2,2';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | f | t | f | t | t
+tag: SELECT 1
+
+=== #67 (line 74)
+SELECT box '0,0,2,2' @> point '(2,2)', path '((0,0),(2,0),(2,2))' @> point '(1,0.5)', polygon '((0,0),(2,0),(2,2))' @> point '(3,3)', circle '<(0,0),1>' @> point '(1,0)';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f | t
+tag: SELECT 1
+
+=== #68 (line 75)
+SELECT lseg '0,0,1,1' <@ box '0,0,2,2', lseg '0,0,1,1' <@ line '{1,-1,0}', lseg '0,0,1,1' ?# box '0,0,2,2', lseg '0,0,1,1' ?# line '{1,1,-1}', lseg '0,0,1,1' ?# lseg '0,1,1,0', line '{1,-1,0}' ?# box '0,0,2,2', line '{1,-1,0}' ?# line '{1,-1,1}', path '[(0,0),(2,2)]' ?# path '[(0,2),(2,0)]';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t | t | t | f | t
+tag: SELECT 1
+
+=== #69 (line 76)
+SELECT lseg '0,0,1,1' = lseg '0,0,1,1', lseg '0,0,1,1' <> lseg '0,0,1,2', lseg '0,0,1,1' < lseg '0,0,3,3', lseg '0,0,1,1' >= lseg '0,0,3,3', path '[(0,0),(1,1)]' < path '[(0,0),(1,1),(2,2)]', path '[(0,0),(1,1)]' = path '((5,5),(6,6))', line '{1,-1,0}' = line '{2,-2,0}';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | f | t | t | t
+tag: SELECT 1
+
+=== #70 (line 77)
+SELECT ?- lseg '0,0,1,0', ?| lseg '0,0,1,0', ?- line '{0,1,0}', ?| line '{0,1,0}';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | f
+tag: SELECT 1
+
+=== #71 (line 78)
+SELECT lseg '0,0,1,0' ?-| lseg '0,0,0,1', lseg '0,0,1,0' ?|| lseg '0,1,1,1', line '{1,0,0}' ?-| line '{0,1,0}', line '{1,-1,0}' ?|| line '{1,-1,5}';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t
+tag: SELECT 1
+
+=== #72 (line 80)
+SELECT point '(1,1)' + NULL::point, area(NULL::box), NULL::point <-> point '(0,0)';
+--
+columns: ?column? (? 600) | area (float8 701) | ?column? (float8 701)
+row: NULL | NULL | NULL
+tag: SELECT 1
+
+=== #73 (line 81)
+CREATE TABLE geo (id int PRIMARY KEY, p point, s lseg, pa path, b box, pg polygon, l line, c circle);
+--
+tag: CREATE TABLE
+
+=== #74 (line 82)
+INSERT INTO geo VALUES (1, '(1,2)', '[(0,0),(1,1)]', '((0,0),(1,0),(1,1))', '(1,1),(0,0)', '((0,0),(1,0),(1,1))', '{1,2,3}', '<(0,0),1>');
+--
+tag: INSERT 0 1
+
+=== #75 (line 83)
+INSERT INTO geo VALUES (2, point(3,4), NULL, NULL, NULL, NULL, NULL, NULL);
+--
+tag: INSERT 0 1
+
+=== #76 (line 84)
+INSERT INTO geo(id, b) VALUES (3, point '(5,5)');
+--
+tag: INSERT 0 1
+
+=== #77 (line 85)
+INSERT INTO geo(id, p) VALUES (4, circle(point '(0,0)', 1));
+--
+ERROR 42804 column "p" is of type point but expression is of type circle [position 35]
+
+=== #78 (line 86)
+SELECT * FROM geo ORDER BY id;
+--
+columns: id (int4 23) | p (? 600) | s (? 601) | pa (? 602) | b (? 603) | pg (? 604) | l (? 628) | c (? 718)
+row: 1 | "(1,2)" | [(0,0),(1,1)] | "((0,0),(1,0),(1,1))" | "(1,1),(0,0)" | "((0,0),(1,0),(1,1))" | {1,2,3} | <(0,0),1>
+row: 2 | "(3,4)" | NULL | NULL | NULL | NULL | NULL | NULL
+row: 3 | NULL | NULL | NULL | "(5,5),(5,5)" | NULL | NULL | NULL
+tag: SELECT 3
+
+=== #79 (line 87)
+UPDATE geo SET p = p + point '(1,1)' WHERE p[0] > 0;
+--
+tag: UPDATE 2
+
+=== #80 (line 88)
+SELECT id, p FROM geo WHERE p <@ box '0,0,3,3' ORDER BY id;
+--
+columns: id (int4 23) | p (? 600)
+row: 1 | "(2,3)"
+tag: SELECT 1
+
+=== #81 (line 89)
+SELECT id FROM geo ORDER BY p <-> point '(0,0)', id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #82 (line 90)
+SELECT ARRAY[point '(1,2)', point '(3,4)'], ARRAY[box '0,0,1,1', box '2,2,3,3'], ARRAY[circle '<(0,0),1>', NULL];
+--
+columns: array (? 1017) | array (? 1020) | array (? 719)
+row: "{\"(1,2)\",\"(3,4)\"}" | {(1,1),(0,0);(3,3),(2,2)} | "{\"<(0,0),1>\",NULL}"
+tag: SELECT 1
+
+=== #83 (line 91)
+SELECT '{"(1,2)","(3,4)"}'::point[], '{(1,1),(0,0);(3,3),(2,2)}'::box[], ARRAY[lseg '0,0,1,1'], ARRAY[line '{1,2,3}'], ARRAY[polygon '((0,0),(1,1))'];
+--
+columns: point (? 1017) | box (? 1020) | array (? 1018) | array (? 629) | array (? 1027)
+row: "{\"(1,2)\",\"(3,4)\"}" | {(1,1),(0,0);(3,3),(2,2)} | "{\"[(0,0),(1,1)]\"}" | "{\"{1,2,3}\"}" | "{\"((0,0),(1,1))\"}"
+tag: SELECT 1
+
+=== #84 (line 92)
+SELECT (ARRAY[box '0,0,1,1', box '2,2,3,3'])[2], unnest(ARRAY[point '(1,2)']);
+--
+columns: array (? 603) | unnest (? 600)
+row: "(3,3),(2,2)" | "(1,2)"
+tag: SELECT 1
+
+=== #85 (line 93)
+INSERT INTO geo (id, p) VALUES (9, '(7,7)');
+--
+tag: INSERT 0 1
+
+=== #86 (line 94)
+SELECT p FROM geo WHERE id = 9;
+--
+columns: p (? 600)
+row: "(7,7)"
+tag: SELECT 1
+
+=== #87 (line 96)
+SELECT p FROM geo ORDER BY p;
+--
+ERROR 42883 could not identify an ordering operator for type point [position 28]
+
+=== #88 (line 97)
+SELECT DISTINCT p FROM geo;
+--
+ERROR 42883 could not identify an equality operator for type point [position 17]
+
+=== #89 (line 98)
+SELECT p, count(*) FROM geo GROUP BY p;
+--
+ERROR 42883 could not identify an equality operator for type point [position 38]
+
+=== #90 (line 99)
+SELECT b FROM geo GROUP BY b;
+--
+ERROR 42883 could not identify an equality operator for type box [position 28]
+
+=== #91 (line 100)
+SELECT p FROM geo UNION SELECT p FROM geo;
+--
+ERROR 42883 could not identify an equality operator for type point [position 8]
+
+=== #92 (line 101)
+CREATE TABLE geo_u (p point UNIQUE);
+--
+ERROR 42704 data type point has no default operator class for access method "btree"
+
+=== #93 (line 102)
+CREATE TABLE geo_k (p polygon PRIMARY KEY);
+--
+ERROR 42704 data type polygon has no default operator class for access method "btree"
+
+=== #94 (line 103)
+CREATE INDEX ON geo (p);
+--
+ERROR 42704 data type point has no default operator class for access method "btree"
+
+=== #95 (line 104)
+CREATE INDEX ON geo (pg);
+--
+ERROR 42704 data type polygon has no default operator class for access method "btree"
+
+=== #96 (line 105)
+SELECT count(DISTINCT p) FROM geo;
+--
+ERROR 42883 could not identify an equality operator for type point [position 23]
+
+=== #97 (line 106)
+SELECT max(p) FROM geo;
+--
+ERROR 42883 function max(point) does not exist [position 8]
+
+=== #98 (line 108)
+SELECT oid, typname, typlen, typarray FROM pg_type WHERE typname IN ('point','lseg','path','box','polygon','line','circle') ORDER BY oid;
+--
+columns: oid (oid 26) | typname (name 19) | typlen (int2 21) | typarray (oid 26)
+row: 600 | point | 16 | 1017
+row: 601 | lseg | 32 | 1018
+row: 602 | path | -1 | 1019
+row: 603 | box | 32 | 1020
+row: 604 | polygon | -1 | 1027
+row: 628 | line | 24 | 629
+row: 718 | circle | 24 | 719
+tag: SELECT 7
+
+=== #99 (line 109)
+SELECT oid, typname, typdelim FROM pg_type WHERE typname IN ('_point','_box') ORDER BY oid;
+--
+columns: oid (oid 26) | typname (name 19) | typdelim (char 18)
+row: 1017 | _point | ,
+row: 1020 | _box | ;
+tag: SELECT 2
+
+=== #100 (line 110)
+SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_name = 'geo' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | udt_name (name 19)
+row: id | integer | int4
+row: p | point | point
+row: s | lseg | lseg
+row: pa | path | path
+row: b | box | box
+row: pg | polygon | polygon
+row: l | line | line
+row: c | circle | circle
+tag: SELECT 8
+
+=== #101 (line 111)
+SELECT format_type(600, NULL), format_type(1020, NULL);
+--
+columns: format_type (text 25) | format_type (text 25)
+row: point | box[]
+tag: SELECT 1
+
+=== #102 (line 112)
+DROP TABLE geo;
+--
+tag: DROP TABLE

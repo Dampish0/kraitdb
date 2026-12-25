@@ -39,3 +39,11 @@ and `\conninfo` with the reference, then restores `pg_dump -d` of one
 database and a full `pg_dumpall` into PostgreSQL and a second rattleDB. It
 needs two disposable rattleDB servers on `RATTLEDB_PORT` and
 `RATTLEDB_RESTORE_PORT` and the reference container in `RATTLEDB_REF_NAME`.
+
+`two_phase.py` runs [two-phase commit](../../docs/mvcc.md#two-phase-commit)
+with prepared transactions enabled, across restarts, SIGKILL, a standby and
+its promotion. It starts its own servers, on two ports from `RATTLEDB_PORT`,
+from `RATTLEDB_BIN` or the tree's build.
+
+`limits.py` (the connection limit) and `autovacuum.py` (ANALYZE beside writers
+and automatic ANALYZE) start their own servers from `RATTLEDB_BIN`.

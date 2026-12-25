@@ -1,0 +1,316 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create schema nj;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+set search_path = nj;
+--
+tag: SET
+
+=== #3 (line 4)
+create table a(id int primary key, x int);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+create table b(id int primary key, a_id int, y text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+create table c(id int primary key, b_id int, z text);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+insert into a values (1,10),(2,20),(3,30);
+--
+tag: INSERT 0 3
+
+=== #7 (line 8)
+insert into b values (1,1,'b1'),(2,2,'b2'),(4,9,'b4');
+--
+tag: INSERT 0 3
+
+=== #8 (line 9)
+insert into c values (1,1,'c1'),(2,4,'c2'),(3,null,'c3');
+--
+tag: INSERT 0 3
+
+=== #9 (line 10)
+select * from (a join b on a.id = b.a_id) join c on c.b_id = b.id order by 1;
+--
+columns: id (int4 23) | x (int4 23) | id (int4 23) | a_id (int4 23) | y (text 25) | id (int4 23) | b_id (int4 23) | z (text 25)
+row: 1 | 10 | 1 | 1 | b1 | 1 | 1 | c1
+tag: SELECT 1
+
+=== #10 (line 11)
+select * from (a join b on a.id = b.a_id);
+--
+columns: id (int4 23) | x (int4 23) | id (int4 23) | a_id (int4 23) | y (text 25)
+row: 1 | 10 | 1 | 1 | b1
+row: 2 | 20 | 2 | 2 | b2
+tag: SELECT 2
+
+=== #11 (line 12)
+select * from ((a join b on a.id = b.a_id)) order by 1;
+--
+columns: id (int4 23) | x (int4 23) | id (int4 23) | a_id (int4 23) | y (text 25)
+row: 1 | 10 | 1 | 1 | b1
+row: 2 | 20 | 2 | 2 | b2
+tag: SELECT 2
+
+=== #12 (line 13)
+select * from (((a left join b on a.id = b.a_id)) left join c on c.b_id = b.id) order by 1;
+--
+columns: id (int4 23) | x (int4 23) | id (int4 23) | a_id (int4 23) | y (text 25) | id (int4 23) | b_id (int4 23) | z (text 25)
+row: 1 | 10 | 1 | 1 | b1 | 1 | 1 | c1
+row: 2 | 20 | 2 | 2 | b2 | NULL | NULL | NULL
+row: 3 | 30 | NULL | NULL | NULL | NULL | NULL | NULL
+tag: SELECT 3
+
+=== #13 (line 14)
+select a.id, b.y, c.z from a left join (b join c on c.b_id = b.id) on b.a_id = a.id order by 1;
+--
+columns: id (int4 23) | y (text 25) | z (text 25)
+row: 1 | b1 | c1
+row: 2 | NULL | NULL
+row: 3 | NULL | NULL
+tag: SELECT 3
+
+=== #14 (line 15)
+select a.id, b.y, c.z from a left join (b left join c on c.b_id = b.id) on b.a_id = a.id order by 1;
+--
+columns: id (int4 23) | y (text 25) | z (text 25)
+row: 1 | b1 | c1
+row: 2 | b2 | NULL
+row: 3 | NULL | NULL
+tag: SELECT 3
+
+=== #15 (line 16)
+select a.id, b.y, c.z from a left join b join c on c.b_id = b.id on b.a_id = a.id order by 1;
+--
+columns: id (int4 23) | y (text 25) | z (text 25)
+row: 1 | b1 | c1
+row: 2 | NULL | NULL
+row: 3 | NULL | NULL
+tag: SELECT 3
+
+=== #16 (line 17)
+select a.id, b.y, c.z from a right join (b full join c on c.b_id = b.id) on b.a_id = a.id order by 1,2,3;
+--
+columns: id (int4 23) | y (text 25) | z (text 25)
+row: 1 | b1 | c1
+row: 2 | b2 | NULL
+row: NULL | b4 | c2
+row: NULL | NULL | c3
+tag: SELECT 4
+
+=== #17 (line 18)
+select * from a join (b join c using (id)) using (id) order by 1;
+--
+columns: id (int4 23) | x (int4 23) | a_id (int4 23) | y (text 25) | b_id (int4 23) | z (text 25)
+row: 1 | 10 | 1 | b1 | 1 | c1
+row: 2 | 20 | 2 | b2 | 4 | c2
+tag: SELECT 2
+
+=== #18 (line 19)
+select * from a natural join (b natural join c) order by 1;
+--
+columns: id (int4 23) | x (int4 23) | a_id (int4 23) | y (text 25) | b_id (int4 23) | z (text 25)
+row: 1 | 10 | 1 | b1 | 1 | c1
+row: 2 | 20 | 2 | b2 | 4 | c2
+tag: SELECT 2
+
+=== #19 (line 20)
+select a::text, b::text, c::text from a left join (b join c on c.b_id = b.id) on b.a_id = a.id order by a.id;
+--
+columns: a (text 25) | b (text 25) | c (text 25)
+row: "(1,10)" | "(1,1,b1)" | "(1,1,c1)"
+row: "(2,20)" | NULL | NULL
+row: "(3,30)" | NULL | NULL
+tag: SELECT 3
+
+=== #20 (line 21)
+select j.y, j.z from (b join c on c.b_id = b.id) as j order by 1;
+--
+columns: y (text 25) | z (text 25)
+row: b1 | c1
+row: b4 | c2
+tag: SELECT 2
+
+=== #21 (line 22)
+select * from (b join c on c.b_id = b.id) as j(p, q, r) order by 1;
+--
+columns: p (int4 23) | q (int4 23) | r (text 25) | id (int4 23) | b_id (int4 23) | z (text 25)
+row: 1 | 1 | b1 | 1 | 1 | c1
+row: 4 | 9 | b4 | 2 | 4 | c2
+tag: SELECT 2
+
+=== #22 (line 23)
+select * from (a);
+--
+ERROR 42601 syntax error at or near ")" [position 17]
+
+=== #23 (line 24)
+select * from (a) x;
+--
+ERROR 42601 syntax error at or near ")" [position 17]
+
+=== #24 (line 25)
+select * from ((select 1 as n)) q;
+--
+columns: n (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #25 (line 26)
+select * from ((select 1 as n) union (select 2)) q order by 1;
+--
+columns: n (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #26 (line 27)
+select * from ((select 1 as n) q join (select 1 as n) r using (n));
+--
+columns: n (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #27 (line 28)
+select * from ((select 1 as n union select 2) q cross join a) order by 1,2;
+--
+columns: n (int4 23) | id (int4 23) | x (int4 23)
+row: 1 | 1 | 10
+row: 1 | 2 | 20
+row: 1 | 3 | 30
+row: 2 | 1 | 10
+row: 2 | 2 | 20
+row: 2 | 3 | 30
+tag: SELECT 6
+
+=== #28 (line 29)
+select * from a, (b join c on c.b_id = b.id) where a.id = b.a_id;
+--
+columns: id (int4 23) | x (int4 23) | id (int4 23) | a_id (int4 23) | y (text 25) | id (int4 23) | b_id (int4 23) | z (text 25)
+row: 1 | 10 | 1 | 1 | b1 | 1 | 1 | c1
+tag: SELECT 1
+
+=== #29 (line 30)
+select * from a, (b join c on c.b_id = a.id);
+--
+ERROR 42P01 invalid reference to FROM-clause entry for table "a" [position 40]
+
+=== #30 (line 31)
+select a.id, (select count(*) from (b join c on c.b_id = b.id and b.a_id = a.id)) from a order by 1;
+--
+columns: id (int4 23) | count (int8 20)
+row: 1 | 1
+row: 2 | 0
+row: 3 | 0
+tag: SELECT 3
+
+=== #31 (line 32)
+select a.id, s.n from a left join (b join lateral (select b.y || 'x' as n) s on true) on b.a_id = a.id order by 1;
+--
+columns: id (int4 23) | n (text 25)
+row: 1 | b1x
+row: 2 | b2x
+row: 3 | NULL
+tag: SELECT 3
+
+=== #32 (line 33)
+select a.id from a join (b join a on true) on true;
+--
+ERROR 42712 table name "a" specified more than once
+
+=== #33 (line 34)
+select t.id from a t join (b join a on b.a_id = a.id) on a.id = t.id order by 1;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #34 (line 35)
+create view v1 as select a.id, b.y, c.z from a left join (b join c on c.b_id = b.id) on b.a_id = a.id;
+--
+tag: CREATE VIEW
+
+=== #35 (line 36)
+select * from v1 order by 1;
+--
+columns: id (int4 23) | y (text 25) | z (text 25)
+row: 1 | b1 | c1
+row: 2 | NULL | NULL
+row: 3 | NULL | NULL
+tag: SELECT 3
+
+=== #36 (line 37)
+alter table b rename to bb;
+--
+tag: ALTER TABLE
+
+=== #37 (line 38)
+select * from v1 order by 1;
+--
+columns: id (int4 23) | y (text 25) | z (text 25)
+row: 1 | b1 | c1
+row: 2 | NULL | NULL
+row: 3 | NULL | NULL
+tag: SELECT 3
+
+=== #38 (line 39)
+drop table c;
+--
+ERROR 2BP01 cannot drop table c because other objects depend on it
+
+=== #39 (line 40)
+update a set x = b.a_id from (bb b join c on c.b_id = b.id) where b.a_id = a.id;
+--
+tag: UPDATE 1
+
+=== #40 (line 41)
+select * from a order by 1;
+--
+columns: id (int4 23) | x (int4 23)
+row: 1 | 1
+row: 2 | 20
+row: 3 | 30
+tag: SELECT 3
+
+=== #41 (line 42)
+delete from a using (bb b join c on c.b_id = b.id) where b.a_id = a.id;
+--
+tag: DELETE 1
+
+=== #42 (line 43)
+select count(*) from a;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #43 (line 44)
+with recursive r(n) as (select 1 union all select r.n+1 from (r join a on true) where r.n < 3) select count(*) > 0 from r;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #44 (line 45)
+select 1 from (a join bb on true) (x);
+--
+ERROR 42601 syntax error at or near "(" [position 35]
+
+=== #45 (line 46)
+drop schema nj cascade;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA

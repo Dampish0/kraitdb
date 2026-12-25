@@ -24,6 +24,13 @@ pub(super) struct Published {
     /// Generation of this database's own definitions. A private writer
     /// that started on an older one gets 40001 at commit.
     pub(super) version: u64,
+    /// The last version that changed more than a transaction's own new
+    /// objects. A private writer goes on beside later ones.
+    pub(super) breaks: u64,
+    /// The last version in which a private transaction changed definitions
+    /// that others had: kept snapshots must not write after it, while
+    /// transactions that rebind at each statement can go on and commit.
+    pub(super) revised: u64,
     /// Generation of the cluster-wide rows (roles, memberships, databases)
     /// in `schema`. Sessions rebind when it changes, but no writer fails.
     pub(super) cluster: u64,
@@ -55,6 +62,8 @@ pub struct Space {
     pub oid: u32,
     pub(super) store: store::Store,
     pub(super) locks: Arc<locks::Manager>,
+    /// The database's LISTEN and NOTIFY mailboxes.
+    pub(super) hub: crate::notify::Hub,
     pub(super) budget: Budget,
     pub(super) drained: std::sync::Condvar,
     pub(super) published: Mutex<Published>,
@@ -72,13 +81,13 @@ impl Space {
         let schema = db.schema();
         let effects = Arc::new(schema.effects());
         let limit = budget.limit();
-        let mut root = Published { schema, effects, version, cluster: 1, image: None, csn, readers: 0,
+        let mut root = Published { schema, effects, version, breaks: version, revised: 0, cluster: 1, image: None, csn, readers: 0,
             rr_bytes: 0, peak_rr: 0, offline: false, retry: 0, backoff: 1, want: 0 };
         if attempt { root.attempted(&image,csn,true,limit); }
         root.image = image;
         let locks = Arc::new(locks::Manager::default());
         locks.publish(root.image.clone());
-        Arc::new(Space { oid: store.space(), store, locks, budget, drained: std::sync::Condvar::new(),
+        Arc::new(Space { oid: store.space(), store, locks, hub: Default::default(), budget, drained: std::sync::Condvar::new(),
             published: Mutex::new(root), dropped: AtomicBool::new(false) })
     }
 }
@@ -96,6 +105,7 @@ pub struct Shared {
     pub(super) spaces: Mutex<BTreeMap<u32, Arc<Space>>>,
     /// Lists every database's lock table in pg_locks.
     pub(super) registry: Arc<crate::activity::Registry>,
+    pub(super) autovacuum: crate::autovacuum::Control,
 }
 
 pub(super) fn advance(n: u64) -> Result<u64, SqlError> {
@@ -111,21 +121,35 @@ pub(super) fn image_or_none(built: Result<Option<SnapshotGuard>,SqlError>) -> Op
     })
 }
 
+/// Give the images a scratch file. Without one they can't outgrow the budget.
+fn scratch(budget: Budget, dir: &str) -> Budget {
+    let limit = u64::try_from(budget.total()).unwrap_or(u64::MAX);
+    let cap = std::env::var("RATTLEDB_SNAPSHOT_SCRATCH_BYTES").ok().and_then(|v| v.parse().ok())
+        .unwrap_or(limit.saturating_mul(4));
+    if limit == 0 || cap == 0 { return budget; }
+    budget.clone().with_scratch(&format!("{}/snapshot_scratch", dir), cap).unwrap_or_else(|e| {
+        eprintln!("rattled: snapshots stay in memory: {} {}", e.code, e.message);
+        budget
+    })
+}
+
 impl Shared {
-    pub fn new(mut engine: Engine, node: Arc<repl::Node>, replication_user: Option<String>,
+    pub fn new(mut engine: Engine, dir: &str, node: Arc<repl::Node>, replication_user: Option<String>,
         registry: Arc<crate::activity::Registry>) -> Result<Shared,SqlError> {
-        let limit = std::env::var("RATTLEDB_SNAPSHOT_BYTES").ok().and_then(|v| v.parse().ok()).unwrap_or(256 * 1024 * 1024);
-        let budget = Budget::new(limit);
+        let limit = std::env::var("RATTLEDB_SNAPSHOT_BYTES").ok().and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| store::machine::image_budget(store::machine::memory()));
+        let budget = scratch(Budget::new(limit), dir);
         let store = engine.store()?.clone();
         let root = Space::new(&engine, store.clone(), budget.space(), None, 1, 1, false);
         registry.track_locks(root.oid, &root.locks);
         let shared = Shared { node, replication_user, store, gate: Gate::default(), budget, root: root.clone(),
-            spaces: Mutex::new(BTreeMap::new()), registry };
+            spaces: Mutex::new(BTreeMap::new()), registry, autovacuum: Default::default() };
         engine.end_batch(true)?;
         let list = root.lock().schema.databases();
         // Every database is loaded at start, so a login never waits for
         // the installer to read a catalog.
         shared.sync(&list, true)?;
+        shared.restore_prepared()?;
         Ok(shared)
     }
 
@@ -171,6 +195,12 @@ impl Shared {
         large.sort_by(|a, b| b.0.cmp(&a.0));
         for (bytes, other) in large {
             if total.saturating_sub(used) >= fair { break; }
+            // Its cold leaves can go to the scratch file instead.
+            other.budget.set_share(fair);
+            if other.budget.trim() {
+                used = used.saturating_sub(bytes.saturating_sub(other.budget.live()));
+                continue;
+            }
             let mut root = other.lock();
             if root.image.take().is_none() { continue; }
             other.locks.publish(None);
@@ -191,6 +221,11 @@ impl Shared {
         let store = self.store.in_space(oid);
         let mut db = self.root.lock().schema.session(store.clone(), self.node.clone());
         db.reload()?;
+        if !self.node.standby() {
+            db.begin_batch()?;
+            db.drop_dangling_temporary()?;
+            db.end_batch(true)?;
+        }
         let budget = self.budget.space();
         let attempt = !self.node.standby() && budget.total() != 0;
         let space = Space::new(&db, store, budget, None, 1, 1, false);
@@ -304,7 +339,8 @@ impl Shared {
             self.rebuild_space(&space)?;
         }
         let list = self.root.lock().schema.databases();
-        self.sync(&list, false)
+        self.sync(&list, false)?;
+        self.restore_prepared()
     }
 
     pub(super) fn rebuild_space(&self, space: &Space) -> Result<(),SqlError> {
@@ -331,6 +367,7 @@ impl Shared {
         let effects = Arc::new(schema.effects());
         let mut root = space.lock();
         root.version = version;
+        root.breaks = version;
         root.csn = csn;
         root.schema = schema;
         root.effects = effects;
@@ -347,6 +384,7 @@ impl Shared {
     /// client keeps the lease; give up after ten seconds, as before.
     pub fn close(&self) -> Result<(), SqlError> {
         let clock = |_| SqlError::new("58000", "clock unavailable".to_string());
+        self.autovacuum.stop();
         let start = std::time::Instant::try_now().map_err(clock)?;
         let _lease = self.gate.enter(|| {
             let waited = std::time::Instant::try_now().map_err(clock)?.duration_since(start);

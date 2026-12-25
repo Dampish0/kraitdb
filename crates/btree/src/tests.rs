@@ -358,7 +358,7 @@ fn interrupted_splits() {
         let records = log.0.lock().unwrap();
         for (j, (_, _, bytes)) in records.iter().enumerate().skip(start) {
             if let BtreeOp::BeginSplit(data) = BtreeOp::decode(bytes).unwrap() {
-                let plan = node::Meta::read(&data).unwrap().pending.unwrap();
+                let Some(node::Plan::Split(plan)) = node::Meta::read(&data).unwrap().pending else { panic!() };
                 let kind = if plan.parent == 0 { 0 } else if plan.next > 0 { 1 } else { 2 };
                 if *covered.get(kind).unwrap() {
                     continue;
@@ -458,5 +458,172 @@ fn bottom_up_fill_and_contents() {
                 }
             }
         }
+    }
+}
+
+fn sweep(tree: &Btree, append: &mut Append<'_>) -> u32 {
+    let mut freed = 0;
+    let mut from: Option<Vec<u8>> = None;
+    loop {
+        let step = tree.sweep(from.as_deref(), append).unwrap();
+        freed += step.freed;
+        if step.next.is_none() {
+            return freed;
+        }
+        assert!(from < step.next);
+        from = step.next;
+    }
+}
+
+fn both_ways(tree: &Btree, expected: &[Tid]) {
+    assert!(scan(tree, Unbounded, Unbounded, Forward) == expected);
+    let mut backward = expected.to_vec();
+    backward.reverse();
+    assert!(scan(tree, Unbounded, Unbounded, Backward) == backward);
+    tree.check().unwrap();
+}
+
+#[test]
+fn emptied_pages_are_used_again() {
+    // A queue: rows come in at the end and go from the front.
+    let (tree, log) = start("queue", 8, spec(Type::Int4, true));
+    let mut append = |r, n, op: &BtreeOp| log.append(r, n, op);
+    let mut most = 0;
+    for round in 0..12i32 {
+        for i in 0..3000 {
+            let n = round * 3000 + i;
+            assert!(tree.insert(&[Value::Int4(n)], (n as u32, 0), &mut append) == Ok(Inserted));
+        }
+        if round > 0 {
+            for i in 0..3000 {
+                let n = (round - 1) * 3000 + i;
+                assert!(tree.delete(&[Value::Int4(n)], (n as u32, 0), &mut append) == Ok(true));
+            }
+        }
+        let freed = sweep(&tree, &mut append);
+        assert!((freed > 5) == (round > 0));
+        assert!(sweep(&tree, &mut append) == 0);
+        let first = round * 3000;
+        let expected: Vec<Tid> = (first..first + 3000).map(|n| (n as u32, 0)).collect();
+        both_ways(&tree, &expected);
+        let pages = tree.pool.files().num_pages(1).unwrap();
+        if round == 2 {
+            most = pages;
+        }
+        assert!(round < 3 || pages <= most + 1);
+    }
+    // Keys of a freed range go to the neighbour, and are still unique.
+    assert!(tree.insert(&[Value::Int4(5)], (5, 0), &mut append) == Ok(Inserted));
+    assert!(tree.insert(&[Value::Int4(5)], (6, 0), &mut append) == Ok(Conflict(vec![(5, 0)])));
+    // An index that loses every row works on.
+    assert!(tree.delete(&[Value::Int4(5)], (5, 0), &mut append) == Ok(true));
+    for n in 33000..36000 {
+        assert!(tree.delete(&[Value::Int4(n)], (n as u32, 0), &mut append) == Ok(true));
+    }
+    sweep(&tree, &mut append);
+    both_ways(&tree, &[]);
+    let before = tree.pool.files().num_pages(1).unwrap();
+    for n in 0..3000 {
+        assert!(tree.insert(&[Value::Int4(n)], (n as u32, 0), &mut append) == Ok(Inserted));
+    }
+    assert!(tree.pool.files().num_pages(1).unwrap() == before);
+    both_ways(&tree, &(0..3000).map(|n| (n, 0)).collect::<Vec<Tid>>());
+}
+
+#[test]
+fn interrupted_unlinks_and_reuse() {
+    let (tree, log) = start("unlink", 8, spec(Type::Text, false));
+    let mut append = |r, n, op: &BtreeOp| log.append(r, n, op);
+    for i in 0..60 {
+        assert!(tree.insert(&wide(i), (i, 0), &mut append) == Ok(Inserted));
+    }
+    assert!(tree.meta().unwrap().height > 1);
+    // Empty leaves in the middle, side by side, and at the right edge.
+    for i in (0..20).chain(30..60) {
+        assert!(tree.delete(&wide(i), (i, 0), &mut append) == Ok(true));
+    }
+    let start = log.0.lock().unwrap().len();
+    assert!(sweep(&tree, &mut append) > 3);
+    let swept = log.0.lock().unwrap().len();
+    let left: Vec<Tid> = (20..30).map(|n| (n, 0)).collect();
+    both_ways(&tree, &left);
+    // Splits take the free pages.
+    let pages = tree.pool.files().num_pages(1).unwrap();
+    for i in 40..50 {
+        assert!(tree.insert(&wide(i), (i, 0), &mut append) == Ok(Inserted));
+    }
+    assert!(tree.pool.files().num_pages(1).unwrap() == pages);
+    let records = log.0.lock().unwrap().clone();
+    let mut tags = std::collections::BTreeSet::new();
+    for (_, _, bytes) in records.iter().skip(start) {
+        tags.insert(*bytes.first().unwrap());
+        assert!(BtreeOp::decode(bytes.get(..bytes.len() - 1).unwrap()).is_err());
+    }
+    for tag in 44..=47 {
+        assert!(tags.contains(&tag));
+    }
+    let count = |end: usize| records.iter().take(end).skip(swept).filter(|r| r.2.first() == Some(&35)
+        && matches!(BtreeOp::decode(&r.2), Ok(BtreeOp::Insert { child: 0, .. }))).count() as u32;
+    for end in start..=records.len() {
+        let (recovered, wal) = restart(&format!("unlink_{}", end), records.get(..end).unwrap());
+        let mut expected = left.clone();
+        expected.extend((40..40 + count(end)).map(|n| (n, 0)));
+        // First as a reader meets it, with a plan that stands.
+        both_ways(&recovered, &expected);
+        let mut more = |r, b, op: &BtreeOp| wal.append(r, b, op);
+        recovered.initialize(&mut more).unwrap();
+        assert!(recovered.meta().unwrap().pending.is_none());
+        both_ways(&recovered, &expected);
+        sweep(&recovered, &mut more);
+        for i in 60..80 {
+            assert!(recovered.insert(&wide(i), (i, 0), &mut more) == Ok(Inserted));
+        }
+        expected.extend((60..80).map(|n| (n, 0)));
+        both_ways(&recovered, &expected);
+    }
+}
+
+#[test]
+fn a_sweep_after_a_checkpoint_writes_whole_pages() {
+    let (tree, log) = start("horizon", 8, spec(Type::Text, false));
+    let mut append = |r, n, op: &BtreeOp| log.append(r, n, op);
+    for i in 0..40 {
+        assert!(tree.insert(&wide(i), (i, 0), &mut append) == Ok(Inserted));
+    }
+    for i in 0..30 {
+        assert!(tree.delete(&wide(i), (i, 0), &mut append) == Ok(true));
+    }
+    let at = log.0.lock().unwrap().len();
+    tree.pool.set_redo_lsn(at as u64);
+    tree.set_redo_lsn(at as u64).unwrap();
+    let freed = sweep(&tree, &mut append);
+    assert!(freed > 2);
+    let records = log.0.lock().unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for (_, n, bytes) in records.iter().skip(at) {
+        if seen.insert(*n) {
+            assert!(BtreeOp::decode(bytes).unwrap().is_image());
+        }
+    }
+}
+
+#[test]
+fn free_pages_change_the_metapage_only_while_there_are_any() {
+    let mut meta = node::Meta { root: 3, height: 2, signature: vec![1], pending: None, free: 0, lsn: 0 };
+    let old = meta.image().unwrap();
+    meta.free = 7;
+    let new = meta.image().unwrap();
+    assert!(old != new && node::Meta::read(&new).unwrap().free == 7);
+    let mut p = new.clone();
+    apply(&mut p, &BtreeOp::SetFree { free: 0 }, 1).unwrap();
+    assert!(p.get(8..) == old.get(8..));
+    // The root is never free, nor a page twice in one plan.
+    meta.free = 3;
+    assert!(node::Meta::read(&meta.image().unwrap()).is_err());
+    for (leaf, left, right, parent, free) in [(5, 4, 0, 5, 0), (5, 5, 0, 3, 0), (5, 4, 4, 3, 0), (5, 4, 6, 3, 5),
+        (3, 4, 6, 2, 0), (0, 4, 6, 3, 0), (5, 0, 6, 3, 0)] {
+        meta.free = free;
+        meta.pending = Some(node::Plan::Unlink(node::Unlink { leaf, left, right, parent, slot: 0, free }));
+        assert!(node::Meta::read(&meta.image().unwrap()).is_err());
     }
 }

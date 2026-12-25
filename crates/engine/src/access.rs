@@ -12,9 +12,24 @@ pub(super) struct Path<'a> {
     pub ordered: bool,
     pub backward: bool,
     pub used: Vec<usize>,
+    /// The LIKE terms a btree serves by a key range, which stay in the filter.
+    pub like: Vec<crate::like_range::Range>,
     spans: Vec<(Endpoint, Endpoint)>,
     /// A bitmap probe of a hash, GIN or GiST index.
     pub probe: Option<methods::Probe>,
+    /// For a partitioned table, whose own storage is empty: the partitions
+    /// that can hold a match, and how to read each.
+    pub parts: Vec<(&'a Table, Path<'a>)>,
+    /// How the rows it reads become rows of the table that was named.
+    pub lens: inherit::Lens,
+}
+
+/// For every table that holds rows of `table`, an index led by column `slot`.
+pub(super) fn led<'a>(engine: &'a Engine, table: &'a Table, slot: usize, only: bool) -> Option<Vec<(&'a Table, &'a Index)>> {
+    if !only && table.part.heirs { return None; }
+    let tables = if only { vec![table] } else { engine.leaves(table) };
+    tables.into_iter().map(|t| t.indexes.iter().find(|x| !x.extra.invalid && x.extra.predicate.is_none() && x.extra.access.is_none() &&
+        x.keys.first() == Some(&slot)).map(|x| (t,x))).collect()
 }
 
 struct Endpoint {
@@ -57,11 +72,10 @@ pub fn terms(filter: Option<&Bound>) -> Vec<&Bound> {
 
 pub fn column(b: &Bound) -> Option<usize> {
     match &b.kind {
-        Kind::Column(i) => Some(*i),
         Kind::Cast { operand, truncate: None } if operand.ty == Type::Varchar && b.ty == Type::Text => {
-            if let Kind::Column(i) = operand.kind { Some(i) } else { None }
+            operand.kind.column_slot()
         }
-        _ => None,
+        kind => kind.column_slot(),
     }
 }
 
@@ -85,7 +99,9 @@ fn constant(b: &Bound) -> bool {
     match &b.kind {
         Kind::Const(_) | Kind::NumericLiteral(_) => true,
         Kind::Func(bind::Func::Replication(_),_) => false,
-        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
+        Kind::Call(name,_) if crate::signals::volatile(name) || crate::lo_functions::is_function(name) || crate::extensions::volatile(name)
+            || crate::search::volatile(name) => false,
+        Kind::Call(name,_) if matches!(name.as_str(),"pg_sleep"|"clock_timestamp"|"random"|"random_normal"|"setseed"|"#extgen_random_uuid"|"set_config"|"nextval"|"setval"|"currval"|"lastval"|"txid_current"|"pg_current_xact_id"|"txid_current_if_assigned"|"pg_current_xact_id_if_assigned"|"pg_stat_reset"|"pg_stat_reset_single_table_counters"|"pg_stat_reset_shared"|"pg_stat_force_next_flush"|"pg_stat_statements_reset") => false,
         Kind::Call(..) | Kind::Func(..) | Kind::Arith(..) | Kind::Cast { .. } |
         Kind::Neg(_) | Kind::Pow(..) | Kind::Concat(..) => b.children().iter().all(|c| constant(c)),
         _ => false,
@@ -95,7 +111,7 @@ fn constant(b: &Bound) -> bool {
 fn stable(b: &Bound) -> bool {
     if matches!(&b.kind, Kind::Call(name,_) if matches!(name.as_str(),
         "now"|"current_date"|"current_time"|"localtime"|"localtimestamp"|"statement_timestamp"|
-        "transaction_timestamp"|"current_timestamp")) { return true; }
+        "transaction_timestamp"|"current_timestamp"|"pg_trigger_depth")) { return true; }
     b.children().iter().any(|c| stable(c))
 }
 
@@ -104,7 +120,7 @@ pub fn fold(engine: &Engine,b: &mut Bound) {
         Kind::And(x,y) => { fold(engine,x); fold(engine,y); }
         Kind::Call(name,args) if methods::folds(name) => {
             for arg in args.iter_mut() {
-                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
+                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::WireColumn(..) | Kind::Param(_)) && constant(arg) {
                     if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
                         arg.kind = if stable(arg) { Kind::Stable(Box::new(arg.clone()),v) } else { Kind::Const(v) };
                     }
@@ -113,7 +129,7 @@ pub fn fold(engine: &Engine,b: &mut Bound) {
         }
         Kind::Cmp(_,x,y) => {
             for arg in [x,y] {
-                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::Param(_)) && constant(arg) {
+                if !matches!(arg.kind,Kind::Const(_) | Kind::Column(_) | Kind::WireColumn(..) | Kind::Param(_)) && constant(arg) {
                     if let Ok(v) = eval(&Execution::new(engine),arg,&[],&[]) {
                         arg.kind = if stable(arg) { Kind::Stable(arg.clone(),v) } else { Kind::Const(v) };
                     }
@@ -128,11 +144,13 @@ pub(super) fn literal(engine: &Execution, b: &Bound, ty: Type) -> Option<Value> 
     let mut base = b;
     while let Kind::Neg(inner) | Kind::Cast { operand: inner, .. } = &base.kind { base = inner; }
     if !matches!(base.kind, Kind::Stable(..) | Kind::Const(_) | Kind::NumericLiteral(_) | Kind::Param(_)) { return None; }
+    // The plan for an unknown value is the one for any value; it never runs.
+    if let Kind::Param(n) = base.kind { if engine.engine.valueless(n) { return Some(Value::Null); } }
     let v = eval(engine, b, &[], &[]).ok()?;
     compatible(v, ty)
 }
 
-fn comparison(engine: &Execution, b: &Bound, index:&Index, i: usize, ty: Type) -> Option<(CmpOp, Value)> {
+pub(super) fn comparison(engine: &Execution, b: &Bound, index:&Index, i: usize, ty: Type) -> Option<(CmpOp, Value)> {
     use CmpOp::*;
     if let Kind::Cmp(op, a, c) = &b.kind {
         if index.matches(i,a) { return Some((*op, literal(engine, c, ty)?)); }
@@ -157,13 +175,33 @@ fn direction(index: &Index, sort: &[SortKey], skip: usize) -> Option<bool> {
 }
 
 impl<'a> Path<'a> {
+    /// How to read `table`, with its partitions unless `only`. The rows of
+    /// several partitions come in no order.
+    pub fn over(engine: &Execution<'a>, table: &'a Table, filter: Option<&Bound>, sort: &[SortKey], only: bool) -> Result<Path<'a>, SqlError> {
+        if !only && table.part.heirs {
+            let members = engine.engine.members(table,false);
+            if members.len() > 1 {
+                let mut parts = Vec::new();
+                for m in members {
+                    let filter = filter.map(|f| inherit::mapped(&m.lens,f));
+                    parts.push((m.table,Path { lens:m.lens,..Path::choose(engine,m.table,filter.as_ref(),&[]) }));
+                }
+                return Ok(Path { parts, ..Path::default() });
+            }
+        }
+        if only || table.part.key.is_none() { return Ok(Path::choose(engine,table,filter,sort)); }
+        let mut parts = Vec::new();
+        for t in engine.engine.matching(engine,table,filter)? { parts.push((t,Path::choose(engine,t,filter,&[]))); }
+        Ok(Path { parts, ..Path::default() })
+    }
+
     pub fn choose(engine: &Execution, table: &'a Table, filter: Option<&Bound>, sort: &[SortKey]) -> Path<'a> {
         let mut best = Path::default();
         // Whether the best btree path has an equality or IN prefix.
         let mut best_eq = false;
         let tests = terms(filter);
         for index in &table.indexes {
-            if index.extra.access.is_some() || !index.implied(&tests) { continue; }
+            if index.extra.invalid || index.extra.access.is_some() || !index.implied(&tests) { continue; }
             let mut path = Path { index: Some(index), ..Path::default() };
             let mut prefix = Vec::new();
             for (i,c) in index.spec.columns.iter().enumerate() {
@@ -171,6 +209,7 @@ impl<'a> Path<'a> {
                 let mut low = None;
                 let mut high = None;
                 let mut list = None;
+                let mut likes = Vec::new();
                 for (n, b) in tests.iter().enumerate() {
                     use CmpOp::*;
                     match &b.kind {
@@ -191,6 +230,17 @@ impl<'a> Path<'a> {
                             }
                             if !values.is_empty() { list = Some((n, values)); }
                         }
+                        Kind::Like { .. } => if let Some(range) = crate::like_range::range(engine,index,i,c.ty,n,b) {
+                            match &range.upper {
+                                None if range.exact => eq = Some((n, range.value(c.ty,&range.lower))),
+                                upper => {
+                                    let start = Some((n, (range.value(c.ty,&range.lower), true)));
+                                    let end = upper.as_ref().map(|u| (n, (range.value(c.ty,u), false)));
+                                    if c.desc { high = start; low = end; } else { low = start; high = end; }
+                                }
+                            }
+                            likes.push(range);
+                        },
                         _ => {
                             if let Some((op, v)) = comparison(engine, b, index,i, c.ty) {
                                 match op {
@@ -205,6 +255,7 @@ impl<'a> Path<'a> {
                         }
                     }
                 }
+                path.like.append(&mut likes);
                 if let Some((n, v)) = eq {
                     path.used.push(n);
                     prefix.push(v);
@@ -218,7 +269,8 @@ impl<'a> Path<'a> {
                     }
                 } else {
                     if let Some((n, _)) = &low { path.used.push(*n); }
-                    if let Some((n, _)) = &high { path.used.push(*n); }
+                    // One LIKE gives both ends.
+                    if let Some((n, _)) = &high { if !path.used.contains(n) { path.used.push(*n); } }
                     path.spans.push((Endpoint::new(&prefix, low.map(|x| x.1)),
                         Endpoint::new(&prefix, high.map(|x| x.1))));
                 }
@@ -241,28 +293,43 @@ impl<'a> Path<'a> {
         // Like PostgreSQL, an access method index serving a term beats a
         // btree path that only bounds a range and provides no order.
         if !best_eq && !best.ordered {
-            if let Some((index,probe,used)) = methods::probe(engine,table,&tests) {
+            // BRIN, as PostgreSQL plans it, gives way to any btree path.
+            if let Some((index,probe,used)) = methods::probe(engine,table,&tests).filter(|p| best.index.is_none() || !methods::brin(p.0)) {
                 return Path { index: Some(index), used, probe: Some(probe), ..Path::default() };
             }
         }
         best
     }
 
+    /// `visit` also gets the table that the row is stored in. `calls` says
+    /// that it may write through the transaction.
     pub fn scan<F>(&self, engine: &Engine, table: &Table, calls: bool, mut visit: F) -> Result<(), SqlError>
-    where F: FnMut(Tid, Row) -> Result<bool, SqlError> {
+    where F: FnMut(&Table, Tid, Row) -> Result<bool, SqlError> {
+        let own = [(table,self)];
+        let parts: Vec<(&Table,&Path)> = if self.parts.is_empty() { own.to_vec() } else { self.parts.iter().map(|(t,p)| (*t,p)).collect() };
         // An invoked function can write through this transaction. Release
         // all scan borrows and freeze the input before calling it.
-        if calls && !engine.objects.functions.is_empty() {
+        if calls {
             let mut rows = Vec::new();
-            self.read(engine, table, |tid, row| {
-                engine.check_cancel()?;
-                rows.push((tid, row));
-                Ok(true)
-            })?;
-            for (tid, row) in rows { if !visit(tid, row)? { break; } }
+            for (t,path) in parts {
+                path.read(engine, t, |tid, row| {
+                    engine.check_cancel()?;
+                    rows.push((t, tid, inherit::through(&path.lens,row)));
+                    Ok(true)
+                })?;
+            }
+            for (t, tid, row) in rows { if !visit(t, tid, row)? { break; } }
             return Ok(());
         }
-        self.read(engine, table, visit)
+        for (t,path) in parts {
+            let mut more = true;
+            path.read(engine, t, |tid, row| {
+                more = visit(t, tid, inherit::through(&path.lens,row))?;
+                Ok(more)
+            })?;
+            if !more { break; }
+        }
+        Ok(())
     }
 
     /// Counts one scan and the rows it returned for `pg_stat_*_tables`.

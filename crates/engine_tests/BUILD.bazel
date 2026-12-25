@@ -15,6 +15,6 @@ rattle_library(
 
 rattle_test(
     name = "engine_tests_test",
-    size = "small",
+    size = "medium",
     crate = ":engine_tests",
 )

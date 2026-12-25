@@ -1,6 +1,7 @@
 //! Session-local heaps and ordered indexes. A separate undo stack shares
 //! transaction marks with durable writes, without allocating an LSN or file.
 use super::*;
+use std::sync::atomic::{AtomicU32,Ordering};
 use btree::{Bound,Direction,Spec};
 use types::Value;
 
@@ -11,6 +12,8 @@ type Pairs = BTreeMap<Vec<u8>,BTreeSet<Tid>>;
 struct Relation {
     next: u32,
     rows: BTreeMap<Tid,Row>,
+    /// Each row's `xmin`.
+    stamps: BTreeMap<Tid,u32>,
     index: Option<(Spec,Pairs)>,
     definition: Vec<u8>,
 }
@@ -19,7 +22,7 @@ enum Undo {
     Create(u32),
     Drop(u32,Relation),
     Definition(u32,Vec<u8>),
-    Row(u32,Tid,Option<Row>),
+    Row(u32,Tid,Option<Row>,Option<u32>),
     Pair(u32,Vec<u8>,Tid,bool),
 }
 
@@ -28,17 +31,40 @@ pub struct Temporary {
     next: u32,
     objects: BTreeMap<u32,Relation>,
     undo: Vec<Undo>,
+    /// The transaction in progress used a temporary relation.
+    used: std::cell::Cell<bool>,
 }
+
+/// Temporary OIDs are at least this, above every durable one.
+pub const TEMPORARY_OIDS: u32 = 0xe000_0000;
+
+/// Sequence identities are numbered for the whole process: a permanent
+/// definition can name one, and it must not match another session's.
+static SEQUENCES: AtomicU32 = AtomicU32::new(0);
 
 fn exhausted() -> SqlError { SqlError::new("54000","temporary relation limit exceeded".to_string()) }
 
 impl Temporary {
     pub fn contains(&self, id: u32) -> bool { self.objects.contains_key(&id) }
+    pub(super) fn touch(&self) { self.used.set(true); }
+    /// The transaction is over.
+    pub fn untouch(&self) { self.used.set(false); }
+    /// Whether the transaction in progress used a temporary relation.
+    pub fn touched(&self) -> bool { self.used.get() || !self.undo.is_empty() }
     pub(super) fn mark(&self) -> usize { self.undo.len() }
     pub fn commit(&mut self) { self.undo.clear(); }
     pub fn create(&mut self) -> Result<u32,SqlError> {
         let id = u32::MAX.checked_sub(self.next).filter(|id| *id > 0xf0000000).ok_or_else(exhausted)?;
         self.next = self.next.checked_add(1).ok_or_else(exhausted)?;
+        self.objects.insert(id,Relation::default());
+        self.undo.push(Undo::Create(id));
+        Ok(id)
+    }
+    /// The catalog identity of a temporary sequence, below every identity
+    /// that `create` hands out.
+    pub fn create_sequence(&mut self) -> Result<u32,SqlError> {
+        let n = SEQUENCES.fetch_add(1,Ordering::Relaxed);
+        let id = TEMPORARY_OIDS.checked_add(n).filter(|id| *id < 0xf000_0000).ok_or_else(exhausted)?;
         self.objects.insert(id,Relation::default());
         self.undo.push(Undo::Create(id));
         Ok(id)
@@ -60,6 +86,7 @@ impl Temporary {
     pub fn clear(&mut self,id: u32) {
         if let Some(rel) = self.objects.get_mut(&id) {
             rel.rows.clear();
+            rel.stamps.clear();
             rel.next = 0;
             if let Some((_,pairs)) = &mut rel.index { pairs.clear(); }
         }
@@ -67,7 +94,10 @@ impl Temporary {
     pub(super) fn rows(&self,id: u32) -> Option<&BTreeMap<Tid,Row>> {
         self.objects.get(&id).map(|r| &r.rows)
     }
-    pub(super) fn edit(&mut self,id: u32,tid: Option<Tid>,row: Option<Row>) -> Result<Tid,SqlError> {
+    pub(super) fn stamp(&self,id: u32,tid: Tid) -> Option<u32> {
+        self.objects.get(&id)?.stamps.get(&tid).copied()
+    }
+    pub(super) fn edit(&mut self,id: u32,tid: Option<Tid>,row: Option<Row>,xmin: u32) -> Result<Tid,SqlError> {
         let rel = self.objects.get_mut(&id).ok_or_else(corrupt)?;
         let key = match tid {
             Some(t) if rel.rows.contains_key(&t) => t,
@@ -77,8 +107,9 @@ impl Temporary {
                 (rel.next,0)
             }
         };
+        let stamp = match &row { Some(_) => rel.stamps.insert(key,xmin),None => rel.stamps.remove(&key) };
         let old = match row { Some(r) => rel.rows.insert(key,r),None => rel.rows.remove(&key) };
-        self.undo.push(Undo::Row(id,key,old));
+        self.undo.push(Undo::Row(id,key,old,stamp));
         Ok(key)
     }
     pub fn build(&mut self,spec: Spec,rows: &[(Row,Tid)]) -> Result<u32,SqlError> {
@@ -126,9 +157,10 @@ impl Temporary {
                 Undo::Create(id) => { self.objects.remove(&id); if id == u32::MAX { self.next = 0; } }
                 Undo::Drop(id,rel) => { self.objects.insert(id,rel); }
                 Undo::Definition(id,bytes) => self.objects.get_mut(&id).ok_or_else(corrupt)?.definition = bytes,
-                Undo::Row(id,tid,old) => {
+                Undo::Row(id,tid,old,stamp) => {
                     let rel = self.objects.get_mut(&id).ok_or_else(corrupt)?;
                     if let Some(row) = old { rel.rows.insert(tid,row); } else { rel.rows.remove(&tid); }
+                    if let Some(xmin) = stamp { rel.stamps.insert(tid,xmin); } else { rel.stamps.remove(&tid); }
                 }
                 Undo::Pair(id,key,tid,add) => {
                     let (_,pairs) = self.objects.get_mut(&id).and_then(|r| r.index.as_mut()).ok_or_else(corrupt)?;

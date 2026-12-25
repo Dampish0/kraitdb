@@ -47,8 +47,7 @@ creation/deletion durability.
 
 `visit: FnMut(Tid, &[u8]) -> Result<(), SqlError>` runs in TID order with no pin.
 The engine supplies statement isolation. Heap writers serialize on the
-relation's free-space hints. They try the last insert page, file tail and a
-bounded map of reusable space. A growing row keeps its slot if packing
+relation's free-space hints ([free space](#free-space)). A growing row keeps its slot if packing
 suffices. Otherwise update needs two frames and returns a replacement TID.
 Deleted slots are immediately reusable. Missing updates/deletes give 02000.
 
@@ -75,6 +74,16 @@ let (tid, records) = heap.insert(bytes, &mut |rel, block, op| {
 4. Implement `WalFlush: Send + Sync` with
    `flush_to(&self, lsn: u64) -> Result<(), SqlError>`. Eviction and checkpoint
    call it before each dirty write. Commit durability is the engine's job.
+
+## Free space
+
+Each `Heap` keeps the room of its pages in memory, as a tree of maxima: an
+insert takes the last page used, else the last page of the file, else the
+lowest page with enough room. Edits keep it current. Nothing is stored, so
+after a restart it is learned again: an insert that finds no room reads up to
+64 pages that were not looked at yet before it extends the file, and
+`heap.survey(check)` reads them all. A page whose room came back by a rollback
+is found by the next survey or restart.
 
 ## Checkpoints and recovery
 
@@ -116,6 +125,8 @@ and [MaxHeapTupleSize](https://github.com/postgres/postgres/blob/REL_17_STABLE/s
 give 8192 minus the 8-byte-aligned sum of 24 and 4. We match its
 [54000 error](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/access/heap/hio.c#L491-L506)
 `row is too big: size N, maximum size 8160`, rounding N up to eight bytes.
+This is the limit of one tuple. A table row may be longer: the store splits it
+into [several tuples](store.md). Only the system heap's rows meet the limit.
 
 Both guard types pin exclusively. A mutable borrow marks a frame dirty.
 A guard owns the frame's box until drop. CLOCK skips empty frame slots

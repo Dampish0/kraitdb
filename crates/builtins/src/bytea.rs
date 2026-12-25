@@ -1,5 +1,6 @@
 //! Byte strings. Escape encoding for encode() leaves ASCII controls except NUL alone.
 //! The escape display mode instead octal-escapes everything outside printable ASCII.
+use crate::encoding::{self, Encoding};
 use super::*;
 use std::cmp::Ordering;
 
@@ -218,44 +219,26 @@ pub fn trim(mut b: &[u8], set: &[u8], left: bool, right: bool) -> Vec<u8> {
     b.to_vec()
 }
 
-fn encoding(name: &str) -> Result<()> {
-    match name.to_ascii_uppercase().replace("-", "").replace("_", "").as_str() {
-        "UTF8" | "UNICODE" | "SQLASCII" => Ok(()),
-        _ => Err(SqlError::new("22023", format!("invalid encoding name \"{}\"", name))),
-    }
+/// The encoding that `name` names, or `error`'s 22023.
+fn named(name: &str, role: &str) -> Result<Encoding> {
+    Encoding::parse(name).ok_or_else(|| SqlError::new("22023", format!("invalid {} encoding name \"{}\"", role, name)))
 }
 
 pub fn convert_to(s: &str, name: &str) -> Result<Vec<u8>> {
-    encoding(name)?;
-    if s.contains('\0') { return Err(bad_utf8(&[0])); }
-    Ok(s.as_bytes().to_vec())
-}
-
-fn bad_utf8(b: &[u8]) -> SqlError {
-    let n = match b.first().copied() {
-        Some(0xc0..=0xdf) => 2,
-        Some(0xe0..=0xef) => 3,
-        Some(0xf0..=0xf7) => 4,
-        _ => 1,
-    };
-    let mut msg = String::from("invalid byte sequence for encoding \"UTF8\":");
-    for &v in b.iter().take(n) {
-        if v == 0 && !msg.ends_with(':') { break; }
-        msg.push_str(&format!(" 0x{:02x}", v));
-    }
-    SqlError::new("22021", msg)
+    let to = named(name, "destination")?;
+    encoding::convert(s.as_bytes(), Encoding::Utf8, to)
 }
 
 pub fn convert_from(b: &[u8], name: &str) -> Result<String> {
-    encoding(name)?;
-    let nul = b.iter().position(|&v| v == 0);
-    if nul.is_some() && name.to_ascii_uppercase().replace("_", "").replace("-", "") == "SQLASCII" {
-        return Err(error("22021", "invalid byte sequence for encoding \"SQL_ASCII\": 0x00"));
-    }
-    match std::str::from_utf8(b) {
-        Err(e) if nul.map_or(true, |i| i > e.valid_up_to()) =>
-            Err(bad_utf8(b.get(e.valid_up_to()..).unwrap_or(&[]))),
-        Ok(s) if nul.is_none() => Ok(s.to_string()),
-        _ => Err(bad_utf8(&[0])),
-    }
+    let from = named(name, "source")?;
+    let bytes = encoding::convert(b, from, Encoding::Utf8)?;
+    encoding::utf8(&bytes).map(str::to_string)
 }
+
+/// `convert(bytes, from, to)`.
+pub fn convert(b: &[u8], from: &str, to: &str) -> Result<Vec<u8>> {
+    let from = named(from, "source")?;
+    let to = named(to, "destination")?;
+    encoding::convert(b, from, to)
+}
+

@@ -13,6 +13,8 @@ pub enum TokenKind {
     /// An identifier or keyword. Unquoted words are folded to lower case.
     Word { text: String, quoted: bool },
     String(String),
+    /// `B'...'` or `X'...'`: the lower-case letter and then the body.
+    BitString(String),
     /// A numeric literal as written, without `_` separators.
     Number(String),
     /// An operator, such as `+`, `<=` or `||`. `!=` is reported as `<>`.
@@ -59,9 +61,29 @@ fn syntax(message: String, position: usize) -> SqlError {
     SqlError::at(codes::SYNTAX_ERROR, message, position)
 }
 
+/// Starts the name that stands for a user function in a stored definition.
+pub const PIN: &str = "#user:";
+
+/// Starts the word that stands for a user type in a stored definition.
+pub const TYPE_PIN: &str = "#type:";
+
+/// Refuses the names that only a stored definition may hold. They name an
+/// object by its OID, past the schema's privileges, so nobody may write one.
+pub fn check_reserved(tokens: &[Token]) -> Result<(), SqlError> {
+    match tokens.iter().find_map(|t| match &t.kind {
+        TokenKind::Word { text, quoted: true } if text.starts_with(PIN) || text.starts_with(TYPE_PIN) => Some((text, t.start)),
+        _ => None,
+    }) {
+        Some((text, at)) => Err(SqlError::at("42939", format!("name \"{}\" is reserved", text), at)),
+        None => Ok(()),
+    }
+}
+
 /// Cuts an identifier to `MAX_IDENTIFIER_LENGTH` bytes without splitting a character.
+/// The name that pins a user function lists its argument types and stays whole.
 fn truncate_identifier(mut s: String) -> String {
-    if s.len() > MAX_IDENTIFIER_LENGTH {
+    let pin = s.strip_prefix(PIN).map_or(false, |p| p.bytes().all(|c| c.is_ascii_digit() || matches!(c, b':' | b',' | b'_')));
+    if s.len() > MAX_IDENTIFIER_LENGTH && !pin {
         let mut cut = MAX_IDENTIFIER_LENGTH;
         while cut > 0 && !s.is_char_boundary(cut) {
             cut -= 1;
@@ -75,6 +97,8 @@ struct Lexer<'a> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    /// Whether a backslash escapes in a plain literal.
+    escapes: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -540,7 +564,7 @@ impl<'a> Lexer<'a> {
         };
         let next = self.peek(1);
         let kind = match b {
-            b'\'' => self.string(start, false)?,
+            b'\'' => self.string(start, self.escapes)?,
             b'e' | b'E' if next == Some(b'\'') => {
                 self.pos += 1;
                 self.string(start, true)?
@@ -549,16 +573,21 @@ impl<'a> Lexer<'a> {
                 self.pos += 1;
                 self.string(start, false)?
             }
+            // A bit string keeps its radix letter, which `bit`'s input reads.
             b'b' | b'B' | b'x' | b'X' if next == Some(b'\'') => {
-                return Err(SqlError::at(
-                    codes::FEATURE_NOT_SUPPORTED,
-                    String::from("bit string literals are not supported yet"),
-                    start,
-                ));
+                self.pos += 1;
+                match self.string(start, false)? {
+                    TokenKind::String(s) => TokenKind::BitString(format!("{}{}", b.to_ascii_lowercase() as char, s)),
+                    other => other,
+                }
             }
             b'u' | b'U' if next == Some(b'&') && matches!(self.peek(2), Some(b'\'') | Some(b'"')) => {
                 self.pos += 2;
                 if self.peek(0)==Some(b'"') { self.quoted_identifier(start,true)? }
+                else if self.escapes {
+                    return Err(SqlError::at("0A000","unsafe use of string constant with Unicode escapes".to_string(),start).with_detail(
+                        "String constants with Unicode escapes cannot be used when \"standard_conforming_strings\" is off.".to_string()));
+                }
                 else if let TokenKind::String(s) = self.string(start,false)? {
                     TokenKind::String(self.unicode(&s,start.saturating_add(3))?)
                 } else { return Err(syntax("invalid Unicode escape".to_string(),start)); }
@@ -631,8 +660,13 @@ impl<'a> Lexer<'a> {
 }
 
 /// Splits `src` into tokens. The last token is always `Eof`.
-pub fn tokenize(src: &str) -> Result<Vec<Token>, SqlError> {
-    let mut lexer = Lexer { src, bytes: src.as_bytes(), pos: 0 };
+pub fn tokenize(src: &str) -> Result<Vec<Token>, SqlError> { tokens(src, false) }
+
+/// Tokens of a text in which a backslash escapes in every literal.
+pub(crate) fn tokenize_escaped(src: &str) -> Result<Vec<Token>, SqlError> { tokens(src, true) }
+
+fn tokens(src: &str, escapes: bool) -> Result<Vec<Token>, SqlError> {
+    let mut lexer = Lexer { src, bytes: src.as_bytes(), pos: 0, escapes };
     let mut tokens = Vec::new();
     loop {
         let token = lexer.next()?;

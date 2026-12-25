@@ -1,0 +1,232 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create schema big_definitions;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+set search_path = big_definitions;
+--
+tag: SET
+
+=== #3 (line 4)
+do $$ begin execute 'create view v as select ' || quote_literal(repeat('x',9000)) || ' as a'; end $$;
+--
+tag: DO
+
+=== #4 (line 5)
+do $$ begin execute 'create function f() returns int language plpgsql as ' || quote_literal('begin ' || repeat('perform 1; ',3000) || ' return 5; end'); end $$;
+--
+tag: DO
+
+=== #5 (line 6)
+do $$ begin execute 'create table t(' || (select string_agg('column_number_' || i || ' int not null default ' || i, ', ') from generate_series(1,400) i) || ')'; end $$;
+--
+tag: DO
+
+=== #6 (line 7)
+do $$ begin execute 'comment on schema big_definitions is ' || quote_literal(repeat('c',20000)); end $$;
+--
+tag: DO
+
+=== #7 (line 8)
+do $$ begin execute 'create type e as enum (' || (select string_agg(quote_literal('label_number_' || i), ',') from generate_series(1,1500) i) || ')'; end $$;
+--
+tag: DO
+
+=== #8 (line 9)
+do $$ begin execute 'create table c(a text check (a <> ' || quote_literal(repeat('x',20000)) || '), b text default ' || quote_literal(repeat('x',20000)) || ')'; end $$;
+--
+tag: DO
+
+=== #9 (line 10)
+create table s(a int primary key, b text);
+--
+tag: CREATE TABLE
+
+=== #10 (line 11)
+do $$ begin execute 'create index on s(a) where b <> ' || quote_literal(repeat('y',12000)); end $$;
+--
+tag: DO
+
+=== #11 (line 12)
+do $$ begin execute 'create policy p on s using (b <> ' || quote_literal(repeat('y',12000)) || ')'; end $$;
+--
+tag: DO
+
+=== #12 (line 13)
+select length(pg_get_viewdef('v')), length((select a from v)), f();
+--
+columns: length (int4 23) | length (int4 23) | f (int4 23)
+row: 9022 | 9000 | 5
+tag: SELECT 1
+
+=== #13 (line 14)
+select count(*), sum(attnum) from pg_attribute where attrelid = 't'::regclass and attnum > 0;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 400 | 80200
+tag: SELECT 1
+
+=== #14 (line 15)
+insert into t default values returning column_number_1, column_number_400;
+--
+columns: column_number_1 (int4 23) | column_number_400 (int4 23)
+row: 1 | 400
+tag: INSERT 0 1
+
+=== #15 (line 16)
+alter table t add column last text;
+--
+tag: ALTER TABLE
+
+=== #16 (line 17)
+select length(obj_description('big_definitions'::regnamespace, 'pg_namespace'));
+--
+columns: length (int4 23)
+row: 20000
+tag: SELECT 1
+
+=== #17 (line 18)
+select count(*), min(enumlabel), max(enumsortorder) from pg_enum where enumtypid = 'e'::regtype;
+--
+columns: count (int8 20) | min (text 25) | max (float4 700)
+row: 1500 | label_number_1 | 1500
+tag: SELECT 1
+
+=== #18 (line 19)
+select 'label_number_1500'::e > 'label_number_2'::e;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #19 (line 20)
+alter type e add value 'one more';
+--
+tag: ALTER TYPE
+
+=== #20 (line 21)
+select length(pg_get_expr(adbin, adrelid)) from pg_attrdef where adrelid = 'c'::regclass;
+--
+columns: length (int4 23)
+row: 20008
+tag: SELECT 1
+
+=== #21 (line 22)
+insert into c values (repeat('x',20000));
+--
+ERROR 23514 new row for relation "c" violates check constraint "c_a_check"
+
+=== #22 (line 23)
+select length(pg_get_expr(conbin, conrelid)) > 20000 from pg_constraint where conrelid = 'c'::regclass;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #23 (line 24)
+select length(pg_get_indexdef('s_a_idx'::regclass)) > 12000;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #24 (line 26)
+do $$ begin execute 'create or replace function g() returns int language sql as ' || quote_literal('select length(' || quote_literal(repeat('z',200000)) || ')'); end $$;
+--
+tag: DO
+
+=== #25 (line 27)
+select g();
+--
+columns: g (int4 23)
+row: 200000
+tag: SELECT 1
+
+=== #26 (line 28)
+create or replace function g() returns int language sql as 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #27 (line 29)
+select g(), length(prosrc) from pg_proc where oid = 'g'::regproc;
+--
+columns: g (int4 23) | length (int4 23)
+row: 1 | 8
+tag: SELECT 1
+
+=== #28 (line 30)
+do $$ begin execute 'create or replace view w as select ' || quote_literal(repeat('w',100000)) || '::text as a'; end $$;
+--
+tag: DO
+
+=== #29 (line 31)
+select length(a) from w;
+--
+columns: length (int4 23)
+row: 100000
+tag: SELECT 1
+
+=== #30 (line 32)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #31 (line 33)
+do $$ begin execute 'create or replace function g() returns int language sql as ' || quote_literal('select length(' || quote_literal(repeat('z',70000)) || ')'); end $$;
+--
+tag: DO
+transaction status: T
+
+=== #32 (line 34)
+select g();
+--
+columns: g (int4 23)
+row: 70000
+tag: SELECT 1
+transaction status: T
+
+=== #33 (line 35)
+rollback;
+--
+tag: ROLLBACK
+
+=== #34 (line 36)
+select g();
+--
+columns: g (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #35 (line 37)
+comment on schema big_definitions is null;
+--
+tag: COMMENT
+
+=== #36 (line 38)
+select obj_description('big_definitions'::regnamespace, 'pg_namespace');
+--
+columns: obj_description (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #37 (line 39)
+set client_min_messages = warning;
+--
+tag: SET
+
+=== #38 (line 40)
+drop schema big_definitions cascade;
+--
+tag: DROP SCHEMA
+
+=== #39 (line 41)
+select count(*) from pg_proc where proname = 'f' and prosrc like '%perform 1; perform 1;%';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1

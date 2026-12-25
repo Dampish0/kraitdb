@@ -1,0 +1,498 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA e2e_sg;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+SET search_path=e2e_sg;
+--
+tag: SET
+
+=== #3 (line 4)
+SELECT '12:34:56.789'::time(0), '12:34:56.789'::time(2);
+--
+columns: time (time 1083) | time (time 1083)
+row: 12:34:57 | 12:34:56.79
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT '2020-01-01 12:34:56.789'::timestamp(0), '2020-01-01 12:34:56.789'::timestamp(1);
+--
+columns: timestamp (timestamp 1114) | timestamp (timestamp 1114)
+row: 2020-01-01 12:34:57 | 2020-01-01 12:34:56.8
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT '2020-01-01 12:34:56.789+00'::timestamptz(0) AT TIME ZONE 'UTC';
+--
+columns: timezone (timestamp 1114)
+row: 2020-01-01 12:34:57
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT '1 day 12:34:56.789'::interval(0), '12:34:56.789'::interval second(1);
+--
+columns: interval (? 1186) | interval (? 1186)
+row: 1 day 12:34:57 | 12:34:56.8
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT '12:34:56.789+02'::timetz(0);
+--
+columns: timetz (? 1266)
+row: 12:34:57+02
+tag: SELECT 1
+
+=== #8 (line 9)
+CREATE TABLE tp(a time(0), b timestamp(1), c timestamptz(2), d interval(1), e timetz(1));
+--
+tag: CREATE TABLE
+
+=== #9 (line 10)
+INSERT INTO tp VALUES ('12:34:56.789','2020-01-01 12:34:56.789','2020-01-01 12:34:56.789+00','12:34:56.789','12:34:56.789+00');
+--
+tag: INSERT 0 1
+
+=== #10 (line 11)
+SET timezone='UTC';
+--
+tag: SET
+
+=== #11 (line 12)
+SELECT * FROM tp;
+--
+columns: a (time 1083) | b (timestamp 1114) | c (timestamptz 1184) | d (? 1186) | e (? 1266)
+row: 12:34:57 | 2020-01-01 12:34:56.8 | 2020-01-01 12:34:56.79+00 | 12:34:56.8 | 12:34:56.8+00
+tag: SELECT 1
+
+=== #12 (line 13)
+SELECT table_name, column_name, datetime_precision FROM information_schema.columns WHERE table_schema='e2e_sg' ORDER BY ordinal_position;
+--
+columns: table_name (name 19) | column_name (name 19) | datetime_precision (int4 23)
+row: tp | a | 0
+row: tp | b | 1
+row: tp | c | 2
+row: tp | d | 1
+row: tp | e | 1
+tag: SELECT 5
+
+=== #13 (line 14)
+INSERT INTO tp(a) VALUES ('23:59:59.9');
+--
+tag: INSERT 0 1
+
+=== #14 (line 15)
+SELECT a FROM tp ORDER BY a;
+--
+columns: a (time 1083)
+row: 12:34:57
+row: 24:00:00
+tag: SELECT 2
+
+=== #15 (line 16)
+CREATE VIEW tv AS SELECT current_time(0) AS a, current_timestamp(2) AS b, localtime(1) AS c, localtimestamp(3) AS d, a::time(1) AS e FROM tp;
+--
+tag: CREATE VIEW
+
+=== #16 (line 17)
+SELECT pg_get_viewdef('tv'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT CURRENT_TIME(0) AS a,\n    CURRENT_TIMESTAMP(2) AS b,\n    LOCALTIME(1) AS c,\n    LOCALTIMESTAMP(3) AS d,\n    (a)::time(1) without time zone AS e\n   FROM tp;"
+tag: SELECT 1
+
+=== #17 (line 18)
+SELECT '1'::timestamp(-1);
+--
+ERROR 42601 syntax error at or near "-" [position 23]
+
+=== #18 (line 19)
+SELECT current_time(0) IS NULL, current_timestamp(2) IS NULL, localtime(1) IS NULL, localtimestamp(3) IS NULL;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | f | f | f
+tag: SELECT 1
+
+=== #19 (line 20)
+SELECT random(1.5,1.5), random(2,2), random(3::bigint,3::bigint);
+--
+columns: random (numeric 1700) | random (int4 23) | random (int8 20)
+row: 1.5 | 2 | 3
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT random(2,1);
+--
+ERROR 22023 lower bound must be less than or equal to upper bound
+
+=== #21 (line 22)
+SELECT random(2.0,1.0);
+--
+ERROR 22023 lower bound must be less than or equal to upper bound
+
+=== #22 (line 23)
+SELECT scale(random(1.50,2.125));
+--
+columns: scale (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #23 (line 24)
+CREATE TABLE pk(a int, b int, PRIMARY KEY (a) INCLUDE (b));
+--
+tag: CREATE TABLE
+
+=== #24 (line 25)
+CREATE TABLE uq(a int, b int, CONSTRAINT q UNIQUE (a) INCLUDE (b));
+--
+tag: CREATE TABLE
+
+=== #25 (line 26)
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname IN ('pk_pkey','q') ORDER BY 1;
+--
+columns: pg_get_constraintdef (text 25)
+row: PRIMARY KEY (a) INCLUDE (b)
+row: UNIQUE (a) INCLUDE (b)
+tag: SELECT 2
+
+=== #26 (line 27)
+CREATE TABLE it(a int, b int);
+--
+tag: CREATE TABLE
+
+=== #27 (line 28)
+INSERT INTO pk VALUES (1,2),(3,4);
+--
+tag: INSERT 0 2
+
+=== #28 (line 29)
+INSERT INTO it TABLE pk;
+--
+tag: INSERT 0 2
+
+=== #29 (line 30)
+INSERT INTO it (b) TABLE uq;
+--
+ERROR 42601 INSERT has more expressions than target columns
+
+=== #30 (line 31)
+SELECT * FROM it ORDER BY 1;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+row: 3 | 4
+tag: SELECT 2
+
+=== #31 (line 32)
+CREATE TABLE ct AS TABLE it;
+--
+tag: SELECT 2
+
+=== #32 (line 33)
+TABLE it UNION ALL TABLE ct ORDER BY 1;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+row: 1 | 2
+row: 3 | 4
+row: 3 | 4
+tag: SELECT 4
+
+=== #33 (line 34)
+WITH x AS (TABLE it) SELECT count(*) FROM x;
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #34 (line 35)
+SELECT -'01:00'::interval, - '12:00'::time;
+--
+columns: ?column? (? 1186) | ?column? (? 1186)
+row: -01:00:00 | -12:00:00
+tag: SELECT 1
+
+=== #35 (line 36)
+SELECT array[[1,2],[3,4]][2][1], (array[1,2,3])[2:3];
+--
+ERROR 42601 syntax error at or near "[" [position 26]
+
+=== #36 (line 37)
+INSERT INTO it (TABLE pk);
+--
+tag: INSERT 0 2
+
+=== #37 (line 38)
+EXPLAIN (COSTS OFF) TABLE it;
+--
+columns: "QUERY PLAN" (text 25)
+row: Seq Scan on it
+tag: EXPLAIN
+
+=== #38 (line 39)
+SELECT (TABLE pk LIMIT 1) IS NULL;
+--
+ERROR 42601 subquery must return only one column [position 8]
+
+=== #39 (line 40)
+SELECT EXISTS (TABLE pk), 1 IN (SELECT a FROM (TABLE pk) q);
+--
+columns: exists (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #40 (line 41)
+TABLE ONLY it ORDER BY a LIMIT 1;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+tag: SELECT 1
+
+=== #41 (line 42)
+PREPARE p AS TABLE it ORDER BY a;
+--
+tag: PREPARE
+
+=== #42 (line 43)
+EXECUTE p;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+row: 1 | 2
+row: 3 | 4
+row: 3 | 4
+tag: SELECT 4
+
+=== #43 (line 44)
+TABLE nope;
+--
+ERROR 42P01 relation "nope" does not exist [position 7]
+
+=== #44 (line 45)
+SELECT setseed(0.5);
+--
+columns: setseed (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #45 (line 46)
+SELECT random(1.5,2.75), random(-1000000000000.123,1e20), random(0,1e40);
+--
+columns: random (numeric 1700) | random (numeric 1700) | random (numeric 1700)
+row: 2.55 | 14265733574526792301.036 | 5657237383526209642858018719745188247218
+tag: SELECT 1
+
+=== #46 (line 47)
+SELECT random(0.0001,0.00010000000000000000001), random(1::numeric,10), random(0,1.23456789012345678901234567890);
+--
+columns: random (numeric 1700) | random (numeric 1700) | random (numeric 1700)
+row: 0.00010000000000000000001 | 10 | 0.09980034887931024652833466473
+tag: SELECT 1
+
+=== #47 (line 48)
+SELECT random('NaN'::numeric,1);
+--
+ERROR 22023 lower bound cannot be NaN
+
+=== #48 (line 49)
+SELECT random(1,'infinity'::numeric);
+--
+ERROR 22023 upper bound cannot be infinity
+
+=== #49 (line 50)
+SELECT uuid_extract_version(gen_random_uuid()), uuid_extract_version('00000000-0000-0000-0000-000000000000');
+--
+columns: uuid_extract_version (int2 21) | uuid_extract_version (int2 21)
+row: 4 | NULL
+tag: SELECT 1
+
+=== #50 (line 51)
+SELECT uuid_extract_version('C232AB00-9414-11EC-B3C8-9F6BDECED846'), uuid_extract_timestamp('C232AB00-9414-11EC-B3C8-9F6BDECED846');
+--
+columns: uuid_extract_version (int2 21) | uuid_extract_timestamp (timestamptz 1184)
+row: 1 | 2022-02-22 19:22:22+00
+tag: SELECT 1
+
+=== #51 (line 52)
+SELECT uuid_extract_timestamp(gen_random_uuid());
+--
+columns: uuid_extract_timestamp (timestamptz 1184)
+row: NULL
+tag: SELECT 1
+
+=== #52 (line 53)
+SELECT - time '10:00';
+--
+columns: ?column? (? 1186)
+row: -10:00:00
+tag: SELECT 1
+
+=== #53 (line 54)
+SELECT + time '10:00';
+--
+ERROR 42883 operator does not exist: + time without time zone [position 8]
+
+=== #54 (line 55)
+SELECT - timetz '10:00+01';
+--
+ERROR 42883 operator does not exist: - time with time zone [position 8]
+
+=== #55 (line 56)
+SELECT - date '2020-01-01';
+--
+ERROR 42883 operator does not exist: - date [position 8]
+
+=== #56 (line 57)
+SELECT - text 'a';
+--
+ERROR 42883 operator does not exist: - text [position 8]
+
+=== #57 (line 58)
+SELECT - '5';
+--
+ERROR 42725 operator is not unique: - unknown [position 8]
+
+=== #58 (line 59)
+SELECT array[[1,2],[3,4]][2][1];
+--
+ERROR 42601 syntax error at or near "[" [position 26]
+
+=== #59 (line 60)
+SELECT (array[[1,2],[3,4]])[2][1];
+--
+columns: array (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #60 (line 61)
+SELECT array[1,2][1];
+--
+ERROR 42601 syntax error at or near "[" [position 18]
+
+=== #61 (line 62)
+SELECT array(select 1)[1];
+--
+ERROR 42601 syntax error at or near "[" [position 23]
+
+=== #62 (line 63)
+SELECT row(1,2)[1];
+--
+ERROR 42601 syntax error at or near "[" [position 16]
+
+=== #63 (line 64)
+SELECT (row(1,2)).f1;
+--
+columns: f1 (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #64 (line 65)
+SELECT now()[1];
+--
+ERROR 42601 syntax error at or near "[" [position 13]
+
+=== #65 (line 66)
+SELECT '{1,2}'::int[][1];
+--
+columns: int4 (? 1007)
+row: {1,2}
+tag: SELECT 1
+
+=== #66 (line 67)
+SELECT ('{1,2}'::int[])[1];
+--
+columns: int4 (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #67 (line 68)
+SELECT '{1,2}'[1];
+--
+ERROR 42601 syntax error at or near "[" [position 15]
+
+=== #68 (line 69)
+SELECT a[1] FROM (SELECT array[1] AS a) q;
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #69 (line 70)
+SELECT q.a[1] FROM (SELECT array[1] AS a) q;
+--
+columns: a (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #70 (line 71)
+SELECT (SELECT array[1])[1];
+--
+columns: array (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #71 (line 72)
+SELECT CASE WHEN true THEN array[1] END[1];
+--
+ERROR 42601 syntax error at or near "[" [position 40]
+
+=== #72 (line 73)
+SET standard_conforming_strings=off;
+--
+tag: SET
+
+=== #73 (line 74)
+SELECT 'a\nb', 'a\\b', E'x\ty', 'pl''ain', 'c\'d';
+--
+notice: WARNING 22P06 nonstandard use of escape in a string literal [position 8]
+notice: WARNING 22P06 nonstandard use of \\ in a string literal [position 16]
+notice: WARNING 22P06 nonstandard use of \' in a string literal [position 44]
+columns: ?column? (text 25) | ?column? (text 25) | ?column? (text 25) | ?column? (text 25) | ?column? (text 25)
+row: "a\nb" | "a\\b" | "x\ty" | pl'ain | c'd
+tag: SELECT 1
+
+=== #74 (line 75)
+SELECT'q\\w';
+--
+notice: WARNING 22P06 nonstandard use of \\ in a string literal [position 7]
+columns: ?column? (text 25)
+row: "q\\w"
+tag: SELECT 1
+
+=== #75 (line 76)
+SELECT U&'d\0061t';
+--
+ERROR 0A000 unsafe use of string constant with Unicode escapes [position 8]
+
+=== #76 (line 77)
+SET escape_string_warning=off;
+--
+tag: SET
+
+=== #77 (line 78)
+SELECT 'a\\b' AS "c\d", $$a\b$$;
+--
+columns: "c\\d" (text 25) | ?column? (text 25)
+row: "a\\b" | "a\\b"
+tag: SELECT 1
+
+=== #78 (line 79)
+SHOW standard_conforming_strings;
+--
+columns: standard_conforming_strings (text 25)
+row: off
+tag: SHOW
+
+=== #79 (line 80)
+SET standard_conforming_strings=on;
+--
+tag: SET
+
+=== #80 (line 81)
+DROP SCHEMA e2e_sg CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 6 other objects
+tag: DROP SCHEMA

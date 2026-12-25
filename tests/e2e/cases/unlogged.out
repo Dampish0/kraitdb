@@ -1,0 +1,268 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w18_unlogged CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA w18_unlogged;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path TO w18_unlogged;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE UNLOGGED TABLE u(x serial PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+INSERT INTO u(v) VALUES ('a'),('b');
+--
+tag: INSERT 0 2
+
+=== #6 (line 8)
+SELECT * FROM u ORDER BY x;
+--
+columns: x (int4 23) | v (text 25)
+row: 1 | a
+row: 2 | b
+tag: SELECT 2
+
+=== #7 (line 9)
+CREATE UNLOGGED TABLE u2 AS SELECT 1 AS q;
+--
+tag: SELECT 1
+
+=== #8 (line 10)
+CREATE UNLOGGED VIEW uv AS SELECT 1;
+--
+ERROR 42601 views cannot be unlogged because they do not have storage
+
+=== #9 (line 11)
+CREATE UNLOGGED MATERIALIZED VIEW um AS SELECT 1;
+--
+ERROR 0A000 materialized views cannot be unlogged
+
+=== #10 (line 12)
+CREATE TABLE a(x int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #11 (line 13)
+SELECT relname, relpersistence, relkind FROM pg_class WHERE relnamespace = 'w18_unlogged'::regnamespace ORDER BY 1;
+--
+columns: relname (name 19) | relpersistence (char 18) | relkind (char 18)
+row: a | p | r
+row: a_pkey | p | i
+row: u | u | r
+row: u2 | u | r
+row: u_pkey | u | i
+row: u_x_seq | u | S
+tag: SELECT 6
+
+=== #12 (line 14)
+CREATE TABLE perm(r int REFERENCES u);
+--
+ERROR 42P16 constraints on permanent tables may reference only permanent tables
+
+=== #13 (line 15)
+CREATE TEMP TABLE tp(x int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #14 (line 16)
+CREATE UNLOGGED TABLE ur(r int REFERENCES a, s int REFERENCES u);
+--
+tag: CREATE TABLE
+
+=== #15 (line 17)
+CREATE UNLOGGED TABLE ur2(r int REFERENCES tp);
+--
+ERROR 42P16 constraints on unlogged tables may reference only permanent or unlogged tables
+
+=== #16 (line 18)
+CREATE TABLE pr2(r int REFERENCES tp);
+--
+ERROR 42P16 constraints on permanent tables may reference only permanent tables
+
+=== #17 (line 19)
+CREATE TEMP TABLE tr(r int REFERENCES a);
+--
+ERROR 42P16 constraints on temporary tables may reference only temporary tables
+
+=== #18 (line 20)
+ALTER TABLE a ADD CONSTRAINT back FOREIGN KEY (x) REFERENCES u;
+--
+ERROR 42P16 constraints on permanent tables may reference only permanent tables
+
+=== #19 (line 21)
+ALTER TABLE u SET LOGGED;
+--
+tag: ALTER TABLE
+
+=== #20 (line 22)
+ALTER TABLE u SET UNLOGGED;
+--
+tag: ALTER TABLE
+
+=== #21 (line 23)
+ALTER TABLE ur SET LOGGED;
+--
+ERROR 42P16 could not change table "ur" to logged because it references unlogged table "u"
+
+=== #22 (line 24)
+ALTER TABLE a SET UNLOGGED;
+--
+tag: ALTER TABLE
+
+=== #23 (line 25)
+ALTER TABLE a SET LOGGED;
+--
+tag: ALTER TABLE
+
+=== #24 (line 26)
+ALTER TABLE tp SET LOGGED;
+--
+ERROR 42P16 cannot change logged status of table "tp" because it is temporary
+
+=== #25 (line 27)
+ALTER TABLE tp SET UNLOGGED;
+--
+ERROR 42P16 cannot change logged status of table "tp" because it is temporary
+
+=== #26 (line 28)
+ALTER TABLE nope SET LOGGED;
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #27 (line 29)
+CREATE VIEW vv AS SELECT 1 AS q;
+--
+tag: CREATE VIEW
+
+=== #28 (line 30)
+ALTER TABLE vv SET UNLOGGED;
+--
+ERROR 42809 ALTER action SET UNLOGGED cannot be performed on relation "vv"
+
+=== #29 (line 31)
+CREATE INDEX i3 ON u(v);
+--
+tag: CREATE INDEX
+
+=== #30 (line 32)
+ALTER TABLE i3 SET UNLOGGED;
+--
+ERROR 42809 ALTER action SET UNLOGGED cannot be performed on relation "i3"
+
+=== #31 (line 33)
+CREATE MATERIALIZED VIEW m AS SELECT 1 AS q;
+--
+tag: SELECT 1
+
+=== #32 (line 34)
+ALTER TABLE m SET UNLOGGED;
+--
+ERROR 42809 ALTER action SET UNLOGGED cannot be performed on relation "m"
+
+=== #33 (line 35)
+ALTER TABLE u SET LOGGED, SET UNLOGGED;
+--
+ERROR 0A000 cannot change persistence setting twice
+
+=== #34 (line 36)
+SELECT relname, relpersistence FROM pg_class WHERE relnamespace = 'w18_unlogged'::regnamespace ORDER BY 1;
+--
+columns: relname (name 19) | relpersistence (char 18)
+row: a | p
+row: a_pkey | p
+row: i3 | u
+row: m | p
+row: u | u
+row: u2 | u
+row: u_pkey | u
+row: u_x_seq | u
+row: ur | u
+row: vv | p
+tag: SELECT 10
+
+=== #35 (line 37)
+ALTER TABLE ur DROP CONSTRAINT ur_s_fkey;
+--
+tag: ALTER TABLE
+
+=== #36 (line 38)
+ALTER TABLE ur SET LOGGED;
+--
+tag: ALTER TABLE
+
+=== #37 (line 39)
+CREATE TABLE p(x int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #38 (line 40)
+CREATE TABLE ch(r int REFERENCES p);
+--
+tag: CREATE TABLE
+
+=== #39 (line 41)
+ALTER TABLE p SET UNLOGGED;
+--
+ERROR 42P16 could not change table "p" to unlogged because it references logged table "ch"
+
+=== #40 (line 42)
+ALTER TABLE ch SET UNLOGGED;
+--
+tag: ALTER TABLE
+
+=== #41 (line 43)
+ALTER TABLE p SET UNLOGGED;
+--
+tag: ALTER TABLE
+
+=== #42 (line 44)
+ALTER TABLE ch SET LOGGED;
+--
+ERROR 42P16 could not change table "ch" to logged because it references unlogged table "p"
+
+=== #43 (line 45)
+CREATE TABLE self(x int PRIMARY KEY, y int REFERENCES self);
+--
+tag: CREATE TABLE
+
+=== #44 (line 46)
+ALTER TABLE self SET UNLOGGED;
+--
+tag: ALTER TABLE
+
+=== #45 (line 47)
+ALTER TABLE self SET LOGGED;
+--
+tag: ALTER TABLE
+
+=== #46 (line 48)
+ALTER TABLE u SET UNLOGGED, ADD COLUMN z int;
+--
+tag: ALTER TABLE
+
+=== #47 (line 49)
+SELECT * FROM u ORDER BY x;
+--
+columns: x (int4 23) | v (text 25) | z (int4 23)
+row: 1 | a | NULL
+row: 2 | b | NULL
+tag: SELECT 2
+
+=== #48 (line 51)
+-- setup
+DROP SCHEMA w18_unlogged CASCADE;
+--
+(setup: output not checked)

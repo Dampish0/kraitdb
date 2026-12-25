@@ -1,0 +1,181 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+create schema regclass_columns; set search_path=regclass_columns;
+--
+tag: CREATE SCHEMA
+tag: SET
+
+=== #2 (line 2)
+create table split(id int, k text, primary key(id,k)) partition by range(id);
+--
+tag: CREATE TABLE
+
+=== #3 (line 3)
+create table split_low partition of split for values from (minvalue) to (10);
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+create table split_mid partition of split for values from (10) to (20) partition by list(k);
+--
+tag: CREATE TABLE
+
+=== #5 (line 5)
+create table split_mid_a partition of split_mid for values in ('a','A');
+--
+tag: CREATE TABLE
+
+=== #6 (line 6)
+select relid::text from pg_partition_tree('split') order by 1;
+--
+columns: relid (text 25)
+row: split
+row: split_low
+row: split_mid
+row: split_mid_a
+tag: SELECT 4
+
+=== #7 (line 7)
+select relid from pg_partition_tree('split') order by 1;
+--
+columns: relid (? 2205)
+row: split
+row: split_low
+row: split_mid
+row: split_mid_a
+tag: SELECT 4
+
+=== #8 (line 8)
+select x::text from pg_partition_ancestors('split_mid_a') x;
+--
+columns: x (text 25)
+row: split_mid_a
+row: split_mid
+row: split
+tag: SELECT 3
+
+=== #9 (line 9)
+select inhrelid::regclass::text, (select relid::text from pg_partition_tree('split') limit 1) from pg_inherits where inhparent='split'::regclass order by 1;
+--
+columns: inhrelid (text 25) | relid (text 25)
+row: split_low | split
+row: split_mid | split
+tag: SELECT 2
+
+=== #10 (line 10)
+select conrelid::regclass::text, conindid::text from pg_constraint where conname='split_pkey' limit 0;
+--
+columns: conrelid (text 25) | conindid (text 25)
+tag: SELECT 0
+
+=== #11 (line 11)
+select c::text, c, length(c::text) from (select 'pg_class'::regclass c union all select 'pg_type'::regclass) s order by 1;
+--
+columns: c (text 25) | c (? 2205) | length (int4 23)
+row: pg_class | pg_class | 8
+row: pg_type | pg_type | 7
+tag: SELECT 2
+
+=== #12 (line 12)
+with x as (select 'int4'::regtype t) select t::text, t::text || '!' from x;
+--
+columns: t (text 25) | ?column? (text 25)
+row: integer | integer!
+tag: SELECT 1
+
+=== #13 (line 13)
+create table q1(a int); create table q2(a int);
+--
+tag: CREATE TABLE
+tag: CREATE TABLE
+
+=== #14 (line 14)
+select r, r::text from (select oid::regclass r, relname n from pg_class where relname in ('q1','q2')) x order by n;
+--
+columns: r (? 2205) | r (text 25)
+row: q1 | q1
+row: q2 | q2
+tag: SELECT 2
+
+=== #15 (line 15)
+select r::text, r = 'q1'::regclass from (select oid::regclass r from pg_class where relname='q1' union all select 'q2'::regclass) x order by 1;
+--
+columns: r (text 25) | ?column? (bool 16)
+row: q1 | t
+row: q2 | f
+tag: SELECT 2
+
+=== #16 (line 16)
+with c as materialized (select 'q1'::regclass r) select r, r::oid = 'q1'::regclass::oid, r||'x', concat(r,'y') from c group by r;
+--
+columns: r (? 2205) | ?column? (bool 16) | ?column? (text 25) | concat (text 25)
+row: q1 | t | q1x | q1y
+tag: SELECT 1
+
+=== #17 (line 17)
+select format('%s %I', r, r) from (select 'q1'::regclass r) x;
+--
+columns: format (text 25)
+row: q1 q1
+tag: SELECT 1
+
+=== #18 (line 18)
+select r::regtype from (select pg_typeof(1) r) x;
+--
+columns: r (? 2206)
+row: integer
+tag: SELECT 1
+
+=== #19 (line 19)
+select r::text, pg_typeof(r) from (select pg_typeof(1) r) x;
+--
+columns: r (text 25) | pg_typeof (? 2206)
+row: integer | regtype
+tag: SELECT 1
+
+=== #20 (line 20)
+drop table q1,q2;
+--
+tag: DROP TABLE
+
+=== #21 (line 21)
+select 'q1'::regclass||'x', concat('q1'::regclass,'y'), concat_ws('-','q1'::regclass,1), format('%s','q1'::regclass), quote_literal('q1'::regclass), quote_nullable('q1'::regclass);
+--
+ERROR 42P01 relation "q1" does not exist [position 8]
+
+=== #22 (line 22)
+select r||'x', concat(r,'y'), concat_ws('-',r,1), format('%s',r), quote_literal(r), quote_nullable(r) from (select 'q1'::regclass r) x;
+--
+ERROR 42P01 relation "q1" does not exist [position 116]
+
+=== #23 (line 23)
+select tableoid::regclass||'x', format('%I',tableoid::regclass) from q1;
+--
+ERROR 42P01 relation "q1" does not exist [position 70]
+
+=== #24 (line 24)
+select string_agg(r::text,','), min(r::text) from (select 'q1'::regclass r) x;
+--
+ERROR 42P01 relation "q1" does not exist [position 59]
+
+=== #25 (line 25)
+select string_agg(x.oid::regclass::text,',') from pg_class x where relname='q1';
+--
+columns: string_agg (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #26 (line 26)
+select 'int4'::regtype||'', format('%s','int4'::regtype), 'x'||'int4'::regtype;
+--
+columns: ?column? (text 25) | format (text 25) | ?column? (text 25)
+row: integer | integer | xinteger
+tag: SELECT 1
+
+=== #27 (line 27)
+drop schema regclass_columns cascade;
+--
+notice: NOTICE 00000 drop cascades to table split
+tag: DROP SCHEMA

@@ -2,7 +2,9 @@
 //! preserve literal spelling and defer evaluation (including errors) to use.
 //! All lengths are checked before reading. Never allocate from a stored count.
 
-use super::{alter, ColumnDef, SqlError, Table, Type, MAX_COLUMNS};
+use super::{alter, ColumnDef, Row, SqlError, Table, Type, Value, MAX_COLUMNS};
+use crate::parameters::{Deduplicate, Physical, Replica};
+use crate::partitions::{End, Key, KeyPart, Part, Span};
 use sql::{BinaryOp, Expr, ExprKind, TypeName, UnaryOp, WhenClause};
 use std::collections::{BTreeMap, BTreeSet};
 use store::Txn;
@@ -15,6 +17,11 @@ const VERSION: u8 = 6;
 const EXTENDED: u8 = 160;
 /// Access method envelope (hash, GIN, GiST indexes); see docs/catalog.md.
 const ACCESS: u8 = 220;
+/// The column type extension (123) of a table that has a built-in domain, such
+/// as `oid`; see `builtin_domains`.
+const BUILTIN_TYPES: u8 = 158;
+/// Precedes the column names that a view knows.
+const KNOWN: u8 = 119;
 
 fn timing(mode:Option<bool>) -> u8 {
     match mode { None=>0,Some(false)=>1,Some(true)=>2 }
@@ -25,8 +32,12 @@ impl crate::named::Named {
     pub fn save(&self, tx: &mut Txn, oid: u32) -> Result<(),SqlError> {
         let mut w = Writer(vec![self.tag(),1]);
         w.0.extend_from_slice(&self.schema.to_le_bytes());
+        // SET SCHEMA moves a range type and leaves its multirange.
+        if let crate::named::Data::Range(r) = &self.kind { w.0.extend_from_slice(&r.multi_schema.to_le_bytes()); }
         w.short(self.history.len())?;
         for src in &self.history { w.text(src)?; }
+        claim(tx,self.schema,&self.name)?;
+        if let crate::named::Data::Range(r) = &self.kind { claim(tx,r.multi_schema,&r.multi_name)?; }
         tx.catalog_put(oid,&w.0)
     }
 
@@ -35,17 +46,19 @@ impl crate::named::Named {
         let tag = r.byte()?;
         if r.byte()? != 1 { return Err(invalid()); }
         let schema = r.word()?;
+        let multi_schema = if tag == 153 { r.word()? } else { 0 };
         let mut definition: Option<Self> = None;
         for _ in 0..r.short()? {
             let src = r.text()?;
-            let mut statements = sql::parse(&src).map_err(|_| invalid())?;
+            let mut statements = sql::parse_stored(&src).map_err(|_| invalid())?;
             if let Some(sql::Statement::TypeDdl(n,a,_)) = statements.pop() {
                 if !statements.is_empty() { return Err(invalid()); }
-                if let Some(t) = &mut definition { t.alter(&a).map_err(|_| invalid())?; }
-                else { definition = Some(Self::new(schema,&n.name,&a).map_err(|_| invalid())?); }
+                if let Some(t) = &mut definition { t.alter(&a,&crate::named::stored_type).map_err(|_| invalid())?; }
+                else { definition = Some(Self::new(schema,&n.name,&a,&crate::named::stored_type).map_err(|_| invalid())?); }
                 definition.as_mut().ok_or_else(invalid)?.history.push(src);
             } else { return Err(invalid()); }
         }
+        if let Some(crate::named::Data::Range(x)) = definition.as_mut().map(|t| &mut t.kind) { x.multi_schema = multi_schema; }
         definition.filter(|t| t.tag() == tag && r.0.is_empty()).ok_or_else(invalid)
     }
 }
@@ -56,10 +69,78 @@ impl Namespace {
         w.text(&self.name)?;
         w.text(&self.owner)?;
         w.text(&self.comment)?;
+        // No object is in schema 0, so schema names can be there.
+        claim(tx,0,&self.name)?;
         tx.catalog_put(oid,&w.0)
     }
 }
 const INDEX_VERSION: u8 = 1;
+
+/// The table record's optional trailer and its flags.
+const TRAILER_VERSION: u8 = 1;
+const UNLOGGED: u8 = 1;
+const CLUSTERED: u8 = 2;
+/// A partitioned table or a partition, or a table of an inheritance tree.
+const PARTITIONED: u8 = 4;
+/// Starts the part of a table that inherits or is inherited from, where
+/// a partitioned table has 1 and a partition 0.
+const HEIRS: u8 = 2;
+/// Storage parameters.
+const OPTIONS: u8 = 8;
+const REPLICA: u8 = 16;
+/// Storage of columns, and checks with NO INHERIT.
+const DETAILS: u8 = 32;
+/// Columns or index keys have a `COLLATE`: (column, collation) pairs, then
+/// (index OID, key, collation) triples.
+const COLLATED: u8 = 64;
+/// Per-index details: btree operator classes, and the indexes that a failed
+/// CREATE INDEX CONCURRENTLY left invalid.
+const INDEX_DETAILS: u8 = 128;
+/// The key in the list of operator classes that holds a parameter instead:
+/// `deduplicate_items`.
+const DEDUPLICATE_KEY: usize = 0x4000;
+
+/// Hold a name in a schema, or a schema's own name in 0, for what the
+/// transaction defines.
+pub(super) fn claim(tx: &Txn, schema: u32, name: &str) -> Result<(), SqlError> {
+    tx.claim(schema, name, &|oid, bytes| takes(oid, bytes, schema, name))
+}
+
+/// Whether a catalog entry has this name. One that can't be read might.
+fn takes(oid: u32, bytes: &[u8], schema: u32, name: &str) -> bool {
+    let tag = bytes.first().copied().unwrap_or(0);
+    // Names are stored as they are, except that of a multirange.
+    if tag != 153 && !bytes.windows(name.len().max(1)).any(|w| w == name.as_bytes()) { return false; }
+    names(oid, bytes).map_or(true, |all| all.iter().any(|(s, n)| *s == schema && n == name))
+}
+
+/// The names that a catalog entry holds, each with its schema.
+fn names(oid: u32, bytes: &[u8]) -> Result<Vec<(u32, String)>, SqlError> {
+    if let [244, version, data @ ..] = bytes {
+        let s = crate::sequence::Sequence::decode(oid, *version, data)?;
+        return Ok(vec![(s.schema, s.name)]);
+    }
+    match bytes.first() {
+        Some(124 | 125 | 126 | 153) => {
+            let t = crate::named::Named::read(bytes)?;
+            let mut all = vec![(t.schema, t.name.clone())];
+            if let crate::named::Data::Range(r) = &t.kind { all.push((r.multi_schema, r.multi_name.clone())); }
+            Ok(all)
+        }
+        Some(&crate::large_objects::TAG) => Ok(Vec::new()),
+        Some(&SCHEMA) => {
+            let mut r = Reader(bytes);
+            r.byte()?;
+            Ok(vec![(0, r.text()?)])
+        }
+        _ if super::functions_user::Catalog::default().load(oid, bytes)? => Ok(Vec::new()),
+        _ => {
+            let t = Reader(bytes).table(oid)?;
+            let indexes = t.indexes.iter().map(|x| (t.schema, x.spec.name.clone()));
+            Ok(std::iter::once((t.schema, t.name.clone())).chain(indexes).collect())
+        }
+    }
+}
 
 fn invalid() -> SqlError {
     SqlError::new("XX001", "invalid table definition in rattleDB catalog".to_string())
@@ -83,9 +164,20 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
             objects.sequences.insert(seq.key(), seq);
             continue;
         }
-        if matches!(bytes.first(),Some(124|125|126)) {
+        if matches!(bytes.first(),Some(124|125|126|153)) {
             if oid < 16384 || !seen.insert(oid) { return Err(invalid()); }
-            objects.types.insert(oid,crate::named::Named::read(&bytes)?);
+            let named = crate::named::Named::read(&bytes)?;
+            if matches!(named.kind,crate::named::Data::Range(_)) {
+                // The multirange's OIDs are the record's too.
+                let multi = crate::ranges_user::multi_oid(oid);
+                if !seen.insert(multi) { return Err(invalid()); }
+            }
+            crate::ranges_user::register(&mut objects.types,oid,named);
+            continue;
+        }
+        if bytes.first() == Some(&crate::large_objects::TAG) {
+            if !seen.insert(oid) { return Err(invalid()); }
+            crate::large_objects::open_record(tx,&bytes)?;
             continue;
         }
         if objects.load(oid, &bytes)? { if !seen.insert(oid) { return Err(invalid()); } continue; }
@@ -141,6 +233,8 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
 
 impl Table {
     pub fn save(&self, tx: &mut Txn) -> Result<(), SqlError> {
+        claim(tx,self.schema,&self.name)?;
+        for x in &self.indexes { claim(tx,self.schema,&x.spec.name)?; }
         // The view envelope precedes a complete versioned table record.
         let mut w = Writer(Vec::new());
         if let Some(view) = &self.view {
@@ -156,10 +250,15 @@ impl Table {
                 w.short(view.calls.len())?;
                 for &id in &view.calls { w.oid(id); }
             }
+            if !view.known.is_empty() {
+                w.0.push(KNOWN);
+                w.known(&view.known)?;
+            }
         }
         // OID extensions live outside the base format, including on views.
         if self.columns.iter().any(|c| c.domain != 0 || matches!(c.ty.element().unwrap_or(c.ty),Type::Named(_))) {
-            w.0.push(123);
+            // An older server would take these for bigint and text, and check nothing.
+            w.0.push(if self.columns.iter().any(|c| crate::builtin_domains::is(c.domain)) { BUILTIN_TYPES } else { 123 });
             w.short(self.columns.len())?;
             for c in &self.columns {
                 w.0.extend_from_slice(&c.domain.to_le_bytes());
@@ -267,6 +366,50 @@ impl Table {
             w.short(*n)?;
             w.text(comment)?;
         }
+        let clustered = self.indexes.iter().position(|x| x.extra.clustered);
+        let columns: Vec<_> = self.columns.iter().enumerate().filter(|(_,c)| c.collation != 0).collect();
+        let keys: Vec<_> = self.indexes.iter().flat_map(|x| x.extra.collations.iter().map(move |(&k,&c)| (x.oid,k,c))).collect();
+        let flags = if self.unlogged { UNLOGGED } else { 0 } | if clustered.is_some() { CLUSTERED } else { 0 } |
+            if self.part.plain() { 0 } else { PARTITIONED } |
+            if self.settings.options.is_empty() { 0 } else { OPTIONS } | if self.settings.replica == Replica::Default { 0 } else { REPLICA } |
+            if self.columns.iter().any(|c| c.physical != Physical::default()) || self.rules.iter().any(|r| r.alone) { DETAILS } else { 0 } |
+            if columns.is_empty() && keys.is_empty() { 0 } else { COLLATED };
+        let classes: Vec<_> = self.indexes.iter().flat_map(|x| x.extra.classes.iter().map(move |(&k,&c)| (x.oid,k,c))).collect();
+        let broken: Vec<_> = self.indexes.iter().filter(|x| x.extra.invalid).map(|x| x.oid).collect();
+        // A parameter that only the catalog shows, under a key that no class has.
+        let classes: Vec<_> = classes.into_iter()
+            .chain(self.indexes.iter().flat_map(|x| x.extra.deduplicate.iter().map(move |d| (x.oid,DEDUPLICATE_KEY,d.code()))))
+            .collect();
+        let flags = flags | if classes.is_empty() && broken.is_empty() { 0 } else { INDEX_DETAILS };
+        if flags != 0 {
+            w.0.extend_from_slice(&[TRAILER_VERSION, flags]);
+            if let Some(position) = clustered { w.short(position)?; }
+            if flags & PARTITIONED != 0 { w.part(self)?; }
+            if flags & OPTIONS != 0 { w.pairs(&self.settings.options)?; }
+            if flags & REPLICA != 0 {
+                w.text(self.settings.replica.code())?;
+                w.short(self.indexes.iter().position(|x| x.extra.replica).map_or(0,|n| n.saturating_add(1)))?;
+            }
+            if flags & DETAILS != 0 {
+                for c in &self.columns {
+                    w.0.extend_from_slice(&[c.physical.storage,c.physical.compression]);
+                    w.pairs(&c.physical.options)?;
+                }
+                for r in &self.rules { w.flag(r.alone); }
+            }
+            if flags & COLLATED != 0 {
+                w.short(columns.len())?;
+                for (n,c) in columns { w.short(n)?; w.oid(c.collation); }
+                w.short(keys.len())?;
+                for (index,key,c) in keys { w.oid(index); w.short(key)?; w.oid(c); }
+            }
+            if flags & INDEX_DETAILS != 0 {
+                w.short(classes.len())?;
+                for (index,key,c) in classes { w.oid(index); w.short(key)?; w.oid(c); }
+                w.short(broken.len())?;
+                for index in broken { w.oid(index); }
+            }
+        }
         tx.catalog_put(self.oid, &w.0)
     }
 }
@@ -274,6 +417,69 @@ impl Table {
 struct Writer(Vec<u8>);
 
 impl Writer {
+    /// The partition key, the bound, and which index each index belongs to.
+    /// A table of an inheritance tree has a 2 and its own part in place of
+    /// the key and the bound.
+    fn part(&mut self, t: &Table) -> Result<(), SqlError> {
+        if !t.part.inherits.is_empty() || t.part.heirs {
+            self.0.push(HEIRS);
+            self.short(t.part.inherits.len())?;
+            for &oid in &t.part.inherits { self.oid(oid); }
+            for names in [&t.part.handed,&t.part.rules] {
+                self.short(names.len())?;
+                for name in names { self.text(name)?; }
+            }
+            self.flag(t.part.heirs);
+            for x in &t.indexes { self.text(x.extra.parent.as_deref().unwrap_or(""))?; }
+            return Ok(());
+        }
+        self.flag(t.part.key.is_some());
+        if let Some(key) = &t.part.key {
+            self.0.push(match key.strategy { sql::Strategy::Range => 0, sql::Strategy::List => 1, sql::Strategy::Hash => 2 });
+            self.short(key.parts.len())?;
+            for p in &key.parts {
+                self.short(p.slot)?;
+                if let Some((e,_)) = &p.expr { self.expr(e,sql::MAX_HEIGHT)?; }
+            }
+        }
+        self.flag(t.part.parent.is_some());
+        if let Some((oid,span)) = &t.part.parent {
+            self.oid(*oid);
+            match span {
+                Span::Default => self.0.push(0),
+                Span::List(values) => { self.0.push(1); self.row(values)?; }
+                Span::Range(from,to) => {
+                    self.0.push(2);
+                    for ends in [from,to] {
+                        self.short(ends.len())?;
+                        let mut values = Vec::new();
+                        for e in ends {
+                            self.0.push(match e { End::Min => 0, End::At(_) => 1, End::Max => 2 });
+                            if let End::At(v) = e { values.push(v.clone()); }
+                        }
+                        self.row(&values)?;
+                    }
+                }
+                Span::Hash(modulus,remainder) => { self.0.push(3); self.oid(*modulus); self.oid(*remainder); }
+            }
+        }
+        for x in &t.indexes { self.text(x.extra.parent.as_deref().unwrap_or(""))?; }
+        Ok(())
+    }
+
+    fn row(&mut self, values: &[Value]) -> Result<(), SqlError> {
+        let bytes = store::encode_row(values)?;
+        self.oid(u32::try_from(bytes.len()).map_err(|_| large())?);
+        self.0.extend_from_slice(&bytes);
+        Ok(())
+    }
+
+    fn pairs(&mut self, pairs: &[(String,String)]) -> Result<(), SqlError> {
+        self.short(pairs.len())?;
+        for (k,v) in pairs { self.text(k)?; self.text(v)?; }
+        Ok(())
+    }
+
     fn action(&mut self, action: &Action) -> Result<(), SqlError> {
         self.0.push(match action {
             Action::NoAction => 0, Action::Restrict => 1, Action::Cascade => 2,
@@ -295,8 +501,12 @@ impl Writer {
         Ok(())
     }
 
+    /// The length takes two bytes, or 0xffff and then four.
     fn text(&mut self, s: &str) -> Result<(), SqlError> {
-        self.short(s.len())?;
+        if s.len() < usize::from(u16::MAX) { self.short(s.len())?; } else {
+            self.short(usize::from(u16::MAX))?;
+            self.oid(u32::try_from(s.len()).map_err(|_| large())?);
+        }
         self.0.extend_from_slice(s.as_bytes());
         Ok(())
     }
@@ -310,7 +520,6 @@ impl Writer {
     fn expr(&mut self, e: &Expr, depth: usize) -> Result<(), SqlError> {
         use ExprKind::*;
         let d = depth.checked_sub(1).ok_or_else(large)?;
-        if self.0.len() > 8155 { return Err(large()); }
         match &e.kind {
             Null => self.0.push(0),
             Bool(b) => { self.0.push(1); self.flag(*b); }
@@ -377,7 +586,7 @@ impl Writer {
                 for n in &type_name.modifiers { self.0.extend_from_slice(&n.to_le_bytes()); }
                 self.expr(operand, d)?;
             }
-            Function { name, args, star, distinct } => {
+            Function { name, args, star, distinct, .. } => {
                 self.0.push(13);
                 self.text(name)?;
                 self.flag(*star);
@@ -437,8 +646,19 @@ impl<'a> Reader<'a> {
         Ok(u16::from_le_bytes(buf) as usize)
     }
 
+    fn known(&mut self) -> Result<Vec<Vec<String>>, SqlError> {
+        let mut lists = Vec::new();
+        for _ in 0..self.short()? {
+            let mut names = Vec::new();
+            for _ in 0..self.short()? { names.push(self.text()?); }
+            lists.push(names);
+        }
+        Ok(lists)
+    }
+
     fn text(&mut self) -> Result<String, SqlError> {
-        let n = self.short()?;
+        let mut n = self.short()?;
+        if n == usize::from(u16::MAX) { n = self.word()? as usize; }
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| invalid())
     }
 
@@ -488,10 +708,15 @@ impl<'a> Reader<'a> {
                 for _ in 0..self.short()? { calls.push(self.word()?); }
                 version=self.byte()?;
             }
-            Some(crate::views::Definition { materialized,invoker,populated,check,source,dependencies,calls })
+            let mut known=Vec::new();
+            if version==KNOWN {
+                known=self.known()?;
+                version=self.byte()?;
+            }
+            Some(crate::views::Definition { materialized,invoker,populated,check,source,dependencies,calls,known })
         } else { None };
         let mut types = Vec::new();
-        if version == 123 {
+        if version == 123 || version == BUILTIN_TYPES {
             for _ in 0..self.short()? { types.push((self.word()?,self.word()?)); }
             version = self.byte()?;
         }
@@ -539,6 +764,9 @@ impl<'a> Reader<'a> {
             buf.copy_from_slice(self.take(4)?);
             let max_length = match i32::from_le_bytes(buf) {
                 -1 => None,
+                n if n >= 0 && ty.element().unwrap_or(ty) == Type::Interval => Some(n as usize),
+                n if (0..=6).contains(&n) && crate::bind::timed(ty.element().unwrap_or(ty)) => Some(n as usize),
+                n if ty.element().unwrap_or(ty).is_bits() && n >= 1 && n as usize <= types::MAX_BITS => Some(n as usize),
                 n if n >= 4 && ty.element().unwrap_or(ty) == Type::Numeric => {
                     let raw = (n - 4) as usize;
                     let (p, s) = crate::bind::precision(raw);
@@ -564,8 +792,9 @@ impl<'a> Reader<'a> {
             };
             let generated = if extended && self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
             if generated.is_some() && (identity.is_some() || default.is_some()) { return Err(invalid()); }
-            let c = ColumnDef { generated, domain, identity, small, dimensions, name, ty, max_length, not_null, default };
-            alter::validate_default(&c).map_err(|_| invalid())?;
+            let c = ColumnDef { collation:0, physical:Default::default(), generated, domain, identity, small, dimensions, name, ty, max_length, not_null, default };
+            // A range type's constructor can't be looked up while loading.
+            alter::validate_default(&c,None).or_else(|e| if e.code == "42883" { Ok(()) } else { Err(invalid()) })?;
             columns.push(c);
         }
         let mut primary_key = Vec::new();
@@ -576,8 +805,8 @@ impl<'a> Reader<'a> {
             }
             primary_key.push(i);
         }
-        let mut base = Table { view,generated:Vec::new(),rules:Vec::new(),schema:2200,owner:String::new(),
-            comments:BTreeMap::new(),oid,name,columns,key_name,primary_key,indexes:Vec::new() };
+        let mut base = Table { unlogged:false, view,generated:Vec::new(),rules:Vec::new(),schema:2200,owner:String::new(),
+            comments:BTreeMap::new(),oid,name,columns,key_name,primary_key,indexes:Vec::new(),part:Default::default(),settings:Default::default() };
         base.bind_generated().map_err(|_|invalid())?;
         let mut indexes = Vec::new();
         let mut primary = false;
@@ -614,7 +843,7 @@ impl<'a> Reader<'a> {
                     }
                     if self.flag()? {
                         let e = self.expr(sql::MAX_HEIGHT)?;
-                        let b = base.stored(&e,"index predicate",None).map_err(|_|invalid())?;
+                        let b = base.stored(&e,"index predicate",None,None).map_err(|_|invalid())?;
                         extra.predicate = Some((e,b));
                     }
                     loop {
@@ -622,7 +851,7 @@ impl<'a> Reader<'a> {
                         if n==255 { break; }
                         if n>=32 { return Err(invalid()); }
                         let e = self.expr(sql::MAX_HEIGHT)?;
-                        let b = base.stored(&e,"index expression",None).map_err(|_|invalid())?;
+                        let b = base.stored(&e,"index expression",None,None).map_err(|_|invalid())?;
                         if extra.expressions.insert(n,(e,b)).is_some() { return Err(invalid()); }
                     }
                 }
@@ -690,7 +919,7 @@ impl<'a> Reader<'a> {
                     }
                     _ => return Err(invalid()),
                 };
-                rules.push(Rule { oid:rule_oid,name, valid, test });
+                rules.push(Rule { oid:rule_oid,name, valid, alone:false, test });
             }
         }
         let mut schema = 2200;
@@ -710,8 +939,134 @@ impl<'a> Reader<'a> {
                 if comments.insert((relation,ordinal),self.text()?).is_some() { return Err(invalid()); }
             }
         }
+        // An optional trailer, written only when a table is not the default:
+        // its version, flags, and the position of the clustering index.
+        let mut unlogged = false;
+        if version >= 5 && !self.0.is_empty() {
+            if self.byte()? != TRAILER_VERSION { return Err(invalid()); }
+            let flags = self.byte()?;
+            if flags & !(UNLOGGED | CLUSTERED | PARTITIONED | OPTIONS | REPLICA | DETAILS | COLLATED | INDEX_DETAILS) != 0 { return Err(invalid()); }
+            unlogged = flags & UNLOGGED != 0;
+            if flags & CLUSTERED != 0 {
+                let position = self.short()?;
+                indexes.get_mut(position).ok_or_else(invalid)?.extra.clustered = true;
+            }
+            if flags & PARTITIONED != 0 { base.part = self.part(&base,&mut indexes)?; }
+            if flags & OPTIONS != 0 { base.settings.options = self.pairs()?; }
+            if flags & REPLICA != 0 {
+                base.settings.replica = match self.text()?.as_str() {
+                    "f" => Replica::Full, "n" => Replica::Nothing, "i" => Replica::Index, _ => return Err(invalid()),
+                };
+                if let Some(n) = self.short()?.checked_sub(1) { indexes.get_mut(n).ok_or_else(invalid)?.extra.replica = true; }
+            }
+            if flags & DETAILS != 0 {
+                for c in &mut base.columns {
+                    c.physical.storage = self.byte()?;
+                    c.physical.compression = self.byte()?;
+                    if !matches!(c.physical.storage,0 | b'p' | b'e' | b'x' | b'm') || !matches!(c.physical.compression,0 | b'p' | b'l') { return Err(invalid()); }
+                    c.physical.options = self.pairs()?;
+                }
+                for r in &mut rules { r.alone = self.flag()?; }
+            }
+            if flags & COLLATED != 0 {
+                for _ in 0..self.short()? {
+                    let n = self.short()?;
+                    base.columns.get_mut(n).ok_or_else(invalid)?.collation = self.word()?;
+                }
+                for _ in 0..self.short()? {
+                    let oid = self.word()?;
+                    let key = self.short()?;
+                    let collation = self.word()?;
+                    let x = indexes.iter_mut().find(|x| x.oid == oid).ok_or_else(invalid)?;
+                    x.extra.collations.insert(key,collation);
+                }
+            }
+            if flags & INDEX_DETAILS != 0 {
+                for _ in 0..self.short()? {
+                    let oid = self.word()?;
+                    let key = self.short()?;
+                    let class = self.word()?;
+                    let x = indexes.iter_mut().find(|x| x.oid == oid).ok_or_else(invalid)?;
+                    if key == DEDUPLICATE_KEY {
+                        x.extra.deduplicate = Some(Deduplicate::from_code(class).ok_or_else(invalid)?);
+                    } else { x.extra.classes.insert(key,class); }
+                }
+                for _ in 0..self.short()? {
+                    let oid = self.word()?;
+                    indexes.iter_mut().find(|x| x.oid == oid).ok_or_else(invalid)?.extra.invalid = true;
+                }
+            }
+        }
         if !self.0.is_empty() || (base.primary_key.is_empty() && base.key_name.is_some()) { return Err(invalid()); }
-        Ok((Table { rules, schema, owner, comments, indexes, ..base },old_keys))
+        Ok((Table { unlogged, rules, schema, owner, comments, indexes, ..base },old_keys))
+    }
+
+    fn part(&mut self, t: &Table, indexes: &mut [Index]) -> Result<Part, SqlError> {
+        let mut part = Part::default();
+        let kind = self.byte()?;
+        if kind == HEIRS {
+            for _ in 0..self.short()? { part.inherits.push(self.word()?); }
+            for _ in 0..self.short()? { part.handed.insert(self.text()?); }
+            for _ in 0..self.short()? { part.rules.insert(self.text()?); }
+            part.heirs = self.flag()?;
+        } else if kind > 1 { return Err(invalid()); }
+        if kind == 1 {
+            let strategy = match self.byte()? {
+                0 => sql::Strategy::Range, 1 => sql::Strategy::List, 2 => sql::Strategy::Hash, _ => return Err(invalid()),
+            };
+            let width = self.short()?;
+            if width == 0 || width > 32 || strategy == sql::Strategy::List && width != 1 { return Err(invalid()); }
+            let mut parts = Vec::new();
+            for _ in 0..width {
+                let slot = self.short()?;
+                parts.push(if slot == crate::index::EXPR {
+                    let e = self.expr(sql::MAX_HEIGHT)?;
+                    let b = t.stored(&e,"partition key expression",None,None).map_err(|_| invalid())?;
+                    let ty = b.ty;
+                    KeyPart { slot,expr:Some((e,b)),ty }
+                } else { KeyPart { slot,expr:None,ty:t.columns.get(slot).ok_or_else(invalid)?.ty } });
+            }
+            part.key = Some(Key { strategy,parts });
+        }
+        if kind != HEIRS && self.flag()? {
+            let parent = self.word()?;
+            let span = match self.byte()? {
+                0 => Span::Default,
+                1 => Span::List(self.row()?),
+                2 => Span::Range(self.ends()?,self.ends()?),
+                3 => Span::Hash(self.word()?,self.word()?),
+                _ => return Err(invalid()),
+            };
+            part.parent = Some((parent,span));
+        }
+        for x in indexes {
+            let name = self.text()?;
+            if !name.is_empty() { x.extra.parent = Some(name); }
+        }
+        Ok(part)
+    }
+
+    fn pairs(&mut self) -> Result<Vec<(String,String)>, SqlError> {
+        let mut pairs = Vec::new();
+        for _ in 0..self.short()? { pairs.push((self.text()?,self.text()?)); }
+        Ok(pairs)
+    }
+
+    fn ends(&mut self) -> Result<Vec<End>, SqlError> {
+        let mut kinds = Vec::new();
+        for _ in 0..self.short()? { kinds.push(self.byte()?); }
+        let mut values = self.row()?.into_iter();
+        let mut ends = Vec::new();
+        for kind in kinds {
+            ends.push(match kind { 0 => End::Min, 1 => End::At(values.next().ok_or_else(invalid)?), 2 => End::Max, _ => return Err(invalid()) });
+        }
+        if values.next().is_some() { return Err(invalid()); }
+        Ok(ends)
+    }
+
+    fn row(&mut self) -> Result<Row, SqlError> {
+        let len = self.word()? as usize;
+        store::decode_row(self.take(len)?)
     }
 
     fn word(&mut self) -> Result<u32, SqlError> {
@@ -742,7 +1097,7 @@ impl<'a> Reader<'a> {
             "+" => Ok(Add), "-" => Ok(Sub), "*" => Ok(Mul), "/" => Ok(Div),
             "%" => Ok(Mod), "^" => Ok(Pow), "||" => Ok(Concat),
             s @ ("->" | "->>" | "#>" | "#>>" | "@>" | "<@" | "?" | "?|" | "?&" |
-                "&&" | "<<" | ">>" | "&<" | "&>" | "-|-" | "<<=" | ">>=" | "#-" | "@?" | "@@" | "~" | "~*" | "!~" | "!~*") => Ok(Other(s.to_string())),
+                "&&" | "<<" | ">>" | "&<" | "&>" | "-|-" | "<<=" | ">>=" | "#-" | "@?" | "@@" | "~" | "~*" | "!~" | "!~*" | "~~" | "!~~" | "~~*" | "!~~*") => Ok(Other(s.to_string())),
             _ => Err(invalid()),
         }
     }
@@ -792,7 +1147,7 @@ impl<'a> Reader<'a> {
                 let table = self.text()?;
                 Column { table: if table.is_empty() { None } else { Some(table) }, name:self.text()? }
             }
-            13 => Function { name: self.text()?, star: self.flag()?, distinct: self.flag()?, args: self.list(d)? },
+            13 => Function { name: self.text()?, star: self.flag()?, distinct: self.flag()?, args: self.list(d)?, builtin: false },
             14 => {
                 let operand = self.optional(d)?;
                 let mut whens = Vec::new();
@@ -810,10 +1165,20 @@ impl<'a> Reader<'a> {
 
 // Security records share the catalog framing, but have no table-version
 // dependency. Role IDs, grantors and target objects are allocator OIDs.
-use super::{Engine,grants::{Acl,Grant},roles::{Role,Member,Security},policies::Policy};
+use super::{Engine,grants::{Acl,Grant},roles::{Role,Member,Security},policies::{Clause,Policy}};
 
 impl Writer {
     fn oid(&mut self,id:u32) { self.0.extend_from_slice(&id.to_le_bytes()); }
+
+    /// The column names that a stored definition knows, relation by relation.
+    fn known(&mut self,lists:&[Vec<String>]) -> Result<(),SqlError> {
+        self.short(lists.len())?;
+        for names in lists {
+            self.short(names.len())?;
+            for n in names { self.text(n)?; }
+        }
+        Ok(())
+    }
 }
 
 /// Whether an encoded ACL entry (tag 142) protects a database.
@@ -833,7 +1198,7 @@ impl Security {
         if matches!(tag,DATABASE|DB_SETTING) { return self.load_database(id,tag,r).map(|_| true); }
         if !(140..=144).contains(&tag) { return Ok(false); }
         let version=r.byte()?;
-        if version!=1 && !(tag==140 && version==2) || id<16384 && !(tag==140 && id==10) { return Err(invalid()); }
+        if version!=1 && !(matches!(tag,140|143) && version==2 || tag==143 && version==3) || id<16384 && !(tag==140 && id==10) { return Err(invalid()); }
         match tag {
             140 => {
                 let mut role=Role { external:version==2,name:r.text()?,login:r.flag()?,admin:r.flag()?,createdb:r.flag()?,
@@ -861,7 +1226,17 @@ impl Security {
             }
             143 => {
                 let mut p=Policy { table:r.word()?,name:r.text()?,command:r.text()?,permissive:r.flag()?,
-                    using:r.text()?,check:r.text()?,roles:Vec::new() };
+                    using:Clause::default(),check:Clause::default(),roles:Vec::new() };
+                for c in [&mut p.using,&mut p.check] {
+                    c.src=r.text()?;
+                    if version==1 { continue; }
+                    c.alias=r.text()?;
+                    for _ in 0..r.short()? { c.dependencies.push(r.word()?); }
+                    for _ in 0..r.short()? { c.calls.push(r.word()?); }
+                    if version==2 { continue; }
+                    c.known=r.known()?;
+                    c.own=r.known()?.pop().unwrap_or_default();
+                }
                 for _ in 0..r.short()? { p.roles.push(r.word()?); }
                 self.policies.insert(id,p);
             }
@@ -953,6 +1328,9 @@ impl Engine {
     }
 
     pub(super) fn put_acl(&mut self,mut a:Acl) -> Result<(),SqlError> {
+        // One record holds all the grants on an object.
+        let object=a.object;
+        self.hold_object(object,format!("a{}",object),false,&|_,one|one.security.acls.contains_key(&object))?;
         if a.id==0 {
             // Local definitions and their ACLs share the same undo log.
             let tx=self.batch.get_mut().as_mut().ok_or_else(super::no_transaction)?;
@@ -972,13 +1350,29 @@ impl Engine {
     }
 
     pub(super) fn put_policy(&mut self,id:u32,p:Policy) -> Result<(),SqlError> {
-        let mut w=Writer(vec![143,1]);
+        let named=p.clauses().iter().any(|c|!c.known.is_empty() || !c.own.is_empty());
+        let mut w=Writer(vec![143,if named { 3 } else { 2 }]);
         w.oid(p.table); w.text(&p.name)?; w.text(&p.command)?; w.flag(p.permissive);
-        w.text(&p.using)?; w.text(&p.check)?;
+        for c in p.clauses() {
+            w.text(&c.src)?; w.text(&c.alias)?;
+            for ids in [&c.dependencies,&c.calls] {
+                w.short(ids.len())?;
+                for &id in ids { w.oid(id); }
+            }
+            if named {
+                w.known(&c.known)?;
+                w.known(std::slice::from_ref(&c.own))?;
+            }
+        }
         w.short(p.roles.len())?;
         for &role in &p.roles { w.oid(role); }
         self.security_record(id,w)?;
         self.objects.security.policies.insert(id,p);
+        Ok(())
+    }
+
+    pub(super) fn remove_policy(&mut self,id:u32) -> Result<(),SqlError> {
+        if self.objects.security.policies.remove(&id).is_some() { self.forget_security(id)?; }
         Ok(())
     }
 }

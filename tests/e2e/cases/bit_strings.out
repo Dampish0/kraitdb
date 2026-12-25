@@ -1,0 +1,556 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+SELECT B'101', X'1F', b'', x'', bit '101', varbit '1010', bit varying '11', pg_typeof(B'101'), pg_typeof(bit '1');
+--
+columns: ?column? (? 1560) | ?column? (? 1560) | ?column? (? 1560) | ?column? (? 1560) | bit (? 1560) | varbit (? 1562) | varbit (? 1562) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: 101 | 00011111 | "" | "" | 101 | 1010 | 11 | bit | bit
+tag: SELECT 1
+
+=== #2 (line 3)
+SELECT '101'::bit, '101'::bit(2), '101'::bit(5), '101'::varbit(2), '101'::bit varying, 'x1F'::varbit, 'b11'::varbit;
+--
+columns: bit (? 1560) | bit (? 1560) | bit (? 1560) | varbit (? 1562) | varbit (? 1562) | varbit (? 1562) | varbit (? 1562)
+row: 1 | 10 | 10100 | 10 | 101 | 00011111 | 11
+tag: SELECT 1
+
+=== #3 (line 4)
+SELECT B'12';
+--
+ERROR 22P02 "2" is not a valid binary digit [position 8]
+
+=== #4 (line 5)
+SELECT X'1G';
+--
+ERROR 22P02 "G" is not a valid hexadecimal digit [position 8]
+
+=== #5 (line 6)
+SELECT 'abc'::varbit;
+--
+ERROR 22P02 "a" is not a valid binary digit [position 8]
+
+=== #6 (line 7)
+SELECT 'xyz'::varbit;
+--
+ERROR 22P02 "y" is not a valid hexadecimal digit [position 8]
+
+=== #7 (line 8)
+SELECT ' 1'::varbit;
+--
+ERROR 22P02 " " is not a valid binary digit [position 8]
+
+=== #8 (line 9)
+SELECT '1'::bit(0);
+--
+ERROR 22023 length for type bit must be at least 1 [position 13]
+
+=== #9 (line 10)
+SELECT '1'::varbit(0);
+--
+ERROR 22023 length for type varbit must be at least 1 [position 13]
+
+=== #10 (line 11)
+SELECT '1'::bit(83886081);
+--
+ERROR 22023 length for type bit cannot exceed 83886080 [position 13]
+
+=== #11 (line 12)
+SELECT '1'::varbit(83886081);
+--
+ERROR 22023 length for type varbit cannot exceed 83886080 [position 13]
+
+=== #12 (line 13)
+SELECT '1'::bit(1,2);
+--
+ERROR 22023 invalid type modifier [position 13]
+
+=== #13 (line 14)
+SELECT 5::bit(8), (-5)::bit(8), 5::bit(3), (-1)::bit(40), 5::bigint::bit(70), 7::bit, 6::bit;
+--
+columns: bit (? 1560) | bit (? 1560) | bit (? 1560) | bit (? 1560) | bit (? 1560) | bit (? 1560) | bit (? 1560)
+row: 00000101 | 11111011 | 101 | 1111111111111111111111111111111111111111 | 0000000000000000000000000000000000000000000000000000000000000000000101 | 1 | 0
+tag: SELECT 1
+
+=== #14 (line 15)
+SELECT B'00001010'::int, B'11111111111111111111111111111111'::int, B'1010'::bigint, B''::int;
+--
+columns: int4 (int4 23) | int4 (int4 23) | int8 (int8 20) | int4 (int4 23)
+row: 10 | -1 | 10 | 0
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT B'111111111111111111111111111111111'::int;
+--
+ERROR 22003 integer out of range
+
+=== #16 (line 17)
+SELECT B'11111111111111111111111111111111111111111111111111111111111111111'::bigint;
+--
+ERROR 22003 bigint out of range
+
+=== #17 (line 18)
+SELECT 5::varbit;
+--
+ERROR 42846 cannot cast type integer to bit varying [position 9]
+
+=== #18 (line 19)
+SELECT 5::smallint::bit(3);
+--
+ERROR 42846 cannot cast type smallint to bit [position 19]
+
+=== #19 (line 20)
+SELECT B'1'::smallint;
+--
+ERROR 42846 cannot cast type bit to smallint [position 12]
+
+=== #20 (line 21)
+SELECT B'1100' & B'1010', B'1100' | B'1010', B'1100' # B'1010', ~B'1100', ~ '10'::varbit;
+--
+columns: ?column? (? 1560) | ?column? (? 1560) | ?column? (? 1560) | ?column? (? 1560) | ?column? (? 1560)
+row: 1000 | 1110 | 0110 | 0011 | 01
+tag: SELECT 1
+
+=== #21 (line 22)
+SELECT B'1100' & B'10';
+--
+ERROR 22026 cannot AND bit strings of different sizes
+
+=== #22 (line 23)
+SELECT B'1100' | B'10';
+--
+ERROR 22026 cannot OR bit strings of different sizes
+
+=== #23 (line 24)
+SELECT B'1100' # B'10';
+--
+ERROR 22026 cannot XOR bit strings of different sizes
+
+=== #24 (line 25)
+SELECT B'10010101' << 3, B'10010101' >> 3, B'101' << -1, B'101' >> -1, B'101' << 100;
+--
+columns: ?column? (? 1560) | ?column? (? 1560) | ?column? (? 1560) | ?column? (? 1560) | ?column? (? 1560)
+row: 10101000 | 00010010 | 010 | 010 | 000
+tag: SELECT 1
+
+=== #25 (line 26)
+SELECT B'10' || B'01', '1'::varbit || B'0', pg_typeof(B'10' || B'01'), B'10' || 'ab'::text, pg_typeof(B'1' & B'1');
+--
+columns: ?column? (? 1562) | ?column? (? 1562) | pg_typeof (? 2206) | ?column? (text 25) | pg_typeof (? 2206)
+row: 1001 | 10 | bit varying | 10ab | bit
+tag: SELECT 1
+
+=== #26 (line 27)
+SELECT B'1' = B'1', B'1' < B'10', B'10' < B'1', B'01' < B'1', B'1' <> '1'::varbit, B'10000000' < B'100000001', B'1' < B'1000000000';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f | t | f | t | t
+tag: SELECT 1
+
+=== #27 (line 28)
+SELECT v FROM (VALUES (B'1'::varbit), (B'10000000'), (B'0'), (B''), (B'100000000'), (B'01'), (B'10')) t(v) ORDER BY v;
+--
+columns: v (? 1562)
+row: ""
+row: 0
+row: 01
+row: 1
+row: 10
+row: 10000000
+row: 100000000
+tag: SELECT 7
+
+=== #28 (line 29)
+SELECT length(B'10101'), bit_length(B'101010101'), octet_length(B'101010101'), bit_count(B'1011'), bit_count('\x0fff'::bytea);
+--
+columns: length (int4 23) | bit_length (int4 23) | octet_length (int4 23) | bit_count (int8 20) | bit_count (int8 20)
+row: 5 | 9 | 2 | 3 | 12
+tag: SELECT 1
+
+=== #29 (line 30)
+SELECT substring(B'110010101' from 3 for 4), substring(B'110010101', 3), substring(B'110010101' from -1 for 4), substring(B'101' from 9);
+--
+columns: substring (? 1560) | substring (? 1560) | substring (? 1560) | substring (? 1560)
+row: 0010 | 0010101 | 11 | ""
+tag: SELECT 1
+
+=== #30 (line 31)
+SELECT substring(B'101' from 1 for -1);
+--
+ERROR 22011 negative substring length not allowed
+
+=== #31 (line 32)
+SELECT overlay(B'11001010' placing B'111' from 2), overlay(B'11001010' placing B'111' from 2 for 0), overlay(B'1' placing B'00' from 5);
+--
+columns: overlay (? 1560) | overlay (? 1560) | overlay (? 1560)
+row: 11111010 | 11111001010 | 100
+tag: SELECT 1
+
+=== #32 (line 33)
+SELECT overlay(B'1100' placing B'1' from 0);
+--
+ERROR 22011 negative substring length not allowed
+
+=== #33 (line 34)
+SELECT position(B'010' in B'110010101'), position(B'' in B'1'), position(B'1' in B''), position(B'111' in B'11');
+--
+columns: position (int4 23) | position (int4 23) | position (int4 23) | position (int4 23)
+row: 4 | 1 | 0 | 0
+tag: SELECT 1
+
+=== #34 (line 35)
+SELECT get_bit(B'101', 0), get_bit(B'101', 1), set_bit(B'101', 1, 1), pg_typeof(set_bit(B'101', 1, 1));
+--
+columns: get_bit (int4 23) | get_bit (int4 23) | set_bit (? 1560) | pg_typeof (? 2206)
+row: 1 | 0 | 111 | bit
+tag: SELECT 1
+
+=== #35 (line 36)
+SELECT get_bit(B'101', 3);
+--
+ERROR 2202E bit index 3 out of valid range (0..2)
+
+=== #36 (line 37)
+SELECT get_bit(B'101', -1);
+--
+ERROR 2202E bit index -1 out of valid range (0..2)
+
+=== #37 (line 38)
+SELECT set_bit(B'101', 1, 2);
+--
+ERROR 22023 new bit must be 0 or 1
+
+=== #38 (line 39)
+SELECT set_bit(B'101', 7, 1);
+--
+ERROR 2202E bit index 7 out of valid range (0..2)
+
+=== #39 (line 40)
+SELECT bit_and(v), bit_or(v), bit_xor(v), pg_typeof(bit_and(v)) FROM (VALUES (B'1100'), (B'1010'), (NULL)) t(v);
+--
+columns: bit_and (? 1560) | bit_or (? 1560) | bit_xor (? 1560) | pg_typeof (? 2206)
+row: 1000 | 1110 | 0110 | bit
+tag: SELECT 1
+
+=== #40 (line 41)
+SELECT bit_and(v) FROM (VALUES (B'1100'::varbit), (B'10')) t(v);
+--
+ERROR 22026 cannot AND bit strings of different sizes
+
+=== #41 (line 42)
+SELECT ARRAY[B'101', B'010'], '{1,0,1}'::bit[], '{101,0}'::varbit[], ARRAY[B'11']::bit(3)[], '{"1111"}'::varbit(2)[];
+--
+columns: array (? 1561) | bit (? 1561) | varbit (? 1563) | array (? 1561) | varbit (? 1563)
+row: {101,010} | {1,0,1} | {101,0} | {110} | {11}
+tag: SELECT 1
+
+=== #42 (line 43)
+SELECT CASE WHEN true THEN B'1' ELSE '10'::varbit END, COALESCE(NULL::bit(3), B'1');
+--
+columns: case (? 1562) | coalesce (? 1560)
+row: 1 | 1
+tag: SELECT 1
+
+=== #43 (line 44)
+SELECT to_json(B'101'), row_to_json(r) FROM (SELECT B'1' a) r;
+--
+columns: to_json (? 114) | row_to_json (? 114)
+row: "\"101\"" | "{\"a\":\"1\"}"
+tag: SELECT 1
+
+=== #44 (line 45)
+SELECT format_type(1560, NULL), format_type(1560, -1), format_type(1560, 5), format_type(1562, -1), format_type(1562, 5), format_type(1561, 3), format_type(1563, NULL);
+--
+columns: format_type (text 25) | format_type (text 25) | format_type (text 25) | format_type (text 25) | format_type (text 25) | format_type (text 25) | format_type (text 25)
+row: bit | "\"bit\"" | bit(5) | bit varying | bit varying(5) | bit(3)[] | bit varying[]
+tag: SELECT 1
+
+=== #45 (line 46)
+SELECT oid, typname, typarray, typelem, typlen, typcategory FROM pg_type WHERE typname IN ('bit', 'varbit', '_bit', '_varbit') ORDER BY oid;
+--
+columns: oid (oid 26) | typname (name 19) | typarray (oid 26) | typelem (oid 26) | typlen (int2 21) | typcategory (char 18)
+row: 1560 | bit | 1561 | 0 | -1 | V
+row: 1561 | _bit | 0 | 1560 | -1 | A
+row: 1562 | varbit | 1563 | 0 | -1 | V
+row: 1563 | _varbit | 0 | 1562 | -1 | A
+tag: SELECT 4
+
+=== #46 (line 47)
+SELECT 'bit'::regtype, 'bit varying'::regtype, 'varbit[]'::regtype;
+--
+columns: regtype (? 2206) | regtype (? 2206) | regtype (? 2206)
+row: bit | bit varying | bit varying[]
+tag: SELECT 1
+
+=== #47 (line 48)
+CREATE TABLE bits (id int PRIMARY KEY, a bit(4), b varbit(6), c bit, d bit varying, e bit(3)[] DEFAULT ARRAY[B'101'], f bit(4) DEFAULT B'1001', g varbit DEFAULT '11');
+--
+tag: CREATE TABLE
+
+=== #48 (line 49)
+INSERT INTO bits (id, a, b, c, d) VALUES (1, B'1010', B'110', B'1', X'FF'), (2, '0001', '', '0', ''), (3, 7::bit(4), B'111111', NULL, NULL);
+--
+tag: INSERT 0 3
+
+=== #49 (line 50)
+INSERT INTO bits (id, a) VALUES (4, B'101');
+--
+ERROR 22026 bit string length 3 does not match type bit(4)
+
+=== #50 (line 51)
+INSERT INTO bits (id, a) VALUES (4, '10101');
+--
+ERROR 22026 bit string length 5 does not match type bit(4)
+
+=== #51 (line 52)
+INSERT INTO bits (id, b) VALUES (4, B'1111111');
+--
+ERROR 22001 bit string too long for type bit varying(6)
+
+=== #52 (line 53)
+INSERT INTO bits (id, c) VALUES (4, B'11');
+--
+ERROR 22026 bit string length 2 does not match type bit(1)
+
+=== #53 (line 54)
+INSERT INTO bits (id, e) VALUES (4, ARRAY[B'11']);
+--
+ERROR 22026 bit string length 2 does not match type bit(3)
+
+=== #54 (line 55)
+INSERT INTO bits (id, a) VALUES (4, 1);
+--
+ERROR 42804 column "a" is of type bit but expression is of type integer [position 37]
+
+=== #55 (line 56)
+UPDATE bits SET a = a || B'1' WHERE id = 1;
+--
+ERROR 22026 bit string length 5 does not match type bit(4)
+
+=== #56 (line 57)
+UPDATE bits SET a = a << 1, b = b || B'1' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #57 (line 58)
+SELECT * FROM bits ORDER BY id;
+--
+columns: id (int4 23) | a (? 1560) | b (? 1562) | c (? 1560) | d (? 1562) | e (? 1561) | f (? 1560) | g (? 1562)
+row: 1 | 0100 | 1101 | 1 | 11111111 | {101} | 1001 | 11
+row: 2 | 0001 | "" | 0 | "" | {101} | 1001 | 11
+row: 3 | 0111 | 111111 | NULL | NULL | {101} | 1001 | 11
+tag: SELECT 3
+
+=== #58 (line 59)
+CREATE INDEX bits_b ON bits (b);
+--
+tag: CREATE INDEX
+
+=== #59 (line 60)
+CREATE INDEX bits_a ON bits USING hash (a);
+--
+ERROR 42704 data type bit has no default operator class for access method "hash"
+
+=== #60 (line 61)
+CREATE UNIQUE INDEX bits_u ON bits (a, b);
+--
+tag: CREATE INDEX
+
+=== #61 (line 62)
+INSERT INTO bits (id, a, b) VALUES (9, B'0001', B'');
+--
+ERROR 23505 duplicate key value violates unique constraint "bits_u" [DETAIL: Key (a, b)=(0001, ) already exists.]
+
+=== #62 (line 63)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #63 (line 64)
+SELECT id FROM bits WHERE b >= B'11' ORDER BY b;
+--
+columns: id (int4 23)
+row: 1
+row: 3
+tag: SELECT 2
+
+=== #64 (line 65)
+SELECT id FROM bits WHERE a = B'0111';
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #65 (line 66)
+RESET enable_seqscan;
+--
+tag: RESET
+
+=== #66 (line 67)
+SELECT a, count(*) FROM bits GROUP BY a ORDER BY a;
+--
+columns: a (? 1560) | count (int8 20)
+row: 0001 | 1
+row: 0100 | 1
+row: 0111 | 1
+tag: SELECT 3
+
+=== #67 (line 68)
+SELECT DISTINCT c FROM bits ORDER BY 1;
+--
+columns: c (? 1560)
+row: 0
+row: 1
+row: NULL
+tag: SELECT 3
+
+=== #68 (line 69)
+SELECT column_name, data_type, udt_name, character_maximum_length, character_octet_length, column_default FROM information_schema.columns WHERE table_name = 'bits' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | udt_name (name 19) | character_maximum_length (int4 23) | character_octet_length (int4 23) | column_default (varchar 1043)
+row: id | integer | int4 | NULL | NULL | NULL
+row: a | bit | bit | 4 | NULL | NULL
+row: b | bit varying | varbit | 6 | NULL | NULL
+row: c | bit | bit | 1 | NULL | NULL
+row: d | bit varying | varbit | NULL | NULL | NULL
+row: e | ARRAY | _bit | NULL | NULL | "ARRAY['101'::\"bit\"]"
+row: f | bit | bit | 4 | NULL | "'1001'::\"bit\""
+row: g | bit varying | varbit | NULL | NULL | '11'::bit varying
+tag: SELECT 8
+
+=== #69 (line 70)
+SELECT attname, format_type(atttypid, atttypmod), atttypmod FROM pg_attribute WHERE attrelid = 'bits'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | format_type (text 25) | atttypmod (int4 23)
+row: id | integer | -1
+row: a | bit(4) | 4
+row: b | bit varying(6) | 6
+row: c | bit(1) | 1
+row: d | bit varying | -1
+row: e | bit(3)[] | 3
+row: f | bit(4) | 4
+row: g | bit varying | -1
+tag: SELECT 8
+
+=== #70 (line 71)
+CREATE VIEW bits_v AS SELECT id, a, b, B'11' AS lit, a & B'1100' AS m FROM bits;
+--
+tag: CREATE VIEW
+
+=== #71 (line 72)
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'bits_v'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | format_type (text 25)
+row: id | integer
+row: a | bit(4)
+row: b | bit varying(6)
+row: lit | "\"bit\""
+row: m | "\"bit\""
+tag: SELECT 5
+
+=== #72 (line 73)
+SELECT * FROM bits_v ORDER BY id;
+--
+columns: id (int4 23) | a (? 1560) | b (? 1562) | lit (? 1560) | m (? 1560)
+row: 1 | 0100 | 1101 | 11 | 0100
+row: 2 | 0001 | "" | 11 | 0000
+row: 3 | 0111 | 111111 | 11 | 0100
+tag: SELECT 3
+
+=== #73 (line 74)
+CREATE DOMAIN flags AS bit(4) CHECK (VALUE <> B'0000');
+--
+tag: CREATE DOMAIN
+
+=== #74 (line 75)
+SELECT '1111'::flags;
+--
+columns: flags (? 1560)
+row: 1111
+tag: SELECT 1
+
+=== #75 (line 76)
+SELECT '11'::flags;
+--
+columns: flags (? 1560)
+row: 1100
+tag: SELECT 1
+
+=== #76 (line 77)
+SELECT '0000'::flags;
+--
+ERROR 23514 value for domain flags violates check constraint "flags_check"
+
+=== #77 (line 78)
+CREATE TYPE pair AS (x bit(2), y varbit);
+--
+tag: CREATE TYPE
+
+=== #78 (line 79)
+SELECT ROW(q.*)::text FROM (SELECT (ROW(B'10', B'1')::pair).x, '(11,0101)'::pair) q;
+--
+columns: row (text 25)
+row: "(10,\"(11,0101)\")"
+tag: SELECT 1
+
+=== #79 (line 80)
+ALTER TABLE bits ALTER COLUMN g TYPE bit(2);
+--
+tag: ALTER TABLE
+
+=== #80 (line 81)
+ALTER TABLE bits ALTER COLUMN c TYPE int USING c::int;
+--
+tag: ALTER TABLE
+
+=== #81 (line 82)
+SELECT id, g, c FROM bits ORDER BY id;
+--
+columns: id (int4 23) | g (? 1560) | c (int4 23)
+row: 1 | 11 | 1
+row: 2 | 11 | 0
+row: 3 | 11 | NULL
+tag: SELECT 3
+
+=== #82 (line 83)
+PREPARE p(bit(4), varbit) AS SELECT $1, $2, pg_typeof($1);
+--
+tag: PREPARE
+
+=== #83 (line 84)
+EXECUTE p(B'11', '1');
+--
+columns: ?column? (? 1560) | ?column? (? 1562) | pg_typeof (? 2206)
+row: 11 | 1 | bit
+tag: SELECT 1
+
+=== #84 (line 85)
+DEALLOCATE p;
+--
+tag: DEALLOCATE
+
+=== #85 (line 86)
+DO $$ DECLARE x bit(4) := B'1100'; y varbit(3); BEGIN RAISE NOTICE '% %', x, x & B'1010'; y := B'1111'; END $$;
+--
+notice: NOTICE 00000 1100 1000
+ERROR 22001 bit string too long for type bit varying(3)
+
+=== #86 (line 87)
+DROP VIEW bits_v;
+--
+tag: DROP VIEW
+
+=== #87 (line 88)
+DROP TABLE bits;
+--
+tag: DROP TABLE
+
+=== #88 (line 89)
+DROP DOMAIN flags;
+--
+tag: DROP DOMAIN
+
+=== #89 (line 90)
+DROP TYPE pair;
+--
+tag: DROP TYPE

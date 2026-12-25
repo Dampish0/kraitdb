@@ -2,6 +2,8 @@
 SELECT current_database(),current_user,session_user,current_role,user;
 SELECT current_schema,current_schema(),current_schemas(true),current_schemas(false);
 SELECT pg_postmaster_start_time()<=now(),pg_backend_pid()>0,inet_server_port()>0;
+SELECT pg_reload_conf(), pg_conf_load_time() BETWEEN pg_postmaster_start_time() - interval '1 minute' AND clock_timestamp(), pg_typeof(pg_conf_load_time());
+SELECT oid,proname,prorettype::regtype,provolatile,prosrc FROM pg_proc WHERE proname IN ('pg_reload_conf','pg_conf_load_time') ORDER BY oid;
 SELECT version() LIKE 'PostgreSQL 17.%';
 SELECT pg_get_userbyid(10),pg_get_userbyid(6171);
 SELECT pg_encoding_to_char(6);

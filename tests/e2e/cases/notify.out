@@ -1,0 +1,559 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+LISTEN x;
+--
+tag: LISTEN
+
+=== #2 (line 3)
+NOTIFY x;
+--
+tag: NOTIFY
+notification: x "" from this session
+
+=== #3 (line 4)
+NOTIFY x, 'self';
+--
+tag: NOTIFY
+notification: x self from this session
+
+=== #4 (line 5)
+NOTIFY x, '';
+--
+tag: NOTIFY
+notification: x "" from this session
+
+=== #5 (line 6)
+NOTIFY y, 'nobody listens';
+--
+tag: NOTIFY
+
+=== #6 (line 7)
+LISTEN x;
+--
+tag: LISTEN
+
+=== #7 (line 8)
+SELECT pg_listening_channels();
+--
+columns: pg_listening_channels (text 25)
+row: x
+tag: SELECT 1
+
+=== #8 (line 10)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #9 (line 11)
+NOTIFY x, '1';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #10 (line 12)
+NOTIFY x, '2';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #11 (line 13)
+NOTIFY x, '1';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #12 (line 14)
+SELECT pg_notify('x', '2'), pg_notify('x', '3');
+--
+columns: pg_notify (? 2278) | pg_notify (? 2278)
+row: "" | ""
+tag: SELECT 1
+transaction status: T
+
+=== #13 (line 15)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #14 (line 16)
+NOTIFY x, '4';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #15 (line 17)
+NOTIFY x, '1';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #16 (line 18)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #17 (line 19)
+NOTIFY x, '5';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #18 (line 20)
+NOTIFY x, '4';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #19 (line 21)
+COMMIT;
+--
+tag: COMMIT
+notification: x 1 from this session
+notification: x 2 from this session
+notification: x 3 from this session
+notification: x 5 from this session
+notification: x 4 from this session
+
+=== #20 (line 23)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #21 (line 24)
+NOTIFY x, 'lost';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #22 (line 25)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #23 (line 26)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #24 (line 27)
+NOTIFY x, 'lost';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #25 (line 28)
+SELECT 1 / 0;
+--
+ERROR 22012 division by zero
+transaction status: E
+
+=== #26 (line 29)
+COMMIT;
+--
+tag: ROLLBACK
+
+=== #27 (line 31)
+-- multi
+NOTIFY x, 'a'; NOTIFY x, 'b'; SELECT 1
+-- end
+--
+tag: NOTIFY
+tag: NOTIFY
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+notification: x a from this session
+notification: x b from this session
+
+=== #28 (line 34)
+-- multi
+LISTEN w; NOTIFY x, 'lost'; SELECT 1 / 0
+-- end
+--
+tag: LISTEN
+tag: NOTIFY
+ERROR 22012 division by zero
+
+=== #29 (line 36)
+SELECT pg_listening_channels();
+--
+columns: pg_listening_channels (text 25)
+row: x
+tag: SELECT 1
+
+=== #30 (line 38)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #31 (line 39)
+NOTIFY x, 'after unlisten';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #32 (line 40)
+UNLISTEN x;
+--
+tag: UNLISTEN
+transaction status: T
+
+=== #33 (line 41)
+SELECT pg_listening_channels();
+--
+columns: pg_listening_channels (text 25)
+row: x
+tag: SELECT 1
+transaction status: T
+
+=== #34 (line 42)
+COMMIT;
+--
+tag: COMMIT
+
+=== #35 (line 43)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #36 (line 44)
+NOTIFY x, 'before listen';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #37 (line 45)
+LISTEN x;
+--
+tag: LISTEN
+transaction status: T
+
+=== #38 (line 46)
+SELECT pg_listening_channels();
+--
+columns: pg_listening_channels (text 25)
+tag: SELECT 0
+transaction status: T
+
+=== #39 (line 47)
+COMMIT;
+--
+tag: COMMIT
+notification: x before listen from this session
+
+=== #40 (line 48)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #41 (line 49)
+LISTEN y;
+--
+tag: LISTEN
+transaction status: T
+
+=== #42 (line 50)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #43 (line 51)
+UNLISTEN *;
+--
+tag: UNLISTEN
+transaction status: T
+
+=== #44 (line 52)
+LISTEN z;
+--
+tag: LISTEN
+transaction status: T
+
+=== #45 (line 53)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #46 (line 54)
+RELEASE s;
+--
+tag: RELEASE
+transaction status: T
+
+=== #47 (line 55)
+COMMIT;
+--
+tag: COMMIT
+
+=== #48 (line 56)
+SELECT pg_listening_channels();
+--
+columns: pg_listening_channels (text 25)
+row: x
+row: y
+tag: SELECT 2
+
+=== #49 (line 57)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #50 (line 58)
+LISTEN lost;
+--
+tag: LISTEN
+transaction status: T
+
+=== #51 (line 59)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #52 (line 60)
+UNLISTEN x;
+--
+tag: UNLISTEN
+
+=== #53 (line 61)
+LISTEN x;
+--
+tag: LISTEN
+
+=== #54 (line 62)
+SELECT pg_listening_channels();
+--
+columns: pg_listening_channels (text 25)
+row: y
+row: x
+tag: SELECT 2
+
+=== #55 (line 63)
+UNLISTEN never_listened;
+--
+tag: UNLISTEN
+
+=== #56 (line 64)
+UNLISTEN *;
+--
+tag: UNLISTEN
+
+=== #57 (line 65)
+SELECT count(*) FROM pg_listening_channels();
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #58 (line 66)
+NOTIFY x, 'unheard';
+--
+tag: NOTIFY
+
+=== #59 (line 68)
+LISTEN Foo;
+--
+tag: LISTEN
+
+=== #60 (line 69)
+LISTEN "Bar";
+--
+tag: LISTEN
+
+=== #61 (line 70)
+LISTEN "A b";
+--
+tag: LISTEN
+
+=== #62 (line 71)
+SELECT pg_listening_channels();
+--
+columns: pg_listening_channels (text 25)
+row: foo
+row: Bar
+row: A b
+tag: SELECT 3
+
+=== #63 (line 72)
+NOTIFY "A b", E'two\nlines';
+--
+tag: NOTIFY
+notification: "A b" "two\nlines" from this session
+
+=== #64 (line 73)
+NOTIFY "Bar", $$dollar$$;
+--
+tag: NOTIFY
+notification: Bar dollar from this session
+
+=== #65 (line 74)
+SELECT pg_notify('foo', 'function');
+--
+columns: pg_notify (? 2278)
+row: ""
+tag: SELECT 1
+notification: foo function from this session
+
+=== #66 (line 75)
+SELECT pg_notify('Foo', 'another case');
+--
+columns: pg_notify (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #67 (line 76)
+SELECT pg_notify('foo', NULL);
+--
+columns: pg_notify (? 2278)
+row: ""
+tag: SELECT 1
+notification: foo "" from this session
+
+=== #68 (line 77)
+UNLISTEN "A b";
+--
+tag: UNLISTEN
+
+=== #69 (line 78)
+LISTEN x;
+--
+tag: LISTEN
+
+=== #70 (line 79)
+DO $$ BEGIN PERFORM pg_notify('x', 'do'); BEGIN PERFORM pg_notify('x', 'sub'); RAISE EXCEPTION 'no'; EXCEPTION WHEN others THEN NULL; END; END $$;
+--
+tag: DO
+notification: x do from this session
+
+=== #71 (line 81)
+NOTIFY "", 'a';
+--
+ERROR 42601 zero-length delimited identifier at or near """" [position 8]
+
+=== #72 (line 82)
+LISTEN "";
+--
+ERROR 42601 zero-length delimited identifier at or near """" [position 8]
+
+=== #73 (line 83)
+SELECT pg_notify('', 'a');
+--
+ERROR 22023 channel name cannot be empty
+
+=== #74 (line 84)
+SELECT pg_notify(NULL, 'a');
+--
+ERROR 22023 channel name cannot be empty
+
+=== #75 (line 85)
+SELECT pg_notify(repeat('c', 64), 'a');
+--
+ERROR 22023 channel name too long
+
+=== #76 (line 86)
+SELECT pg_notify(repeat('c', 63), 'a');
+--
+columns: pg_notify (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #77 (line 87)
+SELECT pg_notify('x', repeat('p', 8000));
+--
+ERROR 22023 payload string too long
+
+=== #78 (line 88)
+SELECT length(pg_notify('y', repeat('p', 7999))::text);
+--
+columns: length (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #79 (line 89)
+NOTIFY a.b;
+--
+ERROR 42601 syntax error at or near "." [position 9]
+
+=== #80 (line 90)
+NOTIFY a, 1;
+--
+ERROR 42601 syntax error at or near "1" [position 11]
+
+=== #81 (line 91)
+LISTEN select;
+--
+ERROR 42601 syntax error at or near "select" [position 8]
+
+=== #82 (line 92)
+LISTEN a, b;
+--
+ERROR 42601 syntax error at or near "," [position 9]
+
+=== #83 (line 93)
+UNLISTEN;
+--
+ERROR 42601 syntax error at or near ";" [position 9]
+
+=== #84 (line 94)
+SELECT pg_notification_queue_usage();
+--
+columns: pg_notification_queue_usage (float8 701)
+row: 0
+tag: SELECT 1
+
+=== #85 (line 96)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #86 (line 97)
+LISTEN ro;
+--
+tag: LISTEN
+transaction status: T
+
+=== #87 (line 98)
+NOTIFY ro, 'ro';
+--
+tag: NOTIFY
+transaction status: T
+
+=== #88 (line 99)
+COMMIT;
+--
+tag: COMMIT
+notification: ro ro from this session
+
+=== #89 (line 100)
+DISCARD ALL;
+--
+tag: DISCARD ALL
+
+=== #90 (line 101)
+SELECT count(*) FROM pg_listening_channels();
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #91 (line 102)
+SELECT proname, proargtypes::text, prorettype::regtype::text, provolatile, proisstrict, proretset FROM pg_proc WHERE proname IN ('pg_notify', 'pg_listening_channels', 'pg_notification_queue_usage') ORDER BY oid;
+--
+columns: proname (name 19) | proargtypes (text 25) | prorettype (text 25) | provolatile (char 18) | proisstrict (bool 16) | proretset (bool 16)
+row: pg_listening_channels | "" | text | s | t | t
+row: pg_notify | 25 25 | void | v | f | f
+row: pg_notification_queue_usage | "" | double precision | v | t | f
+tag: SELECT 3

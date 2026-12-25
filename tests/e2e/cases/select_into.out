@@ -1,0 +1,182 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w18_into CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA w18_into;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path TO w18_into;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TABLE a(x int PRIMARY KEY, y text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+INSERT INTO a VALUES (1,'a'),(2,'b');
+--
+tag: INSERT 0 2
+
+=== #6 (line 8)
+SELECT x, y INTO b FROM a;
+--
+tag: SELECT 2
+
+=== #7 (line 9)
+SELECT * FROM b ORDER BY x;
+--
+columns: x (int4 23) | y (text 25)
+row: 1 | a
+row: 2 | b
+tag: SELECT 2
+
+=== #8 (line 10)
+SELECT x INTO TEMP TABLE c FROM a ORDER BY 1 DESC LIMIT 1;
+--
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT * FROM c;
+--
+columns: x (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #10 (line 12)
+SELECT 1 AS q INTO UNLOGGED d;
+--
+tag: SELECT 1
+
+=== #11 (line 13)
+SELECT 2 AS q INTO TABLE t2 WHERE false;
+--
+tag: SELECT 0
+
+=== #12 (line 14)
+WITH w AS (SELECT 5 AS q) SELECT * INTO e FROM w;
+--
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT * FROM e;
+--
+columns: q (int4 23)
+row: 5
+tag: SELECT 1
+
+=== #14 (line 16)
+SELECT x INTO f FROM a UNION SELECT 3;
+--
+tag: SELECT 3
+
+=== #15 (line 17)
+SELECT count(*) FROM f;
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #16 (line 18)
+SELECT relname, relpersistence FROM pg_class WHERE relnamespace = 'w18_into'::regnamespace AND relkind = 'r' ORDER BY 1;
+--
+columns: relname (name 19) | relpersistence (char 18)
+row: a | p
+row: b | p
+row: d | u
+row: e | p
+row: f | p
+row: t2 | p
+tag: SELECT 6
+
+=== #17 (line 19)
+SELECT x FROM a UNION SELECT 3 INTO g;
+--
+ERROR 42601 INTO is only allowed on first SELECT of UNION/INTERSECT/EXCEPT [position 37]
+
+=== #18 (line 20)
+SELECT x INTO b FROM a;
+--
+ERROR 42P07 relation "b" already exists
+
+=== #19 (line 21)
+SELECT * FROM (SELECT x INTO h FROM a) s;
+--
+ERROR 42601 SELECT ... INTO is not allowed here [position 30]
+
+=== #20 (line 22)
+WITH w AS (SELECT x INTO h FROM a) SELECT 1;
+--
+ERROR 42601 SELECT ... INTO is not allowed here [position 26]
+
+=== #21 (line 23)
+INSERT INTO a SELECT 3 INTO h;
+--
+ERROR 42601 SELECT ... INTO is not allowed here [position 29]
+
+=== #22 (line 24)
+CREATE VIEW v AS SELECT x INTO h FROM a;
+--
+ERROR 0A000 views must not contain SELECT INTO
+
+=== #23 (line 25)
+DECLARE cur CURSOR FOR SELECT x INTO h FROM a;
+--
+ERROR 42601 SELECT ... INTO is not allowed here [position 38]
+
+=== #24 (line 26)
+SELECT (SELECT x INTO h FROM a);
+--
+ERROR 42601 SELECT ... INTO is not allowed here [position 23]
+
+=== #25 (line 27)
+CREATE TABLE h AS SELECT x INTO i FROM a;
+--
+ERROR 42601 SELECT ... INTO is not allowed here [position 33]
+
+=== #26 (line 28)
+SELECT x FROM a WHERE x IN (SELECT x INTO h FROM a);
+--
+ERROR 42601 SELECT ... INTO is not allowed here [position 43]
+
+=== #27 (line 29)
+SELECT x INTO h INTO i FROM a;
+--
+ERROR 42601 syntax error at or near "INTO" [position 17]
+
+=== #28 (line 30)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #29 (line 31)
+SELECT x INTO rolled FROM a;
+--
+tag: SELECT 2
+transaction status: T
+
+=== #30 (line 32)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #31 (line 33)
+SELECT * FROM rolled;
+--
+ERROR 42P01 relation "rolled" does not exist [position 15]
+
+=== #32 (line 35)
+-- setup
+DROP SCHEMA w18_into CASCADE;
+--
+(setup: output not checked)

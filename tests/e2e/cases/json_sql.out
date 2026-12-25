@@ -1,0 +1,416 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+SELECT json_object(), json_object(returning jsonb), json_array();
+--
+columns: json_object (? 114) | json_object (? 3802) | json_array (? 114)
+row: {} | {} | []
+tag: SELECT 1
+
+=== #2 (line 3)
+SELECT json_object('a': 1, 'b' value null), json_object('a' value 'x', 'b': null absent on null);
+--
+columns: json_object (? 114) | json_object (? 114)
+row: "{\"a\" : 1, \"b\" : null}" | "{\"a\" : \"x\"}"
+tag: SELECT 1
+
+=== #3 (line 4)
+SELECT json_array(1, null, 'a', true), json_array(1, null null on null returning jsonb);
+--
+columns: json_array (? 114) | json_array (? 3802)
+row: "[1, \"a\", true]" | [1, null]
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT json_object('a': json_array(1, json_object('b': 2)), 'c': row(1, 'x'));
+--
+columns: json_object (? 114)
+row: "{\"a\" : [1, {\"b\" : 2}], \"c\" : {\"f1\":1,\"f2\":\"x\"}}"
+tag: SELECT 1
+
+=== #5 (line 6)
+SELECT json_object('{a,1,b,2}'), json_object('{a,b}', '{1,2}');
+--
+columns: json_object (? 114) | json_object (? 114)
+row: "{\"a\" : \"1\", \"b\" : \"2\"}" | "{\"a\" : \"1\", \"b\" : \"2\"}"
+tag: SELECT 1
+
+=== #6 (line 7)
+SELECT json_object('a': 1, 'a': 2), json_object('a': 1, 'a': 2 returning jsonb);
+--
+columns: json_object (? 114) | json_object (? 3802)
+row: "{\"a\" : 1, \"a\" : 2}" | "{\"a\": 2}"
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT json_object('a': 1, 'a': 2 with unique keys);
+--
+ERROR 22030 duplicate JSON object key value: "a"
+
+=== #8 (line 9)
+SELECT json_object(1: 1, '1': 2 with unique);
+--
+ERROR 22030 duplicate JSON object key value: "1"
+
+=== #9 (line 10)
+SELECT json_object(null: 1);
+--
+ERROR 22004 null value not allowed for object key
+
+=== #10 (line 11)
+SELECT json_object(null: 1 returning jsonb);
+--
+ERROR 22023 argument 1: key must not be null
+
+=== #11 (line 12)
+SELECT json_object(json '1': 1);
+--
+ERROR 22023 key value must be scalar, not array, composite, or json
+
+=== #12 (line 13)
+SELECT json_array(SELECT x FROM (VALUES (3),(1),(NULL)) v(x)), json_array(SELECT 1 WHERE false);
+--
+columns: json_array (? 114) | json_array (? 114)
+row: [3, 1] | NULL
+tag: SELECT 1
+
+=== #13 (line 14)
+SELECT json_array(SELECT 1, 2);
+--
+ERROR 42601 subquery must return only one column [position 8]
+
+=== #14 (line 15)
+SELECT json_array('[1]' format json, '{"a":1}'::json, '[2]'::jsonb, '[3]');
+--
+columns: json_array (? 3802)
+row: "[[1], {\"a\": 1}, [2], \"[3]\"]"
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT json_array('[1' format json);
+--
+ERROR 22P02 invalid input syntax for type json
+
+=== #16 (line 17)
+SELECT json_array(1 format json);
+--
+ERROR 42804 cannot use non-string types with explicit FORMAT JSON clause [position 21]
+
+=== #17 (line 18)
+SELECT json_array('[1]' format json encoding utf16);
+--
+ERROR 42804 JSON ENCODING clause is only allowed for bytea input type [position 25]
+
+=== #18 (line 19)
+SELECT json_array('[1]' format json encoding nope);
+--
+ERROR 22023 unrecognized JSON encoding: nope
+
+=== #19 (line 20)
+SELECT json_object('a': 1 returning text), json_object('a': 1 returning bytea);
+--
+columns: json_object (text 25) | json_object (bytea 17)
+row: "{\"a\" : 1}" | "\\x7b226122203a20317d"
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT json_object('a': 1 returning varchar(3));
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #21 (line 22)
+SELECT json_object('a': 1 returning int);
+--
+ERROR 42846 cannot cast type json to integer
+
+=== #22 (line 23)
+SELECT json_array('{"a":1}'::jsonb), json_object('a': '1'::jsonb), json_array('[1]'::bytea format json);
+--
+columns: json_array (? 3802) | json_object (? 3802) | json_array (? 114)
+row: "[{\"a\": 1}]" | "{\"a\": 1}" | [[1]]
+tag: SELECT 1
+
+=== #23 (line 24)
+SELECT json_array(1 returning record);
+--
+ERROR 0A000 returning pseudo-types is not supported in SQL/JSON functions
+
+=== #24 (line 25)
+SELECT pg_typeof(json_array(1)), pg_typeof(json('1')), pg_typeof(json_scalar(1)), pg_typeof(json_serialize('1'));
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: json | json | json | text
+tag: SELECT 1
+
+=== #25 (line 26)
+SELECT json(' {"a":1,"a":2} '), json('{"a":1}'::jsonb), json(NULL::text);
+--
+columns: json (? 114) | json (? 114) | json (? 114)
+row: " {\"a\":1,\"a\":2} " | "{\"a\": 1}" | NULL
+tag: SELECT 1
+
+=== #26 (line 27)
+SELECT json('{"a":1,"b":{"c":1,"c":2}}' WITH UNIQUE);
+--
+ERROR 22030 duplicate JSON object key value
+
+=== #27 (line 28)
+SELECT json(1);
+--
+ERROR 42846 cannot cast type integer to json [position 13]
+
+=== #28 (line 29)
+SELECT json('x');
+--
+ERROR 22P02 invalid input syntax for type json
+
+=== #29 (line 30)
+SELECT json_scalar(1.5), json_scalar('a'), json_scalar(true), json_scalar(NULL), json_scalar('2020-01-02'::date), json_scalar('{"a":1}'::json), json_scalar(ARRAY[1,2]);
+--
+columns: json_scalar (? 114) | json_scalar (? 114) | json_scalar (? 114) | json_scalar (? 114) | json_scalar (? 114) | json_scalar (? 114) | json_scalar (? 114)
+row: 1.5 | "\"a\"" | true | NULL | "\"2020-01-02\"" | "{\"a\":1}" | [1,2]
+tag: SELECT 1
+
+=== #30 (line 31)
+SELECT json_serialize('{"a" : 1}' RETURNING bytea), json_serialize('[1]'::json), json_serialize(NULL);
+--
+columns: json_serialize (bytea 17) | json_serialize (text 25) | json_serialize (text 25)
+row: "\\x7b226122203a20317d" | [1] | NULL
+tag: SELECT 1
+
+=== #31 (line 32)
+SELECT json_serialize('[1]' RETURNING jsonb);
+--
+ERROR 42804 cannot use type jsonb in RETURNING clause of JSON_SERIALIZE()
+
+=== #32 (line 33)
+SELECT '1' IS JSON, '{}' IS JSON OBJECT, '[]' IS JSON ARRAY, '1' IS JSON SCALAR, 'x' IS NOT JSON, NULL::text IS JSON;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t | t | NULL
+tag: SELECT 1
+
+=== #33 (line 34)
+SELECT '{"a":1,"a":2}' IS JSON WITH UNIQUE KEYS, '{"a":1}'::jsonb IS JSON VALUE, '"a"'::bytea IS JSON, '' IS JSON;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | t | t | f
+tag: SELECT 1
+
+=== #34 (line 35)
+SELECT 1 IS JSON;
+--
+ERROR 42804 cannot use type integer in IS JSON predicate
+
+=== #35 (line 36)
+SELECT repeat('[', 90) || repeat(']', 90) IS JSON ARRAY;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #36 (line 37)
+SELECT json_object('a': 1), json_array(1) IS JSON, json_scalar(1), json('1'), json_serialize('1'), '1' IS JSON;
+--
+columns: json_object (? 114) | ?column? (bool 16) | json_scalar (? 114) | json (? 114) | json_serialize (text 25) | ?column? (bool 16)
+row: "{\"a\" : 1}" | t | 1 | 1 | 1 | t
+tag: SELECT 1
+
+=== #37 (line 38)
+SELECT json_object('a');
+--
+ERROR 22P02 malformed array literal: "a" [position 20]
+
+=== #38 (line 39)
+SELECT json_object('a': );
+--
+ERROR 42601 syntax error at or near ")" [position 25]
+
+=== #39 (line 40)
+SELECT json_array(1,);
+--
+ERROR 42601 syntax error at or near ")" [position 21]
+
+=== #40 (line 41)
+SELECT json_object('a': 1 returning);
+--
+ERROR 42601 syntax error at or near ")" [position 36]
+
+=== #41 (line 42)
+SELECT 1 IS JSON NOTHING;
+--
+ERROR 42804 cannot use type integer in IS JSON predicate
+
+=== #42 (line 43)
+SELECT json_arrayagg(x), json_arrayagg(x NULL ON NULL), json_arrayagg(x RETURNING jsonb), json_arrayagg(x) FILTER (WHERE x > 1) FROM (VALUES (2),(NULL),(1)) v(x);
+--
+columns: json_arrayagg (? 114) | json_arrayagg (? 114) | json_arrayagg (? 3802) | json_arrayagg (? 114)
+row: [2, 1] | [2, null, 1] | [2, 1] | [2]
+tag: SELECT 1
+
+=== #43 (line 44)
+SELECT json_arrayagg(x ORDER BY x DESC) FROM (VALUES (2),(NULL),(1)) v(x);
+--
+columns: json_arrayagg (? 114)
+row: [2, 1]
+tag: SELECT 1
+
+=== #44 (line 45)
+SELECT json_arrayagg(x), json_agg_strict(x), json_arrayagg(x RETURNING text) FROM (VALUES (NULL::int)) v(x);
+--
+columns: json_arrayagg (? 114) | json_agg_strict (? 114) | json_arrayagg (text 25)
+row: [] | [] | []
+tag: SELECT 1
+
+=== #45 (line 46)
+SELECT json_arrayagg(x), json_objectagg('a': x), json_agg_strict(x) FROM (VALUES (1)) v(x) WHERE false;
+--
+columns: json_arrayagg (? 114) | json_objectagg (? 114) | json_agg_strict (? 114)
+row: NULL | NULL | NULL
+tag: SELECT 1
+
+=== #46 (line 47)
+SELECT json_objectagg(k: v), json_objectagg(k VALUE v ABSENT ON NULL), json_objectagg(k: v RETURNING jsonb) FROM (VALUES ('a',1),('b',NULL),('a',2)) t(k,v);
+--
+columns: json_objectagg (? 114) | json_objectagg (? 114) | json_objectagg (? 3802)
+row: "{ \"a\" : 1, \"b\" : null, \"a\" : 2 }" | "{ \"a\" : 1, \"a\" : 2 }" | "{\"a\": 2, \"b\": null}"
+tag: SELECT 1
+
+=== #47 (line 48)
+SELECT json_objectagg(k: v WITH UNIQUE) FROM (VALUES ('a',1),('a',2)) t(k,v);
+--
+ERROR 22030 duplicate JSON object key value: "a"
+
+=== #48 (line 49)
+SELECT json_objectagg(k: v ABSENT ON NULL WITH UNIQUE) FROM (VALUES ('a',NULL::int),('a',2)) t(k,v);
+--
+ERROR 22030 duplicate JSON object key value: "a"
+
+=== #49 (line 50)
+SELECT json_object_agg_unique(k,v) FROM (VALUES ('a',1),('a',2)) t(k,v);
+--
+ERROR 22030 duplicate JSON object key value: "a"
+
+=== #50 (line 51)
+SELECT jsonb_object_agg_unique(k,v) FROM (VALUES ('a',1),('a',2)) t(k,v);
+--
+ERROR 22030 duplicate JSON object key value
+
+=== #51 (line 52)
+SELECT json_object_agg_unique_strict(k,v) FROM (VALUES ('a',NULL::int),('a',2)) t(k,v);
+--
+ERROR 22030 duplicate JSON object key value: "a"
+
+=== #52 (line 53)
+SELECT json_object_agg_strict(k,v), jsonb_object_agg_strict(k,v), json_agg_strict(v), jsonb_agg_strict(v), jsonb_object_agg_unique_strict(k,v) FROM (VALUES ('a',NULL::int),('b',2)) t(k,v);
+--
+columns: json_object_agg_strict (? 114) | jsonb_object_agg_strict (? 3802) | json_agg_strict (? 114) | jsonb_agg_strict (? 3802) | jsonb_object_agg_unique_strict (? 3802)
+row: "{ \"b\" : 2 }" | "{\"b\": 2}" | [2] | [2] | "{\"b\": 2}"
+tag: SELECT 1
+
+=== #53 (line 54)
+SELECT json_arrayagg(x) OVER (ORDER BY x), json_objectagg(x: x) OVER () FROM (VALUES (1),(2)) v(x);
+--
+columns: json_arrayagg (? 114) | json_objectagg (? 114)
+row: [1] | "{ \"1\" : 1, \"2\" : 2 }"
+row: [1, 2] | "{ \"1\" : 1, \"2\" : 2 }"
+tag: SELECT 2
+
+=== #54 (line 55)
+SELECT json_arrayagg(json_arrayagg(x)) FROM (VALUES (1)) v(x);
+--
+ERROR 42803 aggregate function calls cannot be nested [position 22]
+
+=== #55 (line 56)
+SELECT json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(json_array(1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+--
+columns: json_array (? 114)
+row: [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+tag: SELECT 1
+
+=== #56 (line 58)
+CREATE TABLE js_t (d jsonb, n int, c json DEFAULT json_object('x': 1 ABSENT ON NULL),
+    g jsonb GENERATED ALWAYS AS (json_object('n': n, 'd': d RETURNING jsonb)) STORED, CHECK (d IS JSON OBJECT));
+--
+tag: CREATE TABLE
+
+=== #57 (line 60)
+CREATE INDEX js_i ON js_t ((json_serialize(d)));
+--
+tag: CREATE INDEX
+
+=== #58 (line 61)
+INSERT INTO js_t (d, n) VALUES ('{"a":1}', 1);
+--
+tag: INSERT 0 1
+
+=== #59 (line 62)
+INSERT INTO js_t (d, n) VALUES ('[1]', 2);
+--
+ERROR 23514 new row for relation "js_t" violates check constraint "js_t_d_check"
+
+=== #60 (line 63)
+CREATE VIEW js_v AS SELECT json_object('k': n ABSENT ON NULL RETURNING jsonb), json_array(n, 2), n IS NULL AS e, json_scalar(n) FROM js_t;
+--
+tag: CREATE VIEW
+
+=== #61 (line 64)
+ALTER TABLE js_t RENAME n TO m;
+--
+tag: ALTER TABLE
+
+=== #62 (line 65)
+CREATE FUNCTION js_f(int) RETURNS json LANGUAGE sql AS 'SELECT json_array($1, json_object(''a'': $1))';
+--
+tag: CREATE FUNCTION
+
+=== #63 (line 66)
+SELECT * FROM js_t;
+--
+columns: d (? 3802) | m (int4 23) | c (? 114) | g (? 3802)
+row: "{\"a\": 1}" | 1 | "{\"x\" : 1}" | "{\"d\": {\"a\": 1}, \"n\": 1}"
+tag: SELECT 1
+
+=== #64 (line 67)
+INSERT INTO js_t (d, m) VALUES ('{}', 3);
+--
+tag: INSERT 0 1
+
+=== #65 (line 68)
+SELECT * FROM js_v ORDER BY 1;
+--
+columns: json_object (? 3802) | json_array (? 114) | e (bool 16) | json_scalar (? 114)
+row: "{\"k\": 1}" | [1, 2] | f | 1
+row: "{\"k\": 3}" | [3, 2] | f | 3
+tag: SELECT 2
+
+=== #66 (line 69)
+SELECT c, g FROM js_t ORDER BY m;
+--
+columns: c (? 114) | g (? 3802)
+row: "{\"x\" : 1}" | "{\"d\": {\"a\": 1}, \"n\": 1}"
+row: "{\"x\" : 1}" | "{\"d\": {}, \"n\": 3}"
+tag: SELECT 2
+
+=== #67 (line 70)
+SELECT js_f(5);
+--
+columns: js_f (? 114)
+row: "[5, {\"a\" : 5}]"
+tag: SELECT 1
+
+=== #68 (line 71)
+DROP VIEW js_v;
+--
+tag: DROP VIEW
+
+=== #69 (line 72)
+DROP TABLE js_t;
+--
+tag: DROP TABLE
+
+=== #70 (line 73)
+DROP FUNCTION js_f(int);
+--
+tag: DROP FUNCTION

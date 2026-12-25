@@ -1,0 +1,511 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+CREATE TABLE es(a int, b int, c text, d int, x json);
+--
+tag: CREATE TABLE
+
+=== #2 (line 4)
+INSERT INTO es SELECT i % 10, i % 5, 'v' || (i % 3), i FROM generate_series(1,1000) i;
+--
+tag: INSERT 0 1000
+
+=== #3 (line 5)
+CREATE VIEW es_v AS SELECT a FROM es;
+--
+tag: CREATE VIEW
+
+=== #4 (line 6)
+CREATE MATERIALIZED VIEW es_mv AS SELECT a, b FROM es;
+--
+tag: SELECT 1000
+
+=== #5 (line 7)
+CREATE STATISTICS es_s1 ON a, b FROM es;
+--
+tag: CREATE STATISTICS
+
+=== #6 (line 8)
+CREATE STATISTICS es_s2 (ndistinct) ON c, a, b FROM es;
+--
+tag: CREATE STATISTICS
+
+=== #7 (line 9)
+CREATE STATISTICS es_s3 (mcv, dependencies) ON a, (b + 1), lower(c) FROM es;
+--
+tag: CREATE STATISTICS
+
+=== #8 (line 10)
+CREATE STATISTICS es_s4 ON (a + b) FROM es;
+--
+tag: CREATE STATISTICS
+
+=== #9 (line 11)
+CREATE STATISTICS ON a, b FROM es;
+--
+tag: CREATE STATISTICS
+
+=== #10 (line 12)
+CREATE STATISTICS ON a, b FROM es;
+--
+tag: CREATE STATISTICS
+
+=== #11 (line 13)
+CREATE STATISTICS ON a, (b*2), c FROM es;
+--
+tag: CREATE STATISTICS
+
+=== #12 (line 14)
+CREATE STATISTICS ON a, b FROM es_mv;
+--
+tag: CREATE STATISTICS
+
+=== #13 (line 15)
+CREATE STATISTICS IF NOT EXISTS es_s1 ON a, b FROM es;
+--
+notice: NOTICE 42710 statistics object "es_s1" already exists, skipping
+tag: CREATE STATISTICS
+
+=== #14 (line 16)
+SELECT stxname, stxkeys, stxkind, stxstattarget, pg_get_expr(stxexprs, stxrelid) FROM pg_statistic_ext ORDER BY stxname;
+--
+columns: stxname (name 19) | stxkeys (? 22) | stxkind (? 1002) | stxstattarget (int2 21) | pg_get_expr (text 25)
+row: es_a_b_stat | 1 2 | {d,f,m} | NULL | NULL
+row: es_a_b_stat1 | 1 2 | {d,f,m} | NULL | NULL
+row: es_a_expr_c_stat | 1 3 | {d,f,m,e} | NULL | "(b * 2)"
+row: es_mv_a_b_stat | 1 2 | {d,f,m} | NULL | NULL
+row: es_s1 | 1 2 | {d,f,m} | NULL | NULL
+row: es_s2 | 1 2 3 | {d} | NULL | NULL
+row: es_s3 | 1 | {f,m,e} | NULL | "(b + 1), lower(c)"
+row: es_s4 | "" | {e} | NULL | "(a + b)"
+tag: SELECT 8
+
+=== #15 (line 17)
+SELECT pg_get_statisticsobjdef(oid), pg_get_statisticsobjdef_columns(oid), pg_get_statisticsobjdef_expressions(oid) FROM pg_statistic_ext ORDER BY stxname;
+--
+columns: pg_get_statisticsobjdef (text 25) | pg_get_statisticsobjdef_columns (text 25) | pg_get_statisticsobjdef_expressions (? 1009)
+row: CREATE STATISTICS public.es_a_b_stat ON a, b FROM es | a, b | NULL
+row: CREATE STATISTICS public.es_a_b_stat1 ON a, b FROM es | a, b | NULL
+row: CREATE STATISTICS public.es_a_expr_c_stat ON a, c, (b * 2) FROM es | a, c, (b * 2) | "{\"(b * 2)\"}"
+row: CREATE STATISTICS public.es_mv_a_b_stat ON a, b FROM es_mv | a, b | NULL
+row: CREATE STATISTICS public.es_s1 ON a, b FROM es | a, b | NULL
+row: CREATE STATISTICS public.es_s2 (ndistinct) ON a, b, c FROM es | a, b, c | NULL
+row: CREATE STATISTICS public.es_s3 (dependencies, mcv) ON a, (b + 1), lower(c) FROM es | a, (b + 1), lower(c) | "{\"(b + 1)\",lower(c)}"
+row: CREATE STATISTICS public.es_s4 ON (a + b) FROM es | "(a + b)" | "{\"(a + b)\"}"
+tag: SELECT 8
+
+=== #16 (line 18)
+SELECT stxname, pg_statistics_obj_is_visible(oid) FROM pg_statistic_ext ORDER BY stxname;
+--
+columns: stxname (name 19) | pg_statistics_obj_is_visible (bool 16)
+row: es_a_b_stat | t
+row: es_a_b_stat1 | t
+row: es_a_expr_c_stat | t
+row: es_mv_a_b_stat | t
+row: es_s1 | t
+row: es_s2 | t
+row: es_s3 | t
+row: es_s4 | t
+tag: SELECT 8
+
+=== #17 (line 19)
+SELECT count(*) FROM pg_stats_ext WHERE statistics_name LIKE 'es%';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #18 (line 20)
+ANALYZE es;
+--
+tag: ANALYZE
+
+=== #19 (line 21)
+SELECT statistics_name, tablename, attnames, exprs, kinds, inherited, n_distinct FROM pg_stats_ext WHERE tablename = 'es' ORDER BY statistics_name;
+--
+columns: statistics_name (name 19) | tablename (name 19) | attnames (? 1003) | exprs (? 1009) | kinds (? 1002) | inherited (bool 16) | n_distinct (? 3361)
+row: es_a_b_stat | es | {a,b} | NULL | {d,f,m} | f | "{\"1, 2\": 10}"
+row: es_a_b_stat1 | es | {a,b} | NULL | {d,f,m} | f | "{\"1, 2\": 10}"
+row: es_a_expr_c_stat | es | {a,c} | "{\"(b * 2)\"}" | {d,f,m,e} | f | "{\"1, 3\": 30, \"1, -1\": 10, \"3, -1\": 15, \"1, 3, -1\": 30}"
+row: es_s1 | es | {a,b} | NULL | {d,f,m} | f | "{\"1, 2\": 10}"
+row: es_s2 | es | {a,b,c} | NULL | {d} | f | "{\"1, 2\": 10, \"1, 3\": 30, \"2, 3\": 15, \"1, 2, 3\": 30}"
+row: es_s3 | es | {a} | "{\"(b + 1)\",lower(c)}" | {f,m,e} | f | NULL
+row: es_s4 | es | NULL | "{\"(a + b)\"}" | {e} | f | NULL
+tag: SELECT 7
+
+=== #20 (line 22)
+SELECT stxname, d.stxdinherit, d.stxdndistinct FROM pg_statistic_ext e JOIN pg_statistic_ext_data d ON d.stxoid = e.oid ORDER BY stxname;
+--
+columns: stxname (name 19) | stxdinherit (bool 16) | stxdndistinct (? 3361)
+row: es_a_b_stat | f | "{\"1, 2\": 10}"
+row: es_a_b_stat1 | f | "{\"1, 2\": 10}"
+row: es_a_expr_c_stat | f | "{\"1, 3\": 30, \"1, -1\": 10, \"3, -1\": 15, \"1, 3, -1\": 30}"
+row: es_s1 | f | "{\"1, 2\": 10}"
+row: es_s2 | f | "{\"1, 2\": 10, \"1, 3\": 30, \"2, 3\": 15, \"1, 2, 3\": 30}"
+row: es_s3 | f | NULL
+row: es_s4 | f | NULL
+tag: SELECT 7
+
+=== #21 (line 23)
+CREATE STATISTICS es_s1 ON a, b FROM es;
+--
+ERROR 42710 statistics object "es_s1" already exists
+
+=== #22 (line 24)
+CREATE STATISTICS es_e ON a FROM es;
+--
+ERROR 42P17 extended statistics require at least 2 columns
+
+=== #23 (line 25)
+CREATE STATISTICS es_e ON a, a FROM es;
+--
+ERROR 42701 duplicate column name in statistics definition
+
+=== #24 (line 26)
+CREATE STATISTICS es_e (nope) ON a, b FROM es;
+--
+ERROR 42601 unrecognized statistics kind "nope"
+
+=== #25 (line 27)
+CREATE STATISTICS es_e ON a, nope FROM es;
+--
+ERROR 42703 column "nope" does not exist
+
+=== #26 (line 28)
+CREATE STATISTICS es_e ON a, b FROM es_v;
+--
+ERROR 42809 cannot define statistics for relation "es_v"
+
+=== #27 (line 29)
+CREATE STATISTICS es_e ON a, x FROM es;
+--
+ERROR 0A000 column "x" cannot be used in statistics because its type json has no default btree operator class
+
+=== #28 (line 30)
+CREATE STATISTICS es_e (ndistinct) ON (a+1) FROM es;
+--
+ERROR 0A000 when building statistics on a single expression, statistics kinds may not be specified
+
+=== #29 (line 31)
+CREATE STATISTICS es_e ON (a+1), (a+1) FROM es;
+--
+ERROR 42701 duplicate expression in statistics definition
+
+=== #30 (line 32)
+CREATE STATISTICS es_e ON a, b FROM es, es_mv;
+--
+ERROR 0A000 only a single relation is allowed in CREATE STATISTICS
+
+=== #31 (line 33)
+CREATE STATISTICS es_e ON a, ctid FROM es;
+--
+ERROR 0A000 statistics creation on system columns is not supported
+
+=== #32 (line 34)
+CREATE STATISTICS es_e ON a,b,c,d,(a+1),(a+2),(a+3),(a+4),(a+5) FROM es;
+--
+ERROR 54011 cannot have more than 8 columns in statistics
+
+=== #33 (line 35)
+CREATE STATISTICS IF NOT EXISTS ON a, b FROM es;
+--
+ERROR 42601 syntax error at or near "ON" [position 33]
+
+=== #34 (line 36)
+CREATE STATISTICS es_e ON count(*), b FROM es;
+--
+ERROR 42803 aggregate functions are not allowed in statistics expressions [position 27]
+
+=== #35 (line 37)
+CREATE STATISTICS es_e ON a, b FROM es_nope;
+--
+ERROR 42P01 relation "es_nope" does not exist
+
+=== #36 (line 38)
+CREATE STATISTICS es_e ON a, (x::text::json) FROM es;
+--
+ERROR 0A000 expression cannot be used in multivariate statistics because its type json has no default btree operator class
+
+=== #37 (line 39)
+CREATE STATISTICS es_e ON a, b+1 FROM es;
+--
+ERROR 42601 syntax error at or near "+" [position 31]
+
+=== #38 (line 40)
+CREATE STATISTICS es_e ON a, ((select 1)) FROM es;
+--
+ERROR 0A000 cannot use subquery in statistics expression [position 31]
+
+=== #39 (line 41)
+CREATE STATISTICS es_e ON a, (sum(a) over ()) FROM es;
+--
+ERROR 42P20 window functions are not allowed in statistics expressions [position 31]
+
+=== #40 (line 42)
+CREATE STATISTICS es_e ON a, (generate_series(1,a)) FROM es;
+--
+ERROR 0A000 set-returning functions are not allowed in statistics expressions [position 31]
+
+=== #41 (line 43)
+DROP STATISTICS es_nope;
+--
+ERROR 42704 statistics object "es_nope" does not exist
+
+=== #42 (line 44)
+DROP STATISTICS IF EXISTS es_nope;
+--
+notice: NOTICE 00000 statistics object "es_nope" does not exist, skipping
+tag: DROP STATISTICS
+
+=== #43 (line 45)
+ALTER STATISTICS es_nope RENAME TO es_z;
+--
+ERROR 42704 statistics object "es_nope" does not exist
+
+=== #44 (line 46)
+ALTER STATISTICS IF EXISTS es_nope SET STATISTICS 10;
+--
+notice: NOTICE 00000 statistics object "es_nope" does not exist, skipping
+tag: ALTER STATISTICS
+
+=== #45 (line 47)
+ALTER STATISTICS es_s1 RENAME TO es_s2;
+--
+ERROR 42710 statistics object "es_s2" already exists in schema "public"
+
+=== #46 (line 48)
+ALTER STATISTICS es_s1 SET STATISTICS -2;
+--
+ERROR 22023 statistics target -2 is too low
+
+=== #47 (line 49)
+ALTER STATISTICS es_s1 SET STATISTICS 100000;
+--
+notice: WARNING 22023 lowering statistics target to 10000
+tag: ALTER STATISTICS
+
+=== #48 (line 50)
+ALTER STATISTICS es_s1 SET STATISTICS 100;
+--
+tag: ALTER STATISTICS
+
+=== #49 (line 51)
+ALTER STATISTICS es_s2 SET STATISTICS -1;
+--
+tag: ALTER STATISTICS
+
+=== #50 (line 52)
+CREATE SCHEMA es_other;
+--
+tag: CREATE SCHEMA
+
+=== #51 (line 53)
+ALTER STATISTICS es_s2 SET SCHEMA es_other;
+--
+tag: ALTER STATISTICS
+
+=== #52 (line 54)
+COMMENT ON STATISTICS es_s1 IS 'first';
+--
+tag: COMMENT
+
+=== #53 (line 55)
+SELECT stxname, obj_description(oid, 'pg_statistic_ext'), stxstattarget, stxnamespace::regnamespace FROM pg_statistic_ext WHERE stxname IN ('es_s1','es_s2') ORDER BY stxname;
+--
+columns: stxname (name 19) | obj_description (text 25) | stxstattarget (int2 21) | stxnamespace (? 4089)
+row: es_s1 | first | 100 | public
+row: es_s2 | NULL | NULL | es_other
+tag: SELECT 2
+
+=== #54 (line 56)
+DROP SCHEMA es_other;
+--
+ERROR 2BP01 cannot drop schema es_other because other objects depend on it
+
+=== #55 (line 57)
+DROP SCHEMA es_other CASCADE;
+--
+notice: NOTICE 00000 drop cascades to statistics object es_other.es_s2
+tag: DROP SCHEMA
+
+=== #56 (line 58)
+CREATE ROLE es_role;
+--
+tag: CREATE ROLE
+
+=== #57 (line 59)
+SET ROLE es_role;
+--
+tag: SET
+
+=== #58 (line 60)
+ALTER STATISTICS es_s1 RENAME TO es_zz;
+--
+ERROR 42501 must be owner of statistics object es_s1
+
+=== #59 (line 61)
+DROP STATISTICS es_s1;
+--
+ERROR 42501 must be owner of statistics object es_s1
+
+=== #60 (line 62)
+CREATE STATISTICS es_e ON a, b FROM es;
+--
+ERROR 42501 must be owner of table es
+
+=== #61 (line 63)
+RESET ROLE;
+--
+tag: RESET
+
+=== #62 (line 64)
+DROP ROLE es_role;
+--
+tag: DROP ROLE
+
+=== #63 (line 65)
+ALTER TABLE es RENAME TO es_t;
+--
+tag: ALTER TABLE
+
+=== #64 (line 66)
+ALTER TABLE es_t RENAME COLUMN d TO dd;
+--
+tag: ALTER TABLE
+
+=== #65 (line 67)
+CREATE STATISTICS es_s5 ON dd, (es_t.dd + 1) FROM es_t;
+--
+tag: CREATE STATISTICS
+
+=== #66 (line 68)
+ALTER TABLE es_t RENAME COLUMN dd TO d;
+--
+tag: ALTER TABLE
+
+=== #67 (line 69)
+SELECT pg_get_statisticsobjdef(oid) FROM pg_statistic_ext WHERE stxname = 'es_s5';
+--
+columns: pg_get_statisticsobjdef (text 25)
+row: CREATE STATISTICS public.es_s5 ON d, (d + 1) FROM es_t
+tag: SELECT 1
+
+=== #68 (line 70)
+ALTER TABLE es_t ALTER COLUMN d TYPE bigint;
+--
+tag: ALTER TABLE
+
+=== #69 (line 71)
+DROP VIEW es_v;
+--
+tag: DROP VIEW
+
+=== #70 (line 72)
+DROP MATERIALIZED VIEW es_mv;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #71 (line 73)
+ALTER TABLE es_t DROP COLUMN b;
+--
+tag: ALTER TABLE
+
+=== #72 (line 74)
+SELECT stxname FROM pg_statistic_ext ORDER BY stxname;
+--
+columns: stxname (name 19)
+row: es_s5
+tag: SELECT 1
+
+=== #73 (line 75)
+DROP STATISTICS es_s5;
+--
+tag: DROP STATISTICS
+
+=== #74 (line 76)
+CREATE STATISTICS es_s10 ON a, c FROM es_t;
+--
+tag: CREATE STATISTICS
+
+=== #75 (line 77)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #76 (line 78)
+CREATE FUNCTION es_ev() RETURNS event_trigger LANGUAGE plpgsql AS $$ declare r record; begin if tg_event = 'sql_drop' then for r in select * from pg_event_trigger_dropped_objects() where object_type = 'statistics object' loop raise notice 'drop % % % % %', r.schema_name, r.object_name, r.object_identity, r.address_names, r.original; end loop; else for r in select * from pg_event_trigger_ddl_commands() loop raise notice '% % % %', r.command_tag, r.object_type, r.schema_name, r.object_identity; end loop; end if; end $$;
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #77 (line 79)
+CREATE EVENT TRIGGER es_end ON ddl_command_end WHEN TAG IN ('CREATE STATISTICS', 'ALTER STATISTICS', 'COMMENT') EXECUTE FUNCTION es_ev();
+--
+tag: CREATE EVENT TRIGGER
+transaction status: T
+
+=== #78 (line 80)
+CREATE EVENT TRIGGER es_drop ON sql_drop EXECUTE FUNCTION es_ev();
+--
+tag: CREATE EVENT TRIGGER
+transaction status: T
+
+=== #79 (line 81)
+CREATE STATISTICS es_s9 ON a, d FROM es_t;
+--
+notice: NOTICE 00000 CREATE STATISTICS statistics object public public.es_s9
+tag: CREATE STATISTICS
+transaction status: T
+
+=== #80 (line 82)
+ALTER STATISTICS es_s9 RENAME TO es_s8;
+--
+notice: NOTICE 00000 ALTER STATISTICS statistics object public public.es_s8
+tag: ALTER STATISTICS
+transaction status: T
+
+=== #81 (line 83)
+COMMENT ON STATISTICS es_s8 IS 'x';
+--
+notice: NOTICE 00000 COMMENT statistics object public public.es_s8
+tag: COMMENT
+transaction status: T
+
+=== #82 (line 84)
+DROP STATISTICS es_s8;
+--
+notice: NOTICE 00000 drop public es_s8 public.es_s8 {public,es_s8} t
+tag: DROP STATISTICS
+transaction status: T
+
+=== #83 (line 85)
+DROP TABLE es_t CASCADE;
+--
+notice: NOTICE 00000 drop public es_s10 public.es_s10 {public,es_s10} f
+tag: DROP TABLE
+transaction status: T
+
+=== #84 (line 86)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #85 (line 87)
+DROP TABLE es_t CASCADE;
+--
+tag: DROP TABLE
+
+=== #86 (line 88)
+SELECT count(*) FROM pg_statistic_ext WHERE stxname LIKE 'es%';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #87 (line 89)
+DROP ROLE IF EXISTS es_role;
+--
+notice: NOTICE 00000 role "es_role" does not exist, skipping
+tag: DROP ROLE

@@ -1,0 +1,585 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+drop schema if exists w22_rr cascade;
+--
+notice: NOTICE 00000 schema "w22_rr" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 3)
+drop role if exists w22_rr_user;
+--
+notice: NOTICE 00000 role "w22_rr_user" does not exist, skipping
+tag: DROP ROLE
+
+=== #3 (line 4)
+create schema w22_rr;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 5)
+set search_path = w22_rr, public;
+--
+tag: SET
+
+=== #5 (line 6)
+create role w22_rr_user login;
+--
+tag: CREATE ROLE
+
+=== #6 (line 7)
+grant usage, create on schema w22_rr to w22_rr_user;
+--
+tag: GRANT
+
+=== #7 (line 8)
+create table log (n serial, what text);
+--
+tag: CREATE TABLE
+
+=== #8 (line 9)
+create function note() returns trigger language plpgsql as $$ begin insert into w22_rr.log(what) values (tg_name); return coalesce(new, old); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 10)
+create table p (id int primary key);
+--
+tag: CREATE TABLE
+
+=== #10 (line 11)
+create table c (id int primary key, p int references p on delete cascade, q int not null check (q > 0), u int unique);
+--
+tag: CREATE TABLE
+
+=== #11 (line 12)
+create trigger t_origin before insert on c for each row execute function note();
+--
+tag: CREATE TRIGGER
+
+=== #12 (line 13)
+create trigger t_replica before insert on c for each row execute function note();
+--
+tag: CREATE TRIGGER
+
+=== #13 (line 14)
+create trigger t_always before insert on c for each row execute function note();
+--
+tag: CREATE TRIGGER
+
+=== #14 (line 15)
+create trigger t_off before insert on c for each row execute function note();
+--
+tag: CREATE TRIGGER
+
+=== #15 (line 16)
+alter table c enable replica trigger t_replica;
+--
+tag: ALTER TABLE
+
+=== #16 (line 17)
+alter table c enable always trigger t_always;
+--
+tag: ALTER TABLE
+
+=== #17 (line 18)
+alter table c disable trigger t_off;
+--
+tag: ALTER TABLE
+
+=== #18 (line 19)
+select tgname, tgenabled from pg_trigger where tgrelid = 'w22_rr.c'::regclass and not tgisinternal order by tgname;
+--
+columns: tgname (name 19) | tgenabled (char 18)
+row: t_always | A
+row: t_off | D
+row: t_origin | O
+row: t_replica | R
+tag: SELECT 4
+
+=== #19 (line 20)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: origin
+tag: SHOW
+
+=== #20 (line 21)
+insert into p values (1);
+--
+tag: INSERT 0 1
+
+=== #21 (line 22)
+insert into c values (1, 1, 1, 1);
+--
+tag: INSERT 0 1
+
+=== #22 (line 23)
+insert into c values (2, 9, 1, 2);
+--
+ERROR 23503 insert or update on table "c" violates foreign key constraint "c_p_fkey"
+
+=== #23 (line 24)
+set session_replication_role = local;
+--
+tag: SET
+
+=== #24 (line 25)
+insert into c values (3, 1, 1, 3);
+--
+tag: INSERT 0 1
+
+=== #25 (line 26)
+set session_replication_role = 'replica';
+--
+tag: SET
+
+=== #26 (line 27)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: replica
+tag: SHOW
+
+=== #27 (line 28)
+insert into c values (4, 9, 1, 4);
+--
+tag: INSERT 0 1
+
+=== #28 (line 29)
+insert into c values (5, 1, 0, 5);
+--
+ERROR 23514 new row for relation "c" violates check constraint "c_q_check"
+
+=== #29 (line 30)
+insert into c values (5, 1, null, 5);
+--
+ERROR 23502 null value in column "q" of relation "c" violates not-null constraint
+
+=== #30 (line 31)
+insert into c values (5, 1, 1, 4);
+--
+ERROR 23505 duplicate key value violates unique constraint "c_u_key" [DETAIL: Key (u)=(4) already exists.]
+
+=== #31 (line 32)
+delete from p where id = 1;
+--
+tag: DELETE 1
+
+=== #32 (line 33)
+select id, p from c order by id;
+--
+columns: id (int4 23) | p (int4 23)
+row: 1 | 1
+row: 3 | 1
+row: 4 | 9
+tag: SELECT 3
+
+=== #33 (line 34)
+select what from log order by n;
+--
+columns: what (text 25)
+row: t_always
+row: t_origin
+row: t_always
+row: t_origin
+row: t_always
+row: t_replica
+tag: SELECT 6
+
+=== #34 (line 35)
+reset session_replication_role;
+--
+tag: RESET
+
+=== #35 (line 36)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: origin
+tag: SHOW
+
+=== #36 (line 37)
+set session_replication_role = bogus;
+--
+ERROR 22023 invalid value for parameter "session_replication_role": "bogus"
+
+=== #37 (line 38)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #38 (line 39)
+set local session_replication_role = replica;
+--
+tag: SET
+transaction status: T
+
+=== #39 (line 40)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: replica
+tag: SHOW
+transaction status: T
+
+=== #40 (line 41)
+commit;
+--
+tag: COMMIT
+
+=== #41 (line 42)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: origin
+tag: SHOW
+
+=== #42 (line 43)
+select set_config('session_replication_role', 'replica', false);
+--
+columns: set_config (text 25)
+row: replica
+tag: SELECT 1
+
+=== #43 (line 44)
+reset all;
+--
+tag: RESET
+
+=== #44 (line 45)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: origin
+tag: SHOW
+
+=== #45 (line 46)
+set search_path = w22_rr, public;
+--
+tag: SET
+
+=== #46 (line 48)
+create table dc (p int references p deferrable initially deferred);
+--
+tag: CREATE TABLE
+
+=== #47 (line 49)
+create constraint trigger t_deferred after insert on dc deferrable initially deferred for each row execute function note();
+--
+tag: CREATE TRIGGER
+
+=== #48 (line 50)
+delete from log;
+--
+tag: DELETE 6
+
+=== #49 (line 51)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #50 (line 52)
+insert into dc values (42);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #51 (line 53)
+set local session_replication_role = replica;
+--
+tag: SET
+transaction status: T
+
+=== #52 (line 54)
+commit;
+--
+ERROR 23503 insert or update on table "dc" violates foreign key constraint "dc_p_fkey"
+
+=== #53 (line 55)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #54 (line 56)
+set local session_replication_role = replica;
+--
+tag: SET
+transaction status: T
+
+=== #55 (line 57)
+insert into dc values (43);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #56 (line 58)
+set local session_replication_role = origin;
+--
+tag: SET
+transaction status: T
+
+=== #57 (line 59)
+commit;
+--
+tag: COMMIT
+
+=== #58 (line 60)
+select p from dc order by p;
+--
+columns: p (int4 23)
+row: 43
+tag: SELECT 1
+
+=== #59 (line 61)
+select count(*) from log;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #60 (line 63)
+create view v as select id from p;
+--
+tag: CREATE VIEW
+
+=== #61 (line 64)
+create trigger v_ins instead of insert on v for each row execute function note();
+--
+tag: CREATE TRIGGER
+
+=== #62 (line 65)
+set session_replication_role = replica;
+--
+tag: SET
+
+=== #63 (line 66)
+insert into v values (7) returning id;
+--
+columns: id (int4 23)
+row: 7
+tag: INSERT 0 1
+
+=== #64 (line 67)
+reset session_replication_role;
+--
+tag: RESET
+
+=== #65 (line 68)
+select count(*) from p where id = 7;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #66 (line 69)
+alter table v enable replica trigger v_ins;
+--
+ERROR 42809 ALTER action ENABLE REPLICA TRIGGER cannot be performed on relation "v"
+
+=== #67 (line 71)
+create function as_owner() returns text language sql security definer set session_replication_role = replica as $$ select current_setting('session_replication_role') $$;
+--
+tag: CREATE FUNCTION
+
+=== #68 (line 72)
+create function as_caller() returns text language sql set session_replication_role = replica as $$ select current_setting('session_replication_role') $$;
+--
+tag: CREATE FUNCTION
+
+=== #69 (line 73)
+set role w22_rr_user;
+--
+tag: SET
+
+=== #70 (line 74)
+set session_replication_role = replica;
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #71 (line 75)
+set session_replication_role = origin;
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #72 (line 76)
+set session_replication_role to default;
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #73 (line 77)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #74 (line 78)
+set local session_replication_role = replica;
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+transaction status: E
+
+=== #75 (line 79)
+rollback;
+--
+tag: ROLLBACK
+
+=== #76 (line 80)
+select set_config('session_replication_role', 'replica', false);
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #77 (line 81)
+alter role w22_rr_user set session_replication_role = replica;
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #78 (line 82)
+create function w22_rr.mine() returns int language sql set session_replication_role = replica as 'select 1';
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #79 (line 83)
+reset all;
+--
+tag: RESET
+
+=== #80 (line 84)
+set search_path = w22_rr, public;
+--
+tag: SET
+
+=== #81 (line 85)
+select w22_rr.as_owner();
+--
+columns: as_owner (text 25)
+row: replica
+tag: SELECT 1
+
+=== #82 (line 86)
+select w22_rr.as_caller();
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #83 (line 87)
+reset role;
+--
+tag: RESET
+
+=== #84 (line 88)
+set session_replication_role = replica;
+--
+tag: SET
+
+=== #85 (line 89)
+set role w22_rr_user;
+--
+tag: SET
+
+=== #86 (line 90)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: replica
+tag: SHOW
+
+=== #87 (line 91)
+reset session_replication_role;
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #88 (line 92)
+reset all;
+--
+tag: RESET
+
+=== #89 (line 93)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: origin
+tag: SHOW
+
+=== #90 (line 94)
+reset role;
+--
+tag: RESET
+
+=== #91 (line 95)
+set search_path = w22_rr, public;
+--
+tag: SET
+
+=== #92 (line 96)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: origin
+tag: SHOW
+
+=== #93 (line 97)
+alter function as_owner() owner to w22_rr_user;
+--
+tag: ALTER FUNCTION
+
+=== #94 (line 98)
+set role w22_rr_user;
+--
+tag: SET
+
+=== #95 (line 99)
+select w22_rr.as_owner();
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #96 (line 100)
+reset role;
+--
+tag: RESET
+
+=== #97 (line 101)
+alter role w22_rr_user set session_replication_role = replica;
+--
+tag: ALTER ROLE
+
+=== #98 (line 102)
+-- connect rattledb w22_rr_user
+--
+connected
+
+=== #99 (line 103)
+show session_replication_role;
+--
+columns: session_replication_role (text 25)
+row: replica
+tag: SHOW
+
+=== #100 (line 104)
+set session_replication_role = origin;
+--
+ERROR 42501 permission denied to set parameter "session_replication_role"
+
+=== #101 (line 105)
+-- connect rattledb
+--
+connected
+
+=== #102 (line 106)
+set search_path = w22_rr, public;
+--
+tag: SET
+
+=== #103 (line 107)
+drop schema w22_rr cascade;
+--
+notice: NOTICE 00000 drop cascades to 8 other objects
+tag: DROP SCHEMA
+
+=== #104 (line 108)
+drop role w22_rr_user;
+--
+tag: DROP ROLE

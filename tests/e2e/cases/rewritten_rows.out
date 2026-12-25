@@ -1,0 +1,2079 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+CREATE SCHEMA sm1;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 4)
+SET search_path = sm1;
+--
+tag: SET
+
+=== #3 (line 5)
+create table t(a int primary key, b int);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+insert into t select i,0 from generate_series(1,4) i;
+--
+tag: INSERT 0 4
+
+=== #5 (line 7)
+create table h(a int, b int);
+--
+tag: CREATE TABLE
+
+=== #6 (line 8)
+insert into h select i,0 from generate_series(1,4) i;
+--
+tag: INSERT 0 4
+
+=== #7 (line 9)
+create function up(x int) returns bool language plpgsql volatile as $$ begin if x=1 then update t set b=b+100 where a=3; update h set b=b+100 where a=3; end if; return true; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 10)
+create function del(x int) returns bool language plpgsql volatile as $$ begin if x=1 then delete from t where a=3; delete from h where a=3; end if; return true; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 11)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #10 (line 12)
+update t set b=b+1 where up(a);
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #11 (line 13)
+select * from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #12 (line 14)
+rollback;
+--
+tag: ROLLBACK
+
+=== #13 (line 15)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #14 (line 16)
+update h set b=b+1 where up(a);
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #15 (line 17)
+select * from h order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #16 (line 18)
+rollback;
+--
+tag: ROLLBACK
+
+=== #17 (line 19)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #18 (line 20)
+delete from t where up(a);
+--
+ERROR 27000 tuple to be deleted was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #19 (line 21)
+select * from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #20 (line 22)
+rollback;
+--
+tag: ROLLBACK
+
+=== #21 (line 23)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #22 (line 24)
+delete from h where up(a);
+--
+ERROR 27000 tuple to be deleted was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #23 (line 25)
+select * from h order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #24 (line 26)
+rollback;
+--
+tag: ROLLBACK
+
+=== #25 (line 27)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #26 (line 28)
+update h set b=b+1 where del(a);
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #27 (line 29)
+select * from h order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #28 (line 30)
+rollback;
+--
+tag: ROLLBACK
+
+=== #29 (line 31)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #30 (line 32)
+delete from h where del(a);
+--
+ERROR 27000 tuple to be deleted was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #31 (line 33)
+select * from h order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #32 (line 34)
+rollback;
+--
+tag: ROLLBACK
+
+=== #33 (line 35)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #34 (line 36)
+update h set b=b+1 returning a, up(a);
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #35 (line 37)
+select * from h order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #36 (line 38)
+rollback;
+--
+tag: ROLLBACK
+
+=== #37 (line 39)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #38 (line 40)
+update h set b=(case when up(a) then 5 end);
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #39 (line 41)
+select * from h order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #40 (line 42)
+rollback;
+--
+tag: ROLLBACK
+
+=== #41 (line 43)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #42 (line 44)
+merge into t using (values (1),(3)) v(x) on a=x when matched and up(a) then update set b=7;
+--
+ERROR 27000 tuple to be updated or deleted was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #43 (line 45)
+select * from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #44 (line 46)
+rollback;
+--
+tag: ROLLBACK
+
+=== #45 (line 47)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #46 (line 48)
+select a,b from t where up(a) for update;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 0
+row: 2 | 0
+row: 4 | 0
+tag: SELECT 3
+transaction status: T
+
+=== #47 (line 49)
+rollback;
+--
+tag: ROLLBACK
+
+=== #48 (line 50)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #49 (line 51)
+select a,b from h where up(a) for update;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 0
+row: 2 | 0
+row: 4 | 0
+tag: SELECT 3
+transaction status: T
+
+=== #50 (line 52)
+rollback;
+--
+tag: ROLLBACK
+
+=== #51 (line 53)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #52 (line 54)
+update t set a=a+10 where up(a);
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #53 (line 55)
+select * from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #54 (line 56)
+rollback;
+--
+tag: ROLLBACK
+
+=== #55 (line 57)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #56 (line 58)
+drop schema sm1 cascade;
+--
+tag: DROP SCHEMA
+
+=== #57 (line 59)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #58 (line 60)
+CREATE SCHEMA sm2;
+--
+tag: CREATE SCHEMA
+
+=== #59 (line 61)
+SET search_path = sm2;
+--
+tag: SET
+
+=== #60 (line 62)
+create table t(a int primary key, b int);
+--
+tag: CREATE TABLE
+
+=== #61 (line 63)
+insert into t select i,0 from generate_series(1,4) i;
+--
+tag: INSERT 0 4
+
+=== #62 (line 64)
+create table h(a int, b int);
+--
+tag: CREATE TABLE
+
+=== #63 (line 65)
+insert into h select i,0 from generate_series(1,4) i;
+--
+tag: INSERT 0 4
+
+=== #64 (line 66)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #65 (line 67)
+with x as (update t set b=1 where a=1 returning a) update t set b=2 where a=1;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #66 (line 68)
+select 's1',* from t order by a;
+--
+columns: ?column? (text 25) | a (int4 23) | b (int4 23)
+row: s1 | 1 | 2
+row: s1 | 2 | 0
+row: s1 | 3 | 0
+row: s1 | 4 | 0
+tag: SELECT 4
+transaction status: T
+
+=== #67 (line 69)
+rollback;
+--
+tag: ROLLBACK
+
+=== #68 (line 70)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #69 (line 71)
+with x as (update t set b=1 where a=1 returning a) update t set b=b+2 from x where t.a=x.a;
+--
+tag: UPDATE 0
+transaction status: T
+
+=== #70 (line 72)
+select 's2',* from t order by a;
+--
+columns: ?column? (text 25) | a (int4 23) | b (int4 23)
+row: s2 | 1 | 1
+row: s2 | 2 | 0
+row: s2 | 3 | 0
+row: s2 | 4 | 0
+tag: SELECT 4
+transaction status: T
+
+=== #71 (line 73)
+rollback;
+--
+tag: ROLLBACK
+
+=== #72 (line 74)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #73 (line 75)
+with x as (delete from t where a=1 returning a) update t set b=2 where a<3;
+--
+tag: UPDATE 2
+transaction status: T
+
+=== #74 (line 76)
+select 's3',* from t order by a;
+--
+columns: ?column? (text 25) | a (int4 23) | b (int4 23)
+row: s3 | 1 | 2
+row: s3 | 2 | 2
+row: s3 | 3 | 0
+row: s3 | 4 | 0
+tag: SELECT 4
+transaction status: T
+
+=== #75 (line 77)
+rollback;
+--
+tag: ROLLBACK
+
+=== #76 (line 78)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #77 (line 79)
+with x as (update t set b=1 where a=1 returning a) delete from t where a=1 returning *;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 0
+tag: DELETE 1
+transaction status: T
+
+=== #78 (line 80)
+select 's4',* from t order by a;
+--
+columns: ?column? (text 25) | a (int4 23) | b (int4 23)
+row: s4 | 2 | 0
+row: s4 | 3 | 0
+row: s4 | 4 | 0
+tag: SELECT 3
+transaction status: T
+
+=== #79 (line 81)
+rollback;
+--
+tag: ROLLBACK
+
+=== #80 (line 82)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #81 (line 83)
+with x as (update h set b=1 returning a), y as (update h set b=2 returning a) select (select count(*) from x), (select count(*) from y);
+--
+columns: count (int8 20) | count (int8 20)
+row: 4 | 0
+tag: SELECT 1
+transaction status: T
+
+=== #82 (line 84)
+select 's5',* from h order by a;
+--
+columns: ?column? (text 25) | a (int4 23) | b (int4 23)
+row: s5 | 1 | 1
+row: s5 | 2 | 1
+row: s5 | 3 | 1
+row: s5 | 4 | 1
+tag: SELECT 4
+transaction status: T
+
+=== #83 (line 85)
+rollback;
+--
+tag: ROLLBACK
+
+=== #84 (line 86)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #85 (line 87)
+with x as (delete from h returning a), y as (delete from h returning a) select (select count(*) from x), (select count(*) from y);
+--
+columns: count (int8 20) | count (int8 20)
+row: 4 | 0
+tag: SELECT 1
+transaction status: T
+
+=== #86 (line 88)
+rollback;
+--
+tag: ROLLBACK
+
+=== #87 (line 89)
+create function trg() returns trigger language plpgsql as $$ begin update t set b=b+10 where a=new.a; return new; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #88 (line 90)
+create trigger tr before update on t for each row when (pg_trigger_depth()=0) execute function trg();
+--
+tag: CREATE TRIGGER
+
+=== #89 (line 91)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #90 (line 92)
+update t set b=1 where a=1;
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #91 (line 93)
+select 's6',* from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #92 (line 94)
+rollback;
+--
+tag: ROLLBACK
+
+=== #93 (line 95)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #94 (line 96)
+insert into t values (1,1) on conflict (a) do update set b=77;
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #95 (line 97)
+select 's7',* from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #96 (line 98)
+rollback;
+--
+tag: ROLLBACK
+
+=== #97 (line 99)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #98 (line 100)
+merge into t using (values (1)) v(x) on a=x when matched then update set b=7;
+--
+ERROR 27000 tuple to be updated or deleted was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #99 (line 101)
+select 's8',* from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #100 (line 102)
+rollback;
+--
+tag: ROLLBACK
+
+=== #101 (line 103)
+drop trigger tr on t;
+--
+tag: DROP TRIGGER
+
+=== #102 (line 104)
+create function trd() returns trigger language plpgsql as $$ begin update t set b=b+10 where a=old.a; return old; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #103 (line 105)
+create trigger tr before delete on t for each row execute function trd();
+--
+tag: CREATE TRIGGER
+
+=== #104 (line 106)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #105 (line 107)
+delete from t where a=1;
+--
+ERROR 27000 tuple to be deleted was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #106 (line 108)
+select 's9',* from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #107 (line 109)
+rollback;
+--
+tag: ROLLBACK
+
+=== #108 (line 110)
+drop trigger tr on t;
+--
+tag: DROP TRIGGER
+
+=== #109 (line 111)
+create function trs() returns trigger language plpgsql as $$ begin update t set b=b+10 where a=old.a+1; return new; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #110 (line 112)
+create trigger tr before update on t for each row when (pg_trigger_depth()=0) execute function trs();
+--
+tag: CREATE TRIGGER
+
+=== #111 (line 113)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #112 (line 114)
+update t set b=1;
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #113 (line 115)
+select 's10',* from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #114 (line 116)
+rollback;
+--
+tag: ROLLBACK
+
+=== #115 (line 117)
+drop trigger tr on t;
+--
+tag: DROP TRIGGER
+
+=== #116 (line 118)
+create function same(x int) returns bool language plpgsql volatile as $$ begin update t set b=b where a=3; return true; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #117 (line 119)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #118 (line 120)
+update t set b=b+1 where a=3 and same(a);
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #119 (line 121)
+select 's11',* from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #120 (line 122)
+rollback;
+--
+tag: ROLLBACK
+
+=== #121 (line 123)
+create function other(x int) returns bool language plpgsql volatile as $$ begin update t set b=b+5 where a=4; return true; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #122 (line 124)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #123 (line 125)
+update t set b=b+1 where a=3 and other(a);
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #124 (line 126)
+select 's12',* from t order by a;
+--
+columns: ?column? (text 25) | a (int4 23) | b (int4 23)
+row: s12 | 1 | 0
+row: s12 | 2 | 0
+row: s12 | 3 | 1
+row: s12 | 4 | 5
+tag: SELECT 4
+transaction status: T
+
+=== #125 (line 127)
+rollback;
+--
+tag: ROLLBACK
+
+=== #126 (line 128)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #127 (line 129)
+delete from t where a=3 and other(a);
+--
+tag: DELETE 1
+transaction status: T
+
+=== #128 (line 130)
+select 's13',* from t order by a;
+--
+columns: ?column? (text 25) | a (int4 23) | b (int4 23)
+row: s13 | 1 | 0
+row: s13 | 2 | 0
+row: s13 | 4 | 5
+tag: SELECT 3
+transaction status: T
+
+=== #129 (line 131)
+rollback;
+--
+tag: ROLLBACK
+
+=== #130 (line 132)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #131 (line 133)
+drop schema sm2 cascade;
+--
+tag: DROP SCHEMA
+
+=== #132 (line 134)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #133 (line 135)
+CREATE SCHEMA sm3;
+--
+tag: CREATE SCHEMA
+
+=== #134 (line 136)
+SET search_path = sm3;
+--
+tag: SET
+
+=== #135 (line 137)
+create table p(a int primary key);
+--
+tag: CREATE TABLE
+
+=== #136 (line 138)
+create table c(a int primary key, p int references p);
+--
+tag: CREATE TABLE
+
+=== #137 (line 139)
+create table t(a int primary key,b int);
+--
+tag: CREATE TABLE
+
+=== #138 (line 140)
+insert into t values (1,0),(2,0);
+--
+tag: INSERT 0 2
+
+=== #139 (line 141)
+with x as (insert into p values(1)) insert into c values (1,1);
+--
+tag: INSERT 0 1
+
+=== #140 (line 142)
+with x as (insert into c values(2,2)) insert into p values (2);
+--
+tag: INSERT 0 1
+
+=== #141 (line 143)
+with x as (insert into c values(3,3)), y as (insert into p values (3)) select 1;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #142 (line 144)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #143 (line 145)
+with x as (update t set b=1), y as (update t set b=2) select 1;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #144 (line 146)
+select * from t order by a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+row: 2 | 2
+tag: SELECT 2
+transaction status: T
+
+=== #145 (line 147)
+rollback;
+--
+tag: ROLLBACK
+
+=== #146 (line 148)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #147 (line 149)
+with x as (insert into t values (9,9)) update t set b=1;
+--
+tag: UPDATE 2
+transaction status: T
+
+=== #148 (line 150)
+select * from t order by a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 9 | 9
+tag: SELECT 3
+transaction status: T
+
+=== #149 (line 151)
+rollback;
+--
+tag: ROLLBACK
+
+=== #150 (line 152)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #151 (line 153)
+with x as (insert into t values (9,9) returning a) update t set b=5 from x;
+--
+tag: UPDATE 2
+transaction status: T
+
+=== #152 (line 154)
+select * from t order by a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 5
+row: 2 | 5
+row: 9 | 9
+tag: SELECT 3
+transaction status: T
+
+=== #153 (line 155)
+rollback;
+--
+tag: ROLLBACK
+
+=== #154 (line 156)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #155 (line 157)
+with x as (insert into t values (9,9) returning a) insert into t select a,8 from x on conflict (a) do update set b=100;
+--
+ERROR 21000 ON CONFLICT DO UPDATE command cannot affect row a second time
+transaction status: E
+
+=== #156 (line 158)
+select * from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #157 (line 159)
+rollback;
+--
+tag: ROLLBACK
+
+=== #158 (line 160)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #159 (line 161)
+with x as (update t set b=7 where a=1 returning a) insert into t select a,8 from x on conflict (a) do update set b=100;
+--
+ERROR 21000 ON CONFLICT DO UPDATE command cannot affect row a second time
+transaction status: E
+
+=== #160 (line 162)
+select * from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #161 (line 163)
+rollback;
+--
+tag: ROLLBACK
+
+=== #162 (line 164)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #163 (line 165)
+with x as (update t set b=7 where a=1 returning a) merge into t using x on t.a=x.a when matched then update set b=9;
+--
+ERROR 21000 MERGE command cannot affect row a second time
+transaction status: E
+
+=== #164 (line 166)
+select * from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #165 (line 167)
+rollback;
+--
+tag: ROLLBACK
+
+=== #166 (line 168)
+create table log(n serial, s text);
+--
+tag: CREATE TABLE
+
+=== #167 (line 169)
+create function lg() returns trigger language plpgsql as $$ begin insert into log(s) values (tg_when||' '||tg_level||' '||tg_op||' '||tg_table_name||' '||coalesce(case when tg_op<>'DELETE' then new.a end::text,'')); return coalesce(new,old); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #168 (line 170)
+create trigger b1 before insert or update or delete on t for each row execute function lg();
+--
+tag: CREATE TRIGGER
+
+=== #169 (line 171)
+create trigger a1 after insert or update or delete on t for each row execute function lg();
+--
+tag: CREATE TRIGGER
+
+=== #170 (line 172)
+create trigger s1 after insert or update or delete on t for each statement execute function lg();
+--
+tag: CREATE TRIGGER
+
+=== #171 (line 173)
+create trigger b2 before insert or update or delete on p for each row execute function lg();
+--
+tag: CREATE TRIGGER
+
+=== #172 (line 174)
+create trigger a2 after insert or update or delete on p for each row execute function lg();
+--
+tag: CREATE TRIGGER
+
+=== #173 (line 175)
+create trigger s2 after insert or update or delete on p for each statement execute function lg();
+--
+tag: CREATE TRIGGER
+
+=== #174 (line 176)
+create trigger z2 before insert or update or delete on p for each statement execute function lg();
+--
+tag: CREATE TRIGGER
+
+=== #175 (line 177)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #176 (line 178)
+with x as (insert into p values (10)), y as (insert into p values (11)) insert into t values (10,0);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #177 (line 179)
+select s from log order by n;
+--
+columns: s (text 25)
+row: BEFORE ROW INSERT t 10
+row: "BEFORE STATEMENT INSERT p "
+row: BEFORE ROW INSERT p 11
+row: BEFORE ROW INSERT p 10
+row: AFTER ROW INSERT t 10
+row: "AFTER STATEMENT INSERT t "
+row: AFTER ROW INSERT p 11
+row: AFTER ROW INSERT p 10
+row: "AFTER STATEMENT INSERT p "
+tag: SELECT 9
+transaction status: T
+
+=== #178 (line 180)
+rollback;
+--
+tag: ROLLBACK
+
+=== #179 (line 181)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #180 (line 182)
+with x as (insert into p values (10) returning a), y as (insert into p select a+1 from x returning a) insert into t values (10,0);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #181 (line 183)
+select s from log order by n;
+--
+columns: s (text 25)
+row: BEFORE ROW INSERT t 10
+row: "BEFORE STATEMENT INSERT p "
+row: BEFORE ROW INSERT p 10
+row: BEFORE ROW INSERT p 11
+row: AFTER ROW INSERT t 10
+row: "AFTER STATEMENT INSERT t "
+row: AFTER ROW INSERT p 10
+row: AFTER ROW INSERT p 11
+row: "AFTER STATEMENT INSERT p "
+tag: SELECT 9
+transaction status: T
+
+=== #182 (line 184)
+rollback;
+--
+tag: ROLLBACK
+
+=== #183 (line 185)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #184 (line 186)
+with x as (insert into t values (30,0)) insert into t values (31,0);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #185 (line 187)
+select s from log where s like 'AFTER%' order by n;
+--
+columns: s (text 25)
+row: AFTER ROW INSERT t 31
+row: AFTER ROW INSERT t 30
+row: "AFTER STATEMENT INSERT t "
+tag: SELECT 3
+transaction status: T
+
+=== #186 (line 188)
+rollback;
+--
+tag: ROLLBACK
+
+=== #187 (line 189)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #188 (line 190)
+with x as (update t set b=b) insert into t values (32,0);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #189 (line 191)
+select s from log where s like 'AFTER%' order by n;
+--
+columns: s (text 25)
+row: AFTER ROW INSERT t 32
+row: "AFTER STATEMENT INSERT t "
+row: AFTER ROW UPDATE t 1
+row: AFTER ROW UPDATE t 2
+row: "AFTER STATEMENT UPDATE t "
+tag: SELECT 5
+transaction status: T
+
+=== #190 (line 192)
+rollback;
+--
+tag: ROLLBACK
+
+=== #191 (line 193)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #192 (line 194)
+with x as (insert into p values (10) returning a) insert into t select a,0 from x;
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #193 (line 195)
+select s from log where s like 'AFTER%' order by n;
+--
+columns: s (text 25)
+row: AFTER ROW INSERT p 10
+row: AFTER ROW INSERT t 10
+row: "AFTER STATEMENT INSERT p "
+row: "AFTER STATEMENT INSERT t "
+tag: SELECT 4
+transaction status: T
+
+=== #194 (line 196)
+rollback;
+--
+tag: ROLLBACK
+
+=== #195 (line 197)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #196 (line 198)
+with x as (insert into p values (10)), y as (delete from t where a=1), z as (insert into p values (12)) insert into t values (33,0);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #197 (line 199)
+select s from log where s like 'AFTER%' order by n;
+--
+columns: s (text 25)
+row: AFTER ROW INSERT t 33
+row: "AFTER STATEMENT INSERT t "
+row: AFTER ROW INSERT p 12
+row: "AFTER ROW DELETE t "
+row: "AFTER STATEMENT DELETE t "
+row: AFTER ROW INSERT p 10
+row: "AFTER STATEMENT INSERT p "
+tag: SELECT 7
+transaction status: T
+
+=== #198 (line 200)
+rollback;
+--
+tag: ROLLBACK
+
+=== #199 (line 201)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #200 (line 202)
+with x as (update t set b=1 returning a), y as (update t set b=2 returning a) select * from y;
+--
+columns: a (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+transaction status: T
+
+=== #201 (line 203)
+select s from log order by n;
+--
+columns: s (text 25)
+row: BEFORE ROW UPDATE t 1
+row: BEFORE ROW UPDATE t 2
+row: AFTER ROW UPDATE t 1
+row: AFTER ROW UPDATE t 2
+row: "AFTER STATEMENT UPDATE t "
+tag: SELECT 5
+transaction status: T
+
+=== #202 (line 204)
+select * from t;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+row: 2 | 2
+tag: SELECT 2
+transaction status: T
+
+=== #203 (line 205)
+rollback;
+--
+tag: ROLLBACK
+
+=== #204 (line 206)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #205 (line 207)
+with x as (delete from p where a=1 returning a) delete from c where a=1;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #206 (line 208)
+rollback;
+--
+tag: ROLLBACK
+
+=== #207 (line 209)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #208 (line 210)
+drop schema sm3 cascade;
+--
+tag: DROP SCHEMA
+
+=== #209 (line 211)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #210 (line 212)
+CREATE SCHEMA sm4;
+--
+tag: CREATE SCHEMA
+
+=== #211 (line 213)
+SET search_path = sm4;
+--
+tag: SET
+
+=== #212 (line 214)
+create table t(a int primary key,b int);
+--
+tag: CREATE TABLE
+
+=== #213 (line 215)
+insert into t values (1,0),(2,0),(3,0);
+--
+tag: INSERT 0 3
+
+=== #214 (line 216)
+create function f(x int) returns int language plpgsql as $$ begin update t set b=b+100 where a=x; return x; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #215 (line 217)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #216 (line 218)
+insert into t select f(1),5 on conflict (a) do update set b=77;
+--
+ERROR 21000 ON CONFLICT DO UPDATE command cannot affect row a second time
+transaction status: E
+
+=== #217 (line 219)
+select * from t order by a;
+--
+ERROR 25P02 current transaction is aborted, commands ignored until end of transaction block
+transaction status: E
+
+=== #218 (line 220)
+rollback;
+--
+tag: ROLLBACK
+
+=== #219 (line 221)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #220 (line 222)
+insert into t values (f(1),5) on conflict (a) do nothing;
+--
+tag: INSERT 0 0
+transaction status: T
+
+=== #221 (line 223)
+select * from t order by a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 100
+row: 2 | 0
+row: 3 | 0
+tag: SELECT 3
+transaction status: T
+
+=== #222 (line 224)
+rollback;
+--
+tag: ROLLBACK
+
+=== #223 (line 225)
+create function bs() returns trigger language plpgsql as $$ begin if pg_trigger_depth()=1 then update t set b=b+10 where a=1; end if; return null; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #224 (line 226)
+create trigger tr before update or delete on t for each statement execute function bs();
+--
+tag: CREATE TRIGGER
+
+=== #225 (line 227)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #226 (line 228)
+update t set b=b+1;
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #227 (line 229)
+rollback;
+--
+tag: ROLLBACK
+
+=== #228 (line 230)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #229 (line 231)
+delete from t;
+--
+ERROR 27000 tuple to be deleted was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #230 (line 232)
+rollback;
+--
+tag: ROLLBACK
+
+=== #231 (line 233)
+drop trigger tr on t;
+--
+tag: DROP TRIGGER
+
+=== #232 (line 234)
+create trigger tr after update or delete on t for each statement execute function bs();
+--
+tag: CREATE TRIGGER
+
+=== #233 (line 235)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #234 (line 236)
+update t set b=b+1;
+--
+tag: UPDATE 3
+transaction status: T
+
+=== #235 (line 237)
+select * from t order by a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 11
+row: 2 | 1
+row: 3 | 1
+tag: SELECT 3
+transaction status: T
+
+=== #236 (line 238)
+rollback;
+--
+tag: ROLLBACK
+
+=== #237 (line 239)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #238 (line 240)
+with x as (update t set b=5 where a=2 returning a) update t set b=b+1 from x where t.a=1;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #239 (line 241)
+select * from t order by a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 11
+row: 2 | 5
+row: 3 | 0
+tag: SELECT 3
+transaction status: T
+
+=== #240 (line 242)
+rollback;
+--
+tag: ROLLBACK
+
+=== #241 (line 243)
+drop trigger tr on t;
+--
+tag: DROP TRIGGER
+
+=== #242 (line 244)
+create function br() returns trigger language plpgsql as $$ begin if pg_trigger_depth()=1 then update t set b=b+10 where a=old.a+1; end if; return coalesce(new,old); end $$;
+--
+tag: CREATE FUNCTION
+
+=== #243 (line 245)
+create trigger tr before update or delete on t for each row execute function br();
+--
+tag: CREATE TRIGGER
+
+=== #244 (line 246)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #245 (line 247)
+delete from t;
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #246 (line 248)
+rollback;
+--
+tag: ROLLBACK
+
+=== #247 (line 249)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #248 (line 250)
+merge into t using (values(1),(2)) v(x) on a=x when matched then delete;
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #249 (line 251)
+rollback;
+--
+tag: ROLLBACK
+
+=== #250 (line 252)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #251 (line 253)
+merge into t using (values(1),(2)) v(x) on a=x when matched then update set b=1;
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+transaction status: E
+
+=== #252 (line 254)
+rollback;
+--
+tag: ROLLBACK
+
+=== #253 (line 255)
+drop trigger tr on t;
+--
+tag: DROP TRIGGER
+
+=== #254 (line 256)
+create function g(x int) returns int language plpgsql as $$ begin begin update t set b=b+100 where a=x; raise exception 'no'; exception when others then null; end; return x; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #255 (line 257)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #256 (line 258)
+update t set b=1 where g(2)=2;
+--
+tag: UPDATE 3
+transaction status: T
+
+=== #257 (line 259)
+select * from t order by a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+tag: SELECT 3
+transaction status: T
+
+=== #258 (line 260)
+rollback;
+--
+tag: ROLLBACK
+
+=== #259 (line 261)
+create view v as select a,b from t where b<50;
+--
+tag: CREATE VIEW
+
+=== #260 (line 262)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #261 (line 263)
+with x as (update v set b=1 where a=1 returning a) update v set b=2 where a<3 returning a,b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+row: 2 | 2
+tag: UPDATE 2
+transaction status: T
+
+=== #262 (line 264)
+select * from t order by a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+row: 2 | 2
+row: 3 | 0
+tag: SELECT 3
+transaction status: T
+
+=== #263 (line 265)
+rollback;
+--
+tag: ROLLBACK
+
+=== #264 (line 266)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #265 (line 267)
+with x as (update v set b=1 where a=1 returning a) select (select count(*) from x),(select sum(b) from t),(select sum(b) from v);
+--
+columns: count (int8 20) | sum (int8 20) | sum (int8 20)
+row: 1 | 0 | 0
+tag: SELECT 1
+transaction status: T
+
+=== #266 (line 268)
+rollback;
+--
+tag: ROLLBACK
+
+=== #267 (line 269)
+create table pt(a int, b int) partition by list(b);
+--
+tag: CREATE TABLE
+
+=== #268 (line 270)
+create table p0 partition of pt for values in (0);
+--
+tag: CREATE TABLE
+
+=== #269 (line 271)
+create table p1 partition of pt for values in (1);
+--
+tag: CREATE TABLE
+
+=== #270 (line 272)
+insert into pt values (1,0),(2,0),(3,1);
+--
+tag: INSERT 0 3
+
+=== #271 (line 273)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #272 (line 274)
+with x as (update pt set b=1 where a=1 returning a) update pt set b=0,a=pt.a+10 from x returning pt.a,pt.b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 12 | 0
+row: 13 | 0
+tag: UPDATE 2
+transaction status: T
+
+=== #273 (line 275)
+select tableoid::regclass,* from pt order by a;
+--
+columns: tableoid (? 2205) | a (int4 23) | b (int4 23)
+row: p1 | 1 | 1
+row: p0 | 12 | 0
+row: p0 | 13 | 0
+tag: SELECT 3
+transaction status: T
+
+=== #274 (line 276)
+rollback;
+--
+tag: ROLLBACK
+
+=== #275 (line 277)
+create function st() returns trigger language plpgsql as $$ declare n int; begin select count(*) into n from newt; raise notice '% % %',tg_level,tg_op,n; return null; end $$;
+--
+tag: CREATE FUNCTION
+
+=== #276 (line 278)
+create trigger a1 after insert on t referencing new table as newt for each statement execute function st();
+--
+tag: CREATE TRIGGER
+
+=== #277 (line 279)
+create trigger a2 after insert on t referencing new table as newt for each row execute function st();
+--
+tag: CREATE TRIGGER
+
+=== #278 (line 280)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #279 (line 281)
+with x as (insert into t values (10,0),(11,0)), y as (insert into t values (12,0)) insert into t values (13,0);
+--
+notice: NOTICE 00000 ROW INSERT 4
+notice: NOTICE 00000 ROW INSERT 4
+notice: NOTICE 00000 ROW INSERT 4
+notice: NOTICE 00000 ROW INSERT 4
+notice: NOTICE 00000 STATEMENT INSERT 4
+tag: INSERT 0 1
+transaction status: T
+
+=== #280 (line 282)
+rollback;
+--
+tag: ROLLBACK
+
+=== #281 (line 283)
+create table self(a int primary key, up int references self on delete cascade);
+--
+tag: CREATE TABLE
+
+=== #282 (line 284)
+insert into self values (1,null),(2,1),(3,2);
+--
+tag: INSERT 0 3
+
+=== #283 (line 285)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #284 (line 286)
+with x as (delete from self where a=1 returning a) delete from self where a=2 returning a;
+--
+columns: a (int4 23)
+row: 2
+tag: DELETE 1
+transaction status: T
+
+=== #285 (line 287)
+select * from self;
+--
+columns: a (int4 23) | up (int4 23)
+tag: SELECT 0
+transaction status: T
+
+=== #286 (line 288)
+rollback;
+--
+tag: ROLLBACK
+
+=== #287 (line 289)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #288 (line 290)
+with x as (delete from self where a=1 returning a) delete from self using x where self.a=3 returning self.a;
+--
+columns: a (int4 23)
+row: 3
+tag: DELETE 1
+transaction status: T
+
+=== #289 (line 291)
+select * from self;
+--
+columns: a (int4 23) | up (int4 23)
+tag: SELECT 0
+transaction status: T
+
+=== #290 (line 292)
+rollback;
+--
+tag: ROLLBACK
+
+=== #291 (line 293)
+with y as (select 1/0), x as (insert into t values (20,0) returning a) select a from x;
+--
+notice: NOTICE 00000 ROW INSERT 1
+notice: NOTICE 00000 STATEMENT INSERT 1
+columns: a (int4 23)
+row: 20
+tag: SELECT 1
+
+=== #292 (line 294)
+create table q(id int primary key, v int);
+--
+tag: CREATE TABLE
+
+=== #293 (line 295)
+insert into q values (1,1),(2,2);
+--
+tag: INSERT 0 2
+
+=== #294 (line 296)
+create table arch(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #295 (line 297)
+with x as (delete from q where id=1 returning *), n as (select count(*) c from q) insert into arch select id,c from x,n returning *;
+--
+columns: id (int4 23) | v (int4 23)
+row: 1 | 2
+tag: INSERT 0 1
+
+=== #296 (line 298)
+with t as (delete from q returning id) select * from t;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #297 (line 299)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #298 (line 300)
+with a as (update t set b=1 where a=1 returning a), b as (select * from a), c as (insert into t select a+30,9 from b returning a) select * from c;
+--
+notice: NOTICE 00000 ROW INSERT 1
+notice: NOTICE 00000 STATEMENT INSERT 1
+columns: a (int4 23)
+row: 31
+tag: SELECT 1
+transaction status: T
+
+=== #299 (line 301)
+select * from t order by a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 0
+row: 3 | 0
+row: 20 | 0
+row: 31 | 9
+tag: SELECT 5
+transaction status: T
+
+=== #300 (line 302)
+rollback;
+--
+tag: ROLLBACK
+
+=== #301 (line 303)
+select pg_trigger_depth(), pg_typeof(pg_trigger_depth());
+--
+columns: pg_trigger_depth (int4 23) | pg_typeof (? 2206)
+row: 0 | integer
+tag: SELECT 1
+
+=== #302 (line 304)
+select "#collate"('a','C');
+--
+ERROR 42883 function #collate(unknown, unknown) does not exist [position 8]
+
+=== #303 (line 305)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #304 (line 306)
+drop schema sm4 cascade;
+--
+tag: DROP SCHEMA
+
+=== #305 (line 307)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #306 (line 308)
+SET search_path = public;
+--
+tag: SET
+
+=== #307 (line 309)
+CREATE SCHEMA sm5;
+--
+tag: CREATE SCHEMA
+
+=== #308 (line 310)
+SET search_path = sm5;
+--
+tag: SET
+
+=== #309 (line 311)
+CREATE TABLE t(a int PRIMARY KEY, b int);
+--
+tag: CREATE TABLE
+
+=== #310 (line 312)
+INSERT INTO t VALUES (1,0),(2,0),(3,0);
+--
+tag: INSERT 0 3
+
+=== #311 (line 313)
+CREATE TABLE u(a int, d int);
+--
+tag: CREATE TABLE
+
+=== #312 (line 314)
+INSERT INTO u VALUES (1,1),(2,1);
+--
+tag: INSERT 0 2
+
+=== #313 (line 315)
+WITH x AS (UPDATE t SET b=1 RETURNING a) SELECT sum(u.d), count(*) FROM u JOIN x USING (a);
+--
+columns: sum (int8 20) | count (int8 20)
+row: 2 | 2
+tag: SELECT 1
+
+=== #314 (line 316)
+WITH x AS (UPDATE t SET b=2 WHERE a=1) SELECT * FROM t ORDER BY a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 3 | 1
+tag: SELECT 3
+
+=== #315 (line 317)
+WITH x AS (UPDATE t SET b=3 WHERE a=1), y AS (SELECT * FROM t WHERE a=1), z AS (UPDATE u SET d=y.b FROM y WHERE u.a=1 RETURNING *) SELECT * FROM z;
+--
+columns: a (int4 23) | d (int4 23) | a (int4 23) | b (int4 23)
+row: 1 | 2 | 1 | 2
+tag: SELECT 1
+
+=== #316 (line 318)
+WITH x AS (DELETE FROM u WHERE a=2 RETURNING *), y AS (INSERT INTO t SELECT a+10,d FROM x) SELECT (SELECT count(*) FROM u), (SELECT count(*) FROM t);
+--
+columns: count (int8 20) | count (int8 20)
+row: 2 | 3
+tag: SELECT 1
+
+=== #317 (line 319)
+SELECT * FROM t ORDER BY a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 3
+row: 2 | 1
+row: 3 | 1
+row: 12 | 1
+tag: SELECT 4
+
+=== #318 (line 320)
+SELECT * FROM u ORDER BY a;
+--
+columns: a (int4 23) | d (int4 23)
+row: 1 | 2
+tag: SELECT 1
+
+=== #319 (line 321)
+WITH x AS (INSERT INTO t VALUES (20,0) RETURNING a) DELETE FROM t WHERE a IN (SELECT a FROM x) RETURNING a;
+--
+columns: a (int4 23)
+tag: DELETE 0
+
+=== #320 (line 322)
+WITH x AS (DELETE FROM t WHERE a=20 RETURNING a) INSERT INTO t SELECT a,1 FROM x RETURNING *;
+--
+columns: a (int4 23) | b (int4 23)
+row: 20 | 1
+tag: INSERT 0 1
+
+=== #321 (line 323)
+CREATE FUNCTION depth() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '% %', tg_name, pg_trigger_depth(); IF pg_trigger_depth() < 3 THEN UPDATE t SET b=b+1 WHERE a=new.a; END IF; RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #322 (line 324)
+CREATE TRIGGER deep AFTER UPDATE ON t FOR EACH ROW EXECUTE FUNCTION depth();
+--
+tag: CREATE TRIGGER
+
+=== #323 (line 325)
+UPDATE t SET b=0 WHERE a=1;
+--
+notice: NOTICE 00000 deep 1
+notice: NOTICE 00000 deep 2
+notice: NOTICE 00000 deep 3
+tag: UPDATE 1
+
+=== #324 (line 326)
+SELECT * FROM t ORDER BY a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 2
+row: 2 | 1
+row: 3 | 1
+row: 12 | 1
+row: 20 | 1
+tag: SELECT 5
+
+=== #325 (line 327)
+DROP TRIGGER deep ON t;
+--
+tag: DROP TRIGGER
+
+=== #326 (line 328)
+CREATE FUNCTION bump(n int) RETURNS int LANGUAGE sql AS 'UPDATE t SET b=b+10 WHERE a=n RETURNING b';
+--
+tag: CREATE FUNCTION
+
+=== #327 (line 329)
+UPDATE t SET b=1 WHERE a=1 AND bump(2)>0;
+--
+tag: UPDATE 1
+
+=== #328 (line 330)
+SELECT * FROM t ORDER BY a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 2 | 11
+row: 3 | 1
+row: 12 | 1
+row: 20 | 1
+tag: SELECT 5
+
+=== #329 (line 331)
+UPDATE t SET b=bump(1) WHERE a=1;
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+
+=== #330 (line 332)
+SELECT bump(1), b FROM t WHERE a=1;
+--
+columns: bump (int4 23) | b (int4 23)
+row: 11 | 1
+tag: SELECT 1
+
+=== #331 (line 333)
+WITH x AS (SELECT bump(3) AS b) UPDATE t SET b=0 FROM x WHERE a=3;
+--
+ERROR 27000 tuple to be updated was already modified by an operation triggered by the current command
+
+=== #332 (line 334)
+WITH x AS (SELECT bump(3) AS b) UPDATE t SET b=x.b FROM x WHERE a=2 RETURNING t.b;
+--
+columns: b (int4 23)
+row: 11
+tag: UPDATE 1
+
+=== #333 (line 335)
+SELECT * FROM t ORDER BY a;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 11
+row: 2 | 11
+row: 3 | 11
+row: 12 | 1
+row: 20 | 1
+tag: SELECT 5
+
+=== #334 (line 336)
+DO $$ BEGIN UPDATE t SET b=1 WHERE a=1; UPDATE t SET b=b+1 WHERE a=1; PERFORM bump(1); DELETE FROM t WHERE a=1 AND b=12; RAISE NOTICE '%', FOUND; END $$;
+--
+notice: NOTICE 00000 t
+tag: DO
+
+=== #335 (line 337)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #336 (line 338)
+DROP SCHEMA sm5 CASCADE;
+--
+tag: DROP SCHEMA
+
+=== #337 (line 339)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #338 (line 340)
+SET search_path = public;
+--
+tag: SET

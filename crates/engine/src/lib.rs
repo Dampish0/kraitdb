@@ -1,46 +1,98 @@
 //! SQL execution over a single durable store transaction. A Query message
 //! commits as a unit unless SQL ends it or BEGIN extends it across messages.
 
+mod access_methods;
+mod advance;
+mod cascades;
 mod dispatch;
+mod event_changes;
+mod event_objects;
+mod event_triggers;
+mod json_deparse;
+mod json_eval;
+mod json_sql;
+mod json_table;
 mod dml;
+mod sample;
+mod statistics_objects;
+mod statistics_show;
 mod lifecycle;
+mod like;
+mod like_range;
+#[doc(hidden)]
+pub mod memory;
+mod builtin_domains;
+mod large_objects;
+mod lo_catalog;
+mod lo_functions;
+mod random;
+mod parameters;
 mod tables;
 mod visibility;
+mod object_visibility;
 mod conflict;
 mod changes;
+mod commands;
+mod settle;
+mod transition;
+mod current_of;
 mod sequence;
 mod constraints;
+mod correlated;
+mod constraint_triggers;
 mod definition;
 mod views;
+mod literals;
 mod named;
+mod rows;
+mod record_call;
+mod builtin_names;
+mod table_map;
 mod temporary;
 pub use temporary::Temporary;
+pub use procedures::Turn;
+mod rules;
 mod roles;
 mod databases;
 pub use roles::{Admission, DatabaseTarget};
 mod grants;
 mod policies;
 mod functions_user;
+mod procedures;
 mod trigger;
 use std::cell::{RefCell, Ref};
 pub use functions_user::{Plans, SESSION_STACK};
 mod namespace;
+mod depend;
 mod system;
 mod builtin;
+mod builtin_rows;
+mod stat_io;
 mod index;
+mod index_ddl;
+mod system_columns;
+mod partitions;
+mod persistence;
 mod methods;
 mod exclusion;
 mod stored;
 mod access;
 mod explain;
+mod explained;
 use store::{Options, Store, Txn, locks};
 use statistics::counters;
-use syscat::metadata;
+use syscat::{builtin_objects, metadata};
 mod bind;
 mod params;
+mod places;
 mod snapshot;
+mod prepared;
+mod private_ddl;
+pub use private_ddl::may_define;
 mod copy;
-pub use params::{parameter_type, parameter_oid, Description, Schema};
+pub use params::{parameter_type, Description, Schema};
+pub use builtin_domains::{converted_parameter,element_parameter};
+pub use builtins::encoding;
 pub use snapshot::Effects;
 
 /// Exclusion constraint keys announced by transactions in progress; zero
@@ -48,20 +100,51 @@ pub use snapshot::Effects;
 pub fn exclusion_announcements() -> usize { am::registry::len() }
 pub use copy::CopyTarget;
 mod catalog;
+mod comments;
+mod objects;
+mod aggregates;
+mod aggregate_call;
+mod operators;
+mod operator_call;
+mod operator_dependencies;
+mod row_compare;
+mod casts;
+mod collations;
 mod eval;
 mod query;
 mod window;
 mod stats;
 mod alter;
+mod attach;
+mod inherit;
+mod inherit_ddl;
 mod maintain;
+pub use maintain::{Sample as AnalyzeSample, Target as AnalyzeTarget};
+mod merge;
+mod cursors;
+pub use cursors::Cursors;
+mod signals;
+pub use signals::Signals;
 mod statements;
 mod functions;
 mod scalar;
+mod search;
+mod search_triggers;
+mod extensions;
+mod geometry;
+mod ranges_user;
+mod held;
+mod hstore_ext;
 mod extras;
 mod arrays;
 mod settings;
+mod call_names;
+mod polymorphic;
+mod routine_alter;
+mod routine_options;
+mod signature;
 mod srf;
-pub use settings::{Settings, micros};
+pub use settings::{Settings, TRANSACTION_TIMEOUT, micros};
 mod join;
 use query::Execution;
 use dml::InsertPlan;
@@ -141,14 +224,29 @@ pub struct Engine {
     tx_start: i64,
     stmt_start: i64,
     temporary: Temporary,
+    /// Temporary state that a called routine changed (see `take_back`).
+    returned: RefCell<Option<temporary::Returned>>,
+    /// The count of `Runtime::edits` that the definitions here include.
+    edits: usize,
+    /// Which commits the statements of the routine that runs here see.
+    reading: advance::Reading,
     view_depth: std::cell::Cell<usize>,
     view_role: std::cell::Cell<Option<u32>>,
+    /// The right to read what is being planned was checked before.
+    cleared: std::cell::Cell<bool>,
+    /// The search path of the text that is being bound, if not the session's.
+    path: RefCell<sql::SearchPath>,
     defining_view: std::cell::Cell<bool>,
+    /// The error of a concurrent index build, raised once its invalid index is committed.
+    failed_build: Option<SqlError>,
     bindings: RefCell<Option<views::Bindings>>,
+    literals: RefCell<Option<literals::Literals>>,
+    reach: RefCell<query::Reach>,
+    subplans: std::cell::Cell<u64>,
     spaces: namespace::Spaces,
     virtuals: std::sync::Arc<BTreeMap<String,Table>>,
     started: i64,
-    tables: BTreeMap<String, Table>,
+    tables: table_map::Tables,
     store: Option<Store>,
     replication: Option<std::sync::Arc<repl::Node>>,
     admin: bool,
@@ -166,13 +264,21 @@ pub struct Engine {
     /// The statement is one of several in a simple Query message.
     implicit_block: bool,
     changes: RefCell<changes::Changes>,
+    images: RefCell<changes::Images>,
+    journal: commands::Journal,
+    /// The transition tables of the trigger function that this engine runs.
+    transitions: transition::Relations,
+    /// What the event trigger functions may ask about, while one runs.
+    event: Option<std::sync::Arc<event_triggers::Context>>,
     timing: constraints::Timing,
-    savepoints: Vec<(String, store::Mark, Settings, constraints::Timing)>,
+    savepoints: Vec<(String, store::Mark, Settings, constraints::Moment, (u64, signals::Mark, u64))>,
     /// Rebuild the derived catalog before another statement after undo.
     stale: bool,
     dirty: bool,
     params: Option<params::Parameters>,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// What the statement in progress holds in memory.
+    memory: std::sync::Arc<memory::Meter>,
 }
 
 fn no_transaction() -> SqlError {
@@ -188,6 +294,13 @@ struct Target {
     name: String,
     /// The table's OID and the column's number, for a column taken straight from a table.
     origin: Option<(u32, i16)>,
+}
+
+impl Target {
+    /// The type a query around this one sees, where that isn't the one the values have.
+    fn seen(&self) -> Option<u32> {
+        self.bound.wire().or_else(|| self.wire.map(|w| w.0).filter(|&oid| oid == 2204 || builtin_domains::is_wire(oid)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -244,17 +357,11 @@ fn compare_keys(a: &[Value], b: &[Value], keys: &[SortKey]) -> Ordering {
     Ordering::Equal
 }
 
-/// Binds `LIMIT` or `OFFSET`, which must be a `bigint` that uses no columns.
+/// Binds `LIMIT` or `OFFSET`, which must be a `bigint` that uses no columns
+/// but those of outer queries.
 fn bind_limit(engine: &Engine, scope: &Scope, e: &sql::Expr, clause: &'static str) -> Result<Bound, SqlError> {
-    let mut binder = Binder::query(engine, Some(scope), clause);
-    binder.column_ban = Some((
-        codes::INVALID_COLUMN_REFERENCE,
-        if clause == "LIMIT" {
-            "argument of LIMIT must not contain variables"
-        } else {
-            "argument of OFFSET must not contain variables"
-        },
-    ));
+    let scope = scope.barring(clause);
+    let mut binder = Binder::query(engine, Some(&scope), clause);
     let b = binder.bind(e)?;
     let (from, pos) = (b.ty, b.pos);
     match binder.try_coerce(b, Type::Int8, None, Coercion::Assignment, pos)? {
@@ -267,13 +374,14 @@ fn bind_limit(engine: &Engine, scope: &Scope, e: &sql::Expr, clause: &'static st
     }
 }
 
-/// Evaluates a bound `LIMIT` or `OFFSET`; `None` means no limit.
-fn eval_limit(engine: &Execution, b: &Option<Bound>, clause: &str) -> Result<Option<usize>, SqlError> {
+/// Evaluates a bound `LIMIT` or `OFFSET`; `None` means no limit. Only the
+/// outer part of `row` counts.
+fn eval_limit(engine: &Execution, b: &Option<Bound>, row: &[Value], clause: &str) -> Result<Option<usize>, SqlError> {
     let b = match b {
         Some(b) => b,
         None => return Ok(None),
     };
-    match eval(engine, b, &[], &[])? {
+    match eval(engine, b, row, &[])? {
         Value::Int8(n) if n < 0 => Err(SqlError::new(
             if clause == "LIMIT" { codes::INVALID_ROW_COUNT_IN_LIMIT_CLAUSE } else { codes::INVALID_ROW_COUNT_IN_RESULT_OFFSET_CLAUSE },
             format!("{} must not be negative", clause),
@@ -284,10 +392,10 @@ fn eval_limit(engine: &Execution, b: &Option<Bound>, clause: &str) -> Result<Opt
 }
 
 /// Binds a column's default for `INSERT` or `UPDATE`, or a typed `NULL` if it has none.
-fn bind_default(column: &ColumnDef) -> Result<Bound, SqlError> {
+fn bind_default(column: &ColumnDef, db: literals::Session) -> Result<Bound, SqlError> {
     match &column.default {
         Some(e) => {
-            let mut binder = default_binder();
+            let mut binder = default_binder(db);
             let mut b = binder.bind(e)?;
             if column.identity.is_some() {
                 if let Kind::Call(name,_) = &mut b.kind {
@@ -300,8 +408,9 @@ fn bind_default(column: &ColumnDef) -> Result<Bound, SqlError> {
     }
 }
 
-fn default_binder() -> Binder<'static> {
+fn default_binder(db: literals::Session<'_>) -> Binder<'_> {
     let mut binder = Binder::new(None, "DEFAULT expressions");
+    binder.engine = db;
     binder.column_ban = Some((codes::FEATURE_NOT_SUPPORTED, "cannot use column reference in DEFAULT expression"));
     binder
 }
@@ -316,6 +425,10 @@ fn apply_modifier(value: &mut Value, modifier: Option<usize>) -> Result<(), SqlE
             *x = x.coerce(p,s)?;
         }
         Value::Bpchar(s) => *value = types::bpchar(s, n, false)?,
+        Value::Bit(s) => *s = types::fit_bits(s, n, false, false)?,
+        Value::Varbit(s) => *s = types::fit_bits(s, n, true, false)?,
+        Value::Timetz(t,_) => *t = types::temporal_modify(t, i32::try_from(n).unwrap_or(-1))?,
+        Value::Temporal(t) => *t = types::temporal_modify(t, i32::try_from(n).unwrap_or(-1))?,
         Value::Text(s) if s.chars().count() > n => {
             if !s.chars().skip(n).all(|c| c == ' ') {
                 return Err(SqlError::new(codes::STRING_DATA_RIGHT_TRUNCATION,

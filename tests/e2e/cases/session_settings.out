@@ -1,0 +1,1876 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+DROP ROLE IF EXISTS set_r1;
+--
+(setup: output not checked)
+
+=== #2 (line 7)
+SET work_mem = '64MB';
+--
+tag: SET
+
+=== #3 (line 8)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 64MB
+tag: SHOW
+
+=== #4 (line 9)
+SET work_mem = '1.5GB';
+--
+tag: SET
+
+=== #5 (line 10)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 1536MB
+tag: SHOW
+
+=== #6 (line 11)
+SET work_mem = 70000;
+--
+tag: SET
+
+=== #7 (line 12)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 70000kB
+tag: SHOW
+
+=== #8 (line 13)
+SET work_mem = '0x100';
+--
+tag: SET
+
+=== #9 (line 14)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 256kB
+tag: SHOW
+
+=== #10 (line 15)
+SET work_mem = '100.5';
+--
+tag: SET
+
+=== #11 (line 16)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 100kB
+tag: SHOW
+
+=== #12 (line 17)
+SET work_mem = ' 5 MB ';
+--
+tag: SET
+
+=== #13 (line 18)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 5MB
+tag: SHOW
+
+=== #14 (line 19)
+SET temp_buffers = 100;
+--
+tag: SET
+
+=== #15 (line 20)
+SHOW temp_buffers;
+--
+columns: temp_buffers (text 25)
+row: 800kB
+tag: SHOW
+
+=== #16 (line 21)
+SET effective_cache_size = '1TB';
+--
+tag: SET
+
+=== #17 (line 22)
+SHOW effective_cache_size;
+--
+columns: effective_cache_size (text 25)
+row: 1TB
+tag: SHOW
+
+=== #18 (line 23)
+SET statement_timeout = '90min';
+--
+tag: SET
+
+=== #19 (line 24)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text 25)
+row: 90min
+tag: SHOW
+
+=== #20 (line 25)
+SET statement_timeout = 0;
+--
+tag: SET
+
+=== #21 (line 26)
+SHOW statement_timeout;
+--
+columns: statement_timeout (text 25)
+row: 0
+tag: SHOW
+
+=== #22 (line 27)
+SET vacuum_cost_delay = '2.5';
+--
+tag: SET
+
+=== #23 (line 28)
+SHOW vacuum_cost_delay;
+--
+columns: vacuum_cost_delay (text 25)
+row: 2500us
+tag: SHOW
+
+=== #24 (line 29)
+SET vacuum_cost_delay = '1500us';
+--
+tag: SET
+
+=== #25 (line 30)
+SHOW vacuum_cost_delay;
+--
+columns: vacuum_cost_delay (text 25)
+row: 1500us
+tag: SHOW
+
+=== #26 (line 31)
+SET random_page_cost = 1.1;
+--
+tag: SET
+
+=== #27 (line 32)
+SHOW random_page_cost;
+--
+columns: random_page_cost (text 25)
+row: 1.1
+tag: SHOW
+
+=== #28 (line 33)
+SET seq_page_cost = '1e10';
+--
+tag: SET
+
+=== #29 (line 34)
+SHOW seq_page_cost;
+--
+columns: seq_page_cost (text 25)
+row: 1e+10
+tag: SHOW
+
+=== #30 (line 35)
+SET geqo_seed = 0.33333333333;
+--
+tag: SET
+
+=== #31 (line 36)
+SHOW geqo_seed;
+--
+columns: geqo_seed (text 25)
+row: 0.333333
+tag: SHOW
+
+=== #32 (line 37)
+SET work_mem = 1;
+--
+ERROR 22023 1 kB is outside the valid range for parameter "work_mem" (64 kB .. 2147483647 kB)
+
+=== #33 (line 38)
+SET work_mem = 'abc';
+--
+ERROR 22023 invalid value for parameter "work_mem": "abc"
+
+=== #34 (line 39)
+SET work_mem = '1gb';
+--
+ERROR 22023 invalid value for parameter "work_mem": "1gb"
+
+=== #35 (line 40)
+SET work_mem = '5000TB';
+--
+ERROR 22023 invalid value for parameter "work_mem": "5000TB"
+
+=== #36 (line 41)
+SET statement_timeout = '1 hour';
+--
+ERROR 22023 invalid value for parameter "statement_timeout": "1 hour"
+
+=== #37 (line 42)
+SET geqo_effort = '5kB';
+--
+ERROR 22023 invalid value for parameter "geqo_effort": "5kB"
+
+=== #38 (line 43)
+SET geqo_effort = 11;
+--
+ERROR 22023 11 is outside the valid range for parameter "geqo_effort" (1 .. 10)
+
+=== #39 (line 44)
+SET seq_page_cost = -1;
+--
+ERROR 22023 -1 is outside the valid range for parameter "seq_page_cost" (0 .. 1.79769e+308)
+
+=== #40 (line 45)
+SET geqo_seed = 'nan';
+--
+ERROR 22023 invalid value for parameter "geqo_seed": "nan"
+
+=== #41 (line 46)
+SET work_mem = '1MB', '2MB';
+--
+ERROR 22023 SET work_mem takes only one argument
+
+=== #42 (line 47)
+RESET work_mem;
+--
+tag: RESET
+
+=== #43 (line 48)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 4MB
+tag: SHOW
+
+=== #44 (line 49)
+SET work_mem TO DEFAULT;
+--
+tag: SET
+
+=== #45 (line 50)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 4MB
+tag: SHOW
+
+=== #46 (line 53)
+SET enable_hashjoin = off;
+--
+tag: SET
+
+=== #47 (line 54)
+SHOW enable_hashjoin;
+--
+columns: enable_hashjoin (text 25)
+row: off
+tag: SHOW
+
+=== #48 (line 55)
+SET enable_hashjoin = 'tr';
+--
+tag: SET
+
+=== #49 (line 56)
+SHOW enable_hashjoin;
+--
+columns: enable_hashjoin (text 25)
+row: on
+tag: SHOW
+
+=== #50 (line 57)
+SET enable_hashjoin = 'of';
+--
+tag: SET
+
+=== #51 (line 58)
+SHOW enable_hashjoin;
+--
+columns: enable_hashjoin (text 25)
+row: off
+tag: SHOW
+
+=== #52 (line 59)
+SET enable_hashjoin = 1;
+--
+tag: SET
+
+=== #53 (line 60)
+SHOW enable_hashjoin;
+--
+columns: enable_hashjoin (text 25)
+row: on
+tag: SHOW
+
+=== #54 (line 61)
+SET enable_hashjoin = 'o';
+--
+ERROR 22023 parameter "enable_hashjoin" requires a Boolean value
+
+=== #55 (line 62)
+SET enable_hashjoin = 2;
+--
+ERROR 22023 parameter "enable_hashjoin" requires a Boolean value
+
+=== #56 (line 63)
+SET plan_cache_mode = 'FORCE_custom_plan';
+--
+tag: SET
+
+=== #57 (line 64)
+SHOW plan_cache_mode;
+--
+columns: plan_cache_mode (text 25)
+row: force_custom_plan
+tag: SHOW
+
+=== #58 (line 65)
+SET plan_cache_mode = 'nope';
+--
+ERROR 22023 invalid value for parameter "plan_cache_mode": "nope"
+
+=== #59 (line 66)
+SET synchronous_commit = off;
+--
+tag: SET
+
+=== #60 (line 67)
+SHOW synchronous_commit;
+--
+columns: synchronous_commit (text 25)
+row: off
+tag: SHOW
+
+=== #61 (line 68)
+SET synchronous_commit = 'true';
+--
+tag: SET
+
+=== #62 (line 69)
+SHOW synchronous_commit;
+--
+columns: synchronous_commit (text 25)
+row: on
+tag: SHOW
+
+=== #63 (line 70)
+SET synchronous_commit = 'nope';
+--
+ERROR 22023 invalid value for parameter "synchronous_commit": "nope"
+
+=== #64 (line 71)
+SET default_transaction_isolation = 'nope';
+--
+ERROR 22023 invalid value for parameter "default_transaction_isolation": "nope"
+
+=== #65 (line 72)
+SET client_min_messages = 'debug';
+--
+tag: SET
+
+=== #66 (line 73)
+SHOW client_min_messages;
+--
+columns: client_min_messages (text 25)
+row: debug2
+tag: SHOW
+
+=== #67 (line 74)
+RESET ALL;
+--
+tag: RESET
+
+=== #68 (line 75)
+SHOW enable_hashjoin;
+--
+columns: enable_hashjoin (text 25)
+row: on
+tag: SHOW
+
+=== #69 (line 76)
+SHOW plan_cache_mode;
+--
+columns: plan_cache_mode (text 25)
+row: auto
+tag: SHOW
+
+=== #70 (line 77)
+SHOW client_min_messages;
+--
+columns: client_min_messages (text 25)
+row: notice
+tag: SHOW
+
+=== #71 (line 80)
+SET shared_buffers = '1GB';
+--
+ERROR 55P02 parameter "shared_buffers" cannot be changed without restarting the server
+
+=== #72 (line 81)
+SET fsync = off;
+--
+ERROR 55P02 parameter "fsync" cannot be changed now
+
+=== #73 (line 82)
+SET block_size = 1;
+--
+ERROR 55P02 parameter "block_size" cannot be changed
+
+=== #74 (line 83)
+RESET block_size;
+--
+ERROR 55P02 parameter "block_size" cannot be changed
+
+=== #75 (line 84)
+SET server_version = '1';
+--
+ERROR 55P02 parameter "server_version" cannot be changed
+
+=== #76 (line 85)
+SET is_superuser = off;
+--
+ERROR 55P02 parameter "is_superuser" cannot be changed
+
+=== #77 (line 86)
+SET nosuch = 1;
+--
+ERROR 42704 unrecognized configuration parameter "nosuch"
+
+=== #78 (line 87)
+SHOW nosuch;
+--
+ERROR 42704 unrecognized configuration parameter "nosuch"
+
+=== #79 (line 88)
+RESET nosuch;
+--
+ERROR 42704 unrecognized configuration parameter "nosuch"
+
+=== #80 (line 89)
+SHOW block_size;
+--
+columns: block_size (text 25)
+row: 8192
+tag: SHOW
+
+=== #81 (line 90)
+SHOW max_identifier_length;
+--
+columns: max_identifier_length (text 25)
+row: 63
+tag: SHOW
+
+=== #82 (line 91)
+SHOW integer_datetimes;
+--
+columns: integer_datetimes (text 25)
+row: on
+tag: SHOW
+
+=== #83 (line 92)
+SHOW wal_level;
+--
+columns: wal_level (text 25)
+row: replica
+tag: SHOW
+
+=== #84 (line 95)
+SHOW a.b;
+--
+ERROR 42704 unrecognized configuration parameter "a.b"
+
+=== #85 (line 96)
+SELECT current_setting('a.b', true), current_setting('nosuch', true);
+--
+columns: current_setting (text 25) | current_setting (text 25)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #86 (line 97)
+SELECT current_setting('a.b');
+--
+ERROR 42704 unrecognized configuration parameter "a.b"
+
+=== #87 (line 98)
+SET a.b = 'x y';
+--
+tag: SET
+
+=== #88 (line 99)
+SHOW a.b;
+--
+columns: a.b (text 25)
+row: x y
+tag: SHOW
+
+=== #89 (line 100)
+SET A.B = 12;
+--
+tag: SET
+
+=== #90 (line 101)
+SELECT current_setting('a.B');
+--
+columns: current_setting (text 25)
+row: 12
+tag: SELECT 1
+
+=== #91 (line 102)
+RESET a.b;
+--
+tag: RESET
+
+=== #92 (line 103)
+SHOW a.b;
+--
+columns: a.b (text 25)
+row: ""
+tag: SHOW
+
+=== #93 (line 104)
+SELECT current_setting('a.b') = '';
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #94 (line 105)
+SET a.b.c = 'deep';
+--
+tag: SET
+
+=== #95 (line 106)
+SHOW a.b.c;
+--
+columns: a.b.c (text 25)
+row: deep
+tag: SHOW
+
+=== #96 (line 107)
+SET session.x = 1;
+--
+tag: SET
+
+=== #97 (line 108)
+SHOW session.x;
+--
+columns: session.x (text 25)
+row: 1
+tag: SHOW
+
+=== #98 (line 109)
+SET local.x = 2;
+--
+tag: SET
+
+=== #99 (line 110)
+SHOW local.x;
+--
+columns: local.x (text 25)
+row: 2
+tag: SHOW
+
+=== #100 (line 111)
+SELECT set_config('a b.c', '1', false);
+--
+ERROR 42602 invalid configuration parameter name "a b.c"
+
+=== #101 (line 112)
+SELECT set_config('a.', '1', false);
+--
+ERROR 42602 invalid configuration parameter name "a."
+
+=== #102 (line 115)
+SET LOCAL work_mem = '3MB';
+--
+notice: WARNING 25P01 SET LOCAL can only be used in transaction blocks
+tag: SET
+
+=== #103 (line 116)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 4MB
+tag: SHOW
+
+=== #104 (line 117)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #105 (line 118)
+SET LOCAL work_mem = '9MB';
+--
+tag: SET
+transaction status: T
+
+=== #106 (line 119)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 9MB
+tag: SHOW
+transaction status: T
+
+=== #107 (line 120)
+COMMIT;
+--
+tag: COMMIT
+
+=== #108 (line 121)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 4MB
+tag: SHOW
+
+=== #109 (line 122)
+SET work_mem = '10MB';
+--
+tag: SET
+
+=== #110 (line 123)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #111 (line 124)
+SET work_mem = '11MB';
+--
+tag: SET
+transaction status: T
+
+=== #112 (line 125)
+SET LOCAL work_mem = '12MB';
+--
+tag: SET
+transaction status: T
+
+=== #113 (line 126)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 12MB
+tag: SHOW
+transaction status: T
+
+=== #114 (line 127)
+COMMIT;
+--
+tag: COMMIT
+
+=== #115 (line 128)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 11MB
+tag: SHOW
+
+=== #116 (line 129)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #117 (line 130)
+SET LOCAL work_mem = '12MB';
+--
+tag: SET
+transaction status: T
+
+=== #118 (line 131)
+SET work_mem = '13MB';
+--
+tag: SET
+transaction status: T
+
+=== #119 (line 132)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 13MB
+tag: SHOW
+transaction status: T
+
+=== #120 (line 133)
+COMMIT;
+--
+tag: COMMIT
+
+=== #121 (line 134)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 13MB
+tag: SHOW
+
+=== #122 (line 135)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #123 (line 136)
+SET LOCAL work_mem = '14MB';
+--
+tag: SET
+transaction status: T
+
+=== #124 (line 137)
+RESET work_mem;
+--
+tag: RESET
+transaction status: T
+
+=== #125 (line 138)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 4MB
+tag: SHOW
+transaction status: T
+
+=== #126 (line 139)
+COMMIT;
+--
+tag: COMMIT
+
+=== #127 (line 140)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 4MB
+tag: SHOW
+
+=== #128 (line 141)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #129 (line 142)
+SET work_mem = '15MB';
+--
+tag: SET
+transaction status: T
+
+=== #130 (line 143)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 15MB
+tag: SHOW
+transaction status: T
+
+=== #131 (line 144)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #132 (line 145)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 4MB
+tag: SHOW
+
+=== #133 (line 146)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #134 (line 147)
+SET LOCAL a.l = 'one';
+--
+tag: SET
+transaction status: T
+
+=== #135 (line 148)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #136 (line 149)
+SET LOCAL a.l = 'two';
+--
+tag: SET
+transaction status: T
+
+=== #137 (line 150)
+SHOW a.l;
+--
+columns: a.l (text 25)
+row: two
+tag: SHOW
+transaction status: T
+
+=== #138 (line 151)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #139 (line 152)
+SHOW a.l;
+--
+columns: a.l (text 25)
+row: one
+tag: SHOW
+transaction status: T
+
+=== #140 (line 153)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #141 (line 154)
+SET LOCAL a.l = 'three';
+--
+tag: SET
+transaction status: T
+
+=== #142 (line 155)
+RELEASE s;
+--
+tag: RELEASE
+transaction status: T
+
+=== #143 (line 156)
+SHOW a.l;
+--
+columns: a.l (text 25)
+row: three
+tag: SHOW
+transaction status: T
+
+=== #144 (line 157)
+COMMIT;
+--
+tag: COMMIT
+
+=== #145 (line 158)
+SHOW a.l;
+--
+columns: a.l (text 25)
+row: ""
+tag: SHOW
+
+=== #146 (line 159)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #147 (line 160)
+SET a.r = '1';
+--
+tag: SET
+transaction status: T
+
+=== #148 (line 161)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #149 (line 162)
+SHOW a.r;
+--
+columns: a.r (text 25)
+row: ""
+tag: SHOW
+
+=== #150 (line 165)
+SELECT set_config('work_mem', '2MB', false), current_setting('work_mem');
+--
+columns: set_config (text 25) | current_setting (text 25)
+row: 2MB | 2MB
+tag: SELECT 1
+
+=== #151 (line 166)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 2MB
+tag: SHOW
+
+=== #152 (line 167)
+SELECT set_config('a.n', '', false);
+--
+columns: set_config (text 25)
+row: ""
+tag: SELECT 1
+
+=== #153 (line 168)
+SELECT i, set_config('a.n', i::text, false), current_setting('a.n') FROM generate_series(1, 3) i;
+--
+columns: i (int4 23) | set_config (text 25) | current_setting (text 25)
+row: 1 | 1 | 1
+row: 2 | 2 | 2
+row: 3 | 3 | 3
+tag: SELECT 3
+
+=== #154 (line 169)
+SHOW a.n;
+--
+columns: a.n (text 25)
+row: 3
+tag: SHOW
+
+=== #155 (line 170)
+SELECT set_config('a.n', NULL, false);
+--
+columns: set_config (text 25)
+row: ""
+tag: SELECT 1
+
+=== #156 (line 171)
+SHOW a.n;
+--
+columns: a.n (text 25)
+row: ""
+tag: SHOW
+
+=== #157 (line 172)
+SELECT set_config('work_mem', NULL, false);
+--
+columns: set_config (text 25)
+row: 4MB
+tag: SELECT 1
+
+=== #158 (line 173)
+SELECT set_config(NULL, '1', false);
+--
+ERROR 22004 SET requires parameter name
+
+=== #159 (line 174)
+SELECT set_config('work_mem', 'abc', false);
+--
+ERROR 22023 invalid value for parameter "work_mem": "abc"
+
+=== #160 (line 175)
+SELECT set_config('nosuch', '1', false);
+--
+ERROR 42704 unrecognized configuration parameter "nosuch"
+
+=== #161 (line 176)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #162 (line 177)
+SELECT set_config('a.n', 'tx', true);
+--
+columns: set_config (text 25)
+row: tx
+tag: SELECT 1
+transaction status: T
+
+=== #163 (line 178)
+SHOW a.n;
+--
+columns: a.n (text 25)
+row: tx
+tag: SHOW
+transaction status: T
+
+=== #164 (line 179)
+COMMIT;
+--
+tag: COMMIT
+
+=== #165 (line 180)
+SHOW a.n;
+--
+columns: a.n (text 25)
+row: ""
+tag: SHOW
+
+=== #166 (line 181)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #167 (line 182)
+SELECT set_config('a.n', 'gone', false);
+--
+columns: set_config (text 25)
+row: gone
+tag: SELECT 1
+transaction status: T
+
+=== #168 (line 183)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #169 (line 184)
+SHOW a.n;
+--
+columns: a.n (text 25)
+row: ""
+tag: SHOW
+
+=== #170 (line 185)
+SELECT set_config('a.n', 'lost', false), 1 / (length(current_setting('a.n')) - 4);
+--
+ERROR 22012 division by zero
+
+=== #171 (line 186)
+SHOW a.n;
+--
+columns: a.n (text 25)
+row: ""
+tag: SHOW
+
+=== #172 (line 187)
+SELECT count(set_config('a.w', 'where', false)) FROM generate_series(1, 2) WHERE set_config('a.w', 'x', false) = 'x';
+--
+columns: count (int8 20)
+row: 2
+tag: SELECT 1
+
+=== #173 (line 188)
+SHOW a.w;
+--
+columns: a.w (text 25)
+row: where
+tag: SHOW
+
+=== #174 (line 191)
+CREATE FUNCTION setter(v text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM set_config('a.f', v, false);
+--
+ERROR 42601 unterminated dollar-quoted string at or near "$$
+BEGIN
+    PERFORM set_config('a.f', v, false);" [position 65]
+
+=== #175 (line 194)
+    SET a.g = 'fixed';
+--
+tag: SET
+
+=== #176 (line 195)
+    RETURN current_setting('a.f') || current_setting('a.g');
+--
+ERROR 42601 syntax error at or near "RETURN" [position 5]
+
+=== #177 (line 196)
+END $$;
+--
+ERROR 42601 unterminated dollar-quoted string at or near "$$;" [position 5]
+
+=== #178 (line 197)
+SELECT setter('in'), current_setting('a.f');
+--
+ERROR 42883 function setter(unknown) does not exist [position 8]
+
+=== #179 (line 198)
+SHOW a.f;
+--
+ERROR 42704 unrecognized configuration parameter "a.f"
+
+=== #180 (line 199)
+SHOW a.g;
+--
+columns: a.g (text 25)
+row: fixed
+tag: SHOW
+
+=== #181 (line 200)
+CREATE FUNCTION pathed() RETURNS text LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    PERFORM set_config('a.p', current_setting('search_path'), false);
+--
+ERROR 42601 unterminated dollar-quoted string at or near "$$
+BEGIN
+    PERFORM set_config('a.p', current_setting('search_path'), false);" [position 88]
+
+=== #182 (line 203)
+    RETURN current_setting('a.p');
+--
+ERROR 42601 syntax error at or near "RETURN" [position 5]
+
+=== #183 (line 204)
+END $$;
+--
+ERROR 42601 unterminated dollar-quoted string at or near "$$;" [position 5]
+
+=== #184 (line 205)
+SELECT pathed();
+--
+ERROR 42883 function pathed() does not exist [position 8]
+
+=== #185 (line 206)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #186 (line 207)
+SHOW a.p;
+--
+ERROR 42704 unrecognized configuration parameter "a.p"
+
+=== #187 (line 208)
+CREATE FUNCTION caught() RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    BEGIN
+        PERFORM set_config('a.c', 'inner', false);
+--
+ERROR 42601 unterminated dollar-quoted string at or near "$$
+BEGIN
+    BEGIN
+        PERFORM set_config('a.c', 'inner', false);" [position 59]
+
+=== #188 (line 212)
+        RAISE EXCEPTION 'stop';
+--
+ERROR 42601 syntax error at or near "RAISE" [position 9]
+
+=== #189 (line 213)
+    EXCEPTION WHEN OTHERS THEN NULL;
+--
+ERROR 42601 syntax error at or near "EXCEPTION" [position 5]
+
+=== #190 (line 214)
+    END;
+--
+notice: WARNING 25P01 there is no transaction in progress
+tag: COMMIT
+
+=== #191 (line 215)
+    RETURN current_setting('a.c', true);
+--
+ERROR 42601 syntax error at or near "RETURN" [position 5]
+
+=== #192 (line 216)
+END $$;
+--
+ERROR 42601 unterminated dollar-quoted string at or near "$$;" [position 5]
+
+=== #193 (line 217)
+SELECT caught() = '';
+--
+ERROR 42883 function caught() does not exist [position 8]
+
+=== #194 (line 218)
+CREATE FUNCTION sqlset() RETURNS text LANGUAGE sql AS $$ SELECT set_config('a.s', 'sql', true) $$;
+--
+tag: CREATE FUNCTION
+
+=== #195 (line 219)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #196 (line 220)
+SELECT sqlset();
+--
+columns: sqlset (text 25)
+row: sql
+tag: SELECT 1
+transaction status: T
+
+=== #197 (line 221)
+SHOW a.s;
+--
+columns: a.s (text 25)
+row: sql
+tag: SHOW
+transaction status: T
+
+=== #198 (line 222)
+COMMIT;
+--
+tag: COMMIT
+
+=== #199 (line 223)
+SHOW a.s;
+--
+columns: a.s (text 25)
+row: ""
+tag: SHOW
+
+=== #200 (line 224)
+DO $$ BEGIN SET LOCAL a.d = '1'; SET a.e = '2'; END $$;
+--
+tag: DO
+
+=== #201 (line 225)
+SHOW a.d;
+--
+columns: a.d (text 25)
+row: ""
+tag: SHOW
+
+=== #202 (line 226)
+SHOW a.e;
+--
+columns: a.e (text 25)
+row: 2
+tag: SHOW
+
+=== #203 (line 227)
+DROP FUNCTION setter(text);
+--
+ERROR 42883 function setter(text) does not exist
+
+=== #204 (line 228)
+DROP FUNCTION pathed();
+--
+ERROR 42883 function pathed() does not exist
+
+=== #205 (line 229)
+DROP FUNCTION caught();
+--
+ERROR 42883 function caught() does not exist
+
+=== #206 (line 230)
+DROP FUNCTION sqlset();
+--
+tag: DROP FUNCTION
+
+=== #207 (line 233)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #208 (line 234)
+SET search_path = 'B c', a;
+--
+tag: SET
+
+=== #209 (line 235)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"B c\", a"
+tag: SHOW
+
+=== #210 (line 236)
+SET search_path = 'a, b';
+--
+tag: SET
+
+=== #211 (line 237)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"a, b\""
+tag: SHOW
+
+=== #212 (line 238)
+SET search_path = '';
+--
+tag: SET
+
+=== #213 (line 239)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"\""
+tag: SHOW
+
+=== #214 (line 240)
+SELECT set_config('search_path', 'a, public', false);
+--
+columns: set_config (text 25)
+row: a, public
+tag: SELECT 1
+
+=== #215 (line 241)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: a, public
+tag: SHOW
+
+=== #216 (line 242)
+SET search_path TO "$user", public;
+--
+tag: SET
+
+=== #217 (line 243)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #218 (line 244)
+RESET search_path;
+--
+tag: RESET
+
+=== #219 (line 247)
+CREATE ROLE set_r1;
+--
+tag: CREATE ROLE
+
+=== #220 (line 248)
+SHOW role;
+--
+columns: role (text 25)
+row: none
+tag: SHOW
+
+=== #221 (line 249)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #222 (line 250)
+SET LOCAL ROLE set_r1;
+--
+tag: SET
+transaction status: T
+
+=== #223 (line 251)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: set_r1
+tag: SELECT 1
+transaction status: T
+
+=== #224 (line 252)
+SHOW role;
+--
+columns: role (text 25)
+row: set_r1
+tag: SHOW
+transaction status: T
+
+=== #225 (line 253)
+COMMIT;
+--
+tag: COMMIT
+
+=== #226 (line 254)
+SHOW role;
+--
+columns: role (text 25)
+row: none
+tag: SHOW
+
+=== #227 (line 255)
+SET ROLE set_r1;
+--
+tag: SET
+
+=== #228 (line 256)
+SELECT current_user, current_setting('role'), current_setting('is_superuser');
+--
+columns: current_user (name 19) | current_setting (text 25) | current_setting (text 25)
+row: set_r1 | set_r1 | off
+tag: SELECT 1
+
+=== #229 (line 257)
+SET log_statement = 'all';
+--
+ERROR 42501 permission denied to set parameter "log_statement"
+
+=== #230 (line 258)
+SHOW data_directory;
+--
+ERROR 42501 permission denied to examine "data_directory"
+
+=== #231 (line 259)
+SELECT count(*) FROM pg_settings WHERE name = 'data_directory';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #232 (line 260)
+SET work_mem = '7MB';
+--
+tag: SET
+
+=== #233 (line 261)
+SHOW work_mem;
+--
+columns: work_mem (text 25)
+row: 7MB
+tag: SHOW
+
+=== #234 (line 262)
+RESET ALL;
+--
+tag: RESET
+
+=== #235 (line 263)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: set_r1
+tag: SELECT 1
+
+=== #236 (line 264)
+SET ROLE NONE;
+--
+tag: SET
+
+=== #237 (line 265)
+SELECT current_user = session_user;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #238 (line 266)
+SELECT set_config('role', 'set_r1', false), current_user = 'set_r1';
+--
+columns: set_config (text 25) | ?column? (bool 16)
+row: set_r1 | t
+tag: SELECT 1
+
+=== #239 (line 267)
+SELECT current_user;
+--
+columns: current_user (name 19)
+row: set_r1
+tag: SELECT 1
+
+=== #240 (line 268)
+RESET ROLE;
+--
+tag: RESET
+
+=== #241 (line 269)
+SET ROLE nosuch_role;
+--
+ERROR 22023 role "nosuch_role" does not exist
+
+=== #242 (line 270)
+SET LOCAL SESSION AUTHORIZATION set_r1;
+--
+notice: WARNING 25P01 SET LOCAL can only be used in transaction blocks
+tag: SET
+
+=== #243 (line 271)
+SHOW session_authorization;
+--
+columns: session_authorization (text 25)
+row: rattledb
+tag: SHOW
+
+=== #244 (line 272)
+SELECT set_config('session_authorization', 'set_r1', false);
+--
+columns: set_config (text 25)
+row: set_r1
+tag: SELECT 1
+
+=== #245 (line 273)
+SELECT session_user;
+--
+columns: session_user (name 19)
+row: set_r1
+tag: SELECT 1
+
+=== #246 (line 274)
+RESET SESSION AUTHORIZATION;
+--
+tag: RESET
+
+=== #247 (line 275)
+SELECT session_user = current_user;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #248 (line 276)
+ALTER ROLE set_r1 SET work_mem = '8MB';
+--
+tag: ALTER ROLE
+
+=== #249 (line 277)
+ALTER ROLE set_r1 SET a.z = '1';
+--
+tag: ALTER ROLE
+
+=== #250 (line 278)
+ALTER ROLE set_r1 SET nosuch = 1;
+--
+ERROR 42704 unrecognized configuration parameter "nosuch"
+
+=== #251 (line 279)
+ALTER ROLE set_r1 SET plan_cache_mode = 'nope';
+--
+ERROR 22023 invalid value for parameter "plan_cache_mode": "nope"
+
+=== #252 (line 280)
+ALTER ROLE set_r1 SET shared_buffers = 1;
+--
+ERROR 55P02 parameter "shared_buffers" cannot be changed without restarting the server
+
+=== #253 (line 281)
+DROP ROLE set_r1;
+--
+tag: DROP ROLE
+
+=== #254 (line 284)
+SET TRANSACTION READ ONLY;
+--
+notice: WARNING 25P01 SET TRANSACTION can only be used in transaction blocks
+tag: SET
+
+=== #255 (line 285)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #256 (line 286)
+SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY;
+--
+tag: SET
+transaction status: T
+
+=== #257 (line 287)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text 25)
+row: repeatable read
+tag: SHOW
+transaction status: T
+
+=== #258 (line 288)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: on
+tag: SHOW
+transaction status: T
+
+=== #259 (line 289)
+COMMIT;
+--
+tag: COMMIT
+
+=== #260 (line 290)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #261 (line 291)
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE READ WRITE NOT DEFERRABLE;
+--
+tag: SET
+transaction status: T
+
+=== #262 (line 292)
+SHOW TRANSACTION ISOLATION LEVEL;
+--
+columns: transaction_isolation (text 25)
+row: serializable
+tag: SHOW
+transaction status: T
+
+=== #263 (line 293)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #264 (line 294)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #265 (line 295)
+SELECT 1;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #266 (line 296)
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+--
+ERROR 25001 SET TRANSACTION ISOLATION LEVEL must be called before any query
+transaction status: E
+
+=== #267 (line 297)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #268 (line 298)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #269 (line 299)
+SELECT 1;
+--
+columns: ?column? (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #270 (line 300)
+SELECT set_config('transaction_isolation', 'serializable', false);
+--
+ERROR 25001 SET TRANSACTION ISOLATION LEVEL must be called before any query
+transaction status: E
+
+=== #271 (line 301)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #272 (line 302)
+SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY;
+--
+tag: SET
+
+=== #273 (line 303)
+SHOW default_transaction_isolation;
+--
+columns: default_transaction_isolation (text 25)
+row: repeatable read
+tag: SHOW
+
+=== #274 (line 304)
+SHOW transaction_isolation;
+--
+columns: transaction_isolation (text 25)
+row: repeatable read
+tag: SHOW
+
+=== #275 (line 305)
+SHOW transaction_read_only;
+--
+columns: transaction_read_only (text 25)
+row: on
+tag: SHOW
+
+=== #276 (line 306)
+SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE, ISOLATION LEVEL READ COMMITTED;
+--
+tag: SET
+
+=== #277 (line 307)
+SHOW default_transaction_isolation;
+--
+columns: default_transaction_isolation (text 25)
+row: read committed
+tag: SHOW
+
+=== #278 (line 308)
+SHOW default_transaction_read_only;
+--
+columns: default_transaction_read_only (text 25)
+row: off
+tag: SHOW
+
+=== #279 (line 311)
+SET client_min_messages = warning;
+--
+tag: SET
+
+=== #280 (line 312)
+DO $$ BEGIN RAISE NOTICE 'hidden'; RAISE WARNING 'shown'; RAISE INFO 'always'; END $$;
+--
+notice: WARNING 01000 shown
+notice: INFO 00000 always
+tag: DO
+
+=== #281 (line 313)
+SET client_min_messages = error;
+--
+tag: SET
+
+=== #282 (line 314)
+DO $$ BEGIN RAISE WARNING 'hidden'; END $$;
+--
+tag: DO
+
+=== #283 (line 315)
+SET client_min_messages = debug1;
+--
+tag: SET
+
+=== #284 (line 316)
+DO $$ BEGIN RAISE DEBUG 'debug shown'; RAISE LOG 'log shown'; END $$;
+--
+notice: DEBUG 00000 debug shown
+notice: LOG 00000 log shown
+tag: DO
+
+=== #285 (line 317)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #286 (line 318)
+DO $$ BEGIN RAISE DEBUG 'hidden'; RAISE LOG 'hidden'; RAISE NOTICE 'shown'; END $$;
+--
+notice: NOTICE 00000 shown
+tag: DO
+
+=== #287 (line 321)
+SET bytea_output = escape;
+--
+tag: SET
+
+=== #288 (line 322)
+SELECT '\x01ff5c41'::bytea, ARRAY['\x0141'::bytea], ROW('\x01ff'::bytea), '\x01'::bytea || 'a'::bytea;
+--
+columns: bytea (bytea 17) | array (? 1001) | row (? 2249) | ?column? (bytea 17)
+row: "\\001\\377\\\\A" | "{\"\\\\001A\"}" | "(\"\\\\001\\\\377\")" | "\\001a"
+tag: SELECT 1
+
+=== #289 (line 323)
+SELECT '\x01ff'::bytea::text, format('%s', '\x01ff'::bytea);
+--
+columns: text (text 25) | format (text 25)
+row: "\\001\\377" | "\\001\\377"
+tag: SELECT 1
+
+=== #290 (line 324)
+SET bytea_output = hex;
+--
+tag: SET
+
+=== #291 (line 325)
+SELECT '\x01ff5c41'::bytea;
+--
+columns: bytea (bytea 17)
+row: "\\x01ff5c41"
+tag: SELECT 1
+
+=== #292 (line 328)
+SET work_mem = '64MB';
+--
+tag: SET
+
+=== #293 (line 329)
+SELECT * FROM pg_settings WHERE name = 'work_mem';
+--
+columns: name (text 25) | setting (text 25) | unit (text 25) | category (text 25) | short_desc (text 25) | extra_desc (text 25) | context (text 25) | vartype (text 25) | source (text 25) | min_val (text 25) | max_val (text 25) | enumvals (? 1009) | boot_val (text 25) | reset_val (text 25) | sourcefile (text 25) | sourceline (int4 23) | pending_restart (bool 16)
+row: work_mem | 65536 | kB | Resource Usage / Memory | Sets the maximum memory to be used for query workspaces. | This much memory can be used by each internal sort operation and hash table before switching to temporary disk files. | user | integer | session | 64 | 2147483647 | NULL | 4096 | 4096 | NULL | NULL | f
+tag: SELECT 1
+
+=== #294 (line 330)
+SELECT name, setting, unit, context, vartype, source, min_val, max_val, enumvals, boot_val, reset_val FROM pg_settings
+    WHERE name IN ('enable_hashjoin', 'seq_page_cost', 'plan_cache_mode', 'statement_timeout', 'vacuum_cost_delay', 'block_size',
+        'effective_cache_size', 'default_transaction_isolation', 'check_function_bodies', 'temp_buffers') ORDER BY name;
+--
+columns: name (text 25) | setting (text 25) | unit (text 25) | context (text 25) | vartype (text 25) | source (text 25) | min_val (text 25) | max_val (text 25) | enumvals (? 1009) | boot_val (text 25) | reset_val (text 25)
+row: block_size | 8192 | NULL | internal | integer | default | 8192 | 8192 | NULL | 8192 | 8192
+row: check_function_bodies | on | NULL | user | bool | default | NULL | NULL | NULL | on | on
+row: default_transaction_isolation | read committed | NULL | user | enum | session | NULL | NULL | "{serializable,\"repeatable read\",\"read committed\",\"read uncommitted\"}" | read committed | read committed
+row: effective_cache_size | 524288 | 8kB | user | integer | default | 1 | 2147483647 | NULL | 524288 | 524288
+row: enable_hashjoin | on | NULL | user | bool | default | NULL | NULL | NULL | on | on
+row: plan_cache_mode | auto | NULL | user | enum | default | NULL | NULL | {auto,force_generic_plan,force_custom_plan} | auto | auto
+row: seq_page_cost | 1 | NULL | user | real | default | 0 | 1.79769e+308 | NULL | 1 | 1
+row: statement_timeout | 0 | ms | user | integer | default | 0 | 2147483647 | NULL | 0 | 0
+row: temp_buffers | 1024 | 8kB | user | integer | default | 100 | 1073741823 | NULL | 1024 | 1024
+row: vacuum_cost_delay | 0 | ms | user | real | default | 0 | 100 | NULL | 0 | 0
+tag: SELECT 10
+
+=== #295 (line 333)
+SELECT name, short_desc, extra_desc, category FROM pg_settings WHERE name IN ('geqo_threshold', 'lock_timeout', 'cursor_tuple_fraction') ORDER BY name;
+--
+columns: name (text 25) | short_desc (text 25) | extra_desc (text 25) | category (text 25)
+row: cursor_tuple_fraction | Sets the planner's estimate of the fraction of a cursor's rows that will be retrieved. | NULL | Query Tuning / Other Planner Options
+row: geqo_threshold | Sets the threshold of FROM items beyond which GEQO is used. | NULL | Query Tuning / Genetic Query Optimizer
+row: lock_timeout | Sets the maximum allowed duration of any wait for a lock. | A value of 0 turns off the timeout. | Client Connection Defaults / Statement Behavior
+tag: SELECT 3
+
+=== #296 (line 334)
+RESET work_mem;
+--
+tag: RESET
+
+=== #297 (line 335)
+SELECT setting, reset_val, source FROM pg_settings WHERE name = 'work_mem';
+--
+columns: setting (text 25) | reset_val (text 25) | source (text 25)
+row: 4096 | 4096 | default
+tag: SELECT 1
+
+=== #298 (line 338)
+SET search_path = public;
+--
+tag: SET
+
+=== #299 (line 339)
+SELECT set_config('search_path', 'a,,b', false);
+--
+ERROR 22023 invalid value for parameter "search_path": "a,,b"
+
+=== #300 (line 340)
+SELECT set_config('search_path', 'a, b,', false);
+--
+ERROR 22023 invalid value for parameter "search_path": "a, b,"
+
+=== #301 (line 341)
+SELECT set_config('search_path', '"a', false);
+--
+ERROR 22023 invalid value for parameter "search_path": ""a"
+
+=== #302 (line 342)
+SELECT set_config('search_path', 'a b', false);
+--
+ERROR 22023 invalid value for parameter "search_path": "a b"
+
+=== #303 (line 343)
+SELECT set_config('search_path', ' "$user" , Public, a-b', false);
+--
+columns: set_config (text 25)
+row: " \"$user\" , Public, a-b"
+tag: SELECT 1
+
+=== #304 (line 344)
+SELECT current_schemas(false);
+--
+columns: current_schemas (? 1003)
+row: {public}
+tag: SELECT 1
+
+=== #305 (line 345)
+SELECT set_config('search_path', '', false);
+--
+columns: set_config (text 25)
+row: ""
+tag: SELECT 1
+
+=== #306 (line 346)
+SELECT current_schemas(false);
+--
+columns: current_schemas (? 1003)
+row: {}
+tag: SELECT 1
+
+=== #307 (line 347)
+RESET search_path;
+--
+tag: RESET

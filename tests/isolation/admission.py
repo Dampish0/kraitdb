@@ -115,6 +115,61 @@ def barrier_retry(connect):
     ok(w, "drop table bar_t")
 
 
+def ddl_beside_readers(connect):
+    """An open transaction that created something lets readers go on, and
+    can still take the stronger lock while a writer queues behind it."""
+    w, a = connect(), connect()
+    ok(w, "create table ddl_t(i int primary key); insert into ddl_t values (1)")
+    ok(w, "begin; create table ddl_new(i int); insert into ddl_new values (1); create index ddl_i on ddl_t(i); "
+          "create view ddl_v as select i from ddl_t; comment on table ddl_t is 'x'")
+    assert ok(a, "select i from ddl_t") == [["1"]]
+    assert rows_or_code(a, "select i from ddl_new") == "42P01"
+    ok(a, "begin")
+    assert ok(a, "select count(*) from pg_class where relname like 'ddl~_%' escape '~'") == [["2"]]
+    send(a, "update ddl_t set i = 2")
+    blocked(a)
+    ok(w, "alter table ddl_t add n int; drop table ddl_new; commit")
+    assert drain(a) == ["UPDATE 1"]
+    assert ok(a, "select * from ddl_v") == [["2"]]
+    ok(a, "commit")
+    # New tables are private until COMMIT: neither creator waits for the other.
+    ok(w, "begin")
+    ok(a, "begin")
+    assert ok(w, "select i from ddl_t") == ok(a, "select i from ddl_t") == [["2"]]
+    ok(w, "create table ddl_1(i int)")
+    ok(a, "create table ddl_2(i int); commit")
+    ok(w, "drop view ddl_v; commit")
+    # A new table beside a transaction that keeps its snapshot doesn't keep it from writing.
+    ok(a, "begin isolation level repeatable read")
+    assert ok(a, "select i from ddl_t") == [["2"]]
+    ok(w, "create table ddl_3(i int)")
+    ok(a, "update ddl_t set i = 3; commit")
+    ok(a, "begin isolation level repeatable read read only")
+    assert ok(a, "select i from ddl_t") == [["3"]]
+    ok(w, "create table ddl_4(i int)")
+    assert ok(a, "select i from ddl_t") == [["3"]]
+    ok(a, "commit")
+    ok(w, "drop table ddl_t, ddl_1, ddl_2, ddl_3, ddl_4")
+
+
+def ddl_waits_apart(connect):
+    """A schema change that waits for a writer must not hold up the change
+    that the writer goes on to make."""
+    with connect() as a, connect() as b:
+        ok(a, "create table apart(i int)")
+        for first in ["insert into apart values (1)", "create table apart_new(i int)"]:
+            for alone, tag in [("truncate apart_old", "TRUNCATE TABLE"),
+                               ("drop table apart_old", "DROP TABLE")]:
+                ok(a, "create table if not exists apart_old(i int)")
+                ok(a, "begin; " + first)
+                send(b, alone)
+                blocked(b)
+                ok(a, "create or replace function apart_g() returns int language sql as 'select 2'; commit")
+                assert drain(b) == [tag]
+                ok(a, "drop table if exists apart_new")
+        ok(a, "drop table if exists apart, apart_old; drop function apart_g()")
+
+
 def batch_texts(connect):
     """A BEGIN ATOMIC body splits differently from the parser; the batch
     then runs through the installer instead of misclassifying."""
@@ -286,11 +341,13 @@ def main(port):
         ok(w, "drop table fifo")
         schema_pin(connect)
         barrier_retry(connect)
+        ddl_beside_readers(connect)
+        ddl_waits_apart(connect)
         batch_texts(connect)
         join_locks(connect)
         jobs(addr)
         print("FIFO, cancel, timeout, disconnect, ParseComplete, DDL barrier, serializable, "
-              "routine/trigger DDL pins, barrier retry, batch texts, join locks passed")
+              "routine/trigger DDL pins, barrier retry, DDL apart, batch texts, join locks passed")
 
 
 if __name__ == "__main__":

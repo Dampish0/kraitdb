@@ -15,6 +15,8 @@ client() {
 }
 client psql -X < psql.sql
 python -B cancel.py "$local_port"
+python -B timeouts.py "$local_port"
+python -B notify.py "$local_port"
 client pgbench -i -s 1
 for mode in simple extended prepared; do
     client pgbench -M "$mode" -c 4 -t 200

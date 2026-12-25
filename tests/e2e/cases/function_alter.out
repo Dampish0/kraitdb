@@ -1,0 +1,402 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP SCHEMA IF EXISTS w18_fa, w18_fa2 CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE SCHEMA w18_fa;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+CREATE SCHEMA w18_fa2;
+--
+tag: CREATE SCHEMA
+
+=== #4 (line 5)
+SET search_path = w18_fa, public;
+--
+tag: SET
+
+=== #5 (line 6)
+CREATE FUNCTION a1(x int, y text DEFAULT 'q') RETURNS int LANGUAGE sql AS 'select x';
+--
+tag: CREATE FUNCTION
+
+=== #6 (line 7)
+ALTER FUNCTION a1(int, text) IMMUTABLE STRICT COST 7 SET search_path = pg_catalog;
+--
+tag: ALTER FUNCTION
+
+=== #7 (line 8)
+ALTER FUNCTION a1 RENAME TO a2;
+--
+tag: ALTER FUNCTION
+
+=== #8 (line 9)
+SELECT a2(3), a2(null);
+--
+columns: a2 (int4 23) | a2 (int4 23)
+row: 3 | NULL
+tag: SELECT 1
+
+=== #9 (line 10)
+SELECT a1(3);
+--
+ERROR 42883 function a1(integer) does not exist [position 8]
+
+=== #10 (line 11)
+SELECT proname, provolatile, proisstrict, procost, proconfig FROM pg_proc WHERE pronamespace = 'w18_fa'::regnamespace AND proname IN ('a1', 'a2');
+--
+columns: proname (name 19) | provolatile (char 18) | proisstrict (bool 16) | procost (float4 700) | proconfig (? 1009)
+row: a2 | i | t | 7 | {search_path=pg_catalog}
+tag: SELECT 1
+
+=== #11 (line 12)
+ALTER FUNCTION a2(int, text) RESET ALL;
+--
+tag: ALTER FUNCTION
+
+=== #12 (line 13)
+ALTER FUNCTION a2(int, text) RESET search_path;
+--
+tag: ALTER FUNCTION
+
+=== #13 (line 14)
+ALTER FUNCTION a2(int, text) CALLED ON NULL INPUT VOLATILE SECURITY DEFINER PARALLEL SAFE LEAKPROOF RESTRICT;
+--
+tag: ALTER FUNCTION
+
+=== #14 (line 15)
+SELECT provolatile, proisstrict, prosecdef, proparallel, proleakproof, procost, proconfig FROM pg_proc WHERE oid = 'a2'::regproc;
+--
+columns: provolatile (char 18) | proisstrict (bool 16) | prosecdef (bool 16) | proparallel (char 18) | proleakproof (bool 16) | procost (float4 700) | proconfig (? 1009)
+row: v | f | t | s | t | 7 | NULL
+tag: SELECT 1
+
+=== #15 (line 16)
+ALTER FUNCTION a2(int, text) SECURITY INVOKER NOT LEAKPROOF SET work_mem = '1MB' SET my.y FROM CURRENT;
+--
+ERROR 42704 unrecognized configuration parameter "my.y"
+
+=== #16 (line 17)
+ALTER FUNCTION a2(int, text) SET work_mem = '2MB';
+--
+tag: ALTER FUNCTION
+
+=== #17 (line 18)
+ALTER FUNCTION a2(int, text) SET work_mem FROM CURRENT SET application_name = 'x';
+--
+tag: ALTER FUNCTION
+
+=== #18 (line 19)
+SELECT proconfig FROM pg_proc WHERE oid = 'a2'::regproc;
+--
+columns: proconfig (? 1009)
+row: {work_mem=4MB,application_name=x}
+tag: SELECT 1
+
+=== #19 (line 20)
+ALTER FUNCTION a2(int, text) SET work_mem TO DEFAULT;
+--
+tag: ALTER FUNCTION
+
+=== #20 (line 21)
+SELECT proconfig FROM pg_proc WHERE oid = 'a2'::regproc;
+--
+columns: proconfig (? 1009)
+row: {application_name=x}
+tag: SELECT 1
+
+=== #21 (line 22)
+ALTER FUNCTION nope(int) STRICT;
+--
+ERROR 42883 function nope(integer) does not exist
+
+=== #22 (line 23)
+ALTER FUNCTION nope RENAME TO x;
+--
+ERROR 42883 could not find a function named "nope"
+
+=== #23 (line 24)
+ALTER ROUTINE nope(int) STRICT;
+--
+ERROR 42883 function nope(integer) does not exist
+
+=== #24 (line 25)
+ALTER ROUTINE nope STRICT;
+--
+ERROR 42883 could not find a function named "nope"
+
+=== #25 (line 26)
+ALTER PROCEDURE a2(int, text) STRICT;
+--
+ERROR 42809 a2(integer, text) is not a procedure
+
+=== #26 (line 27)
+CREATE PROCEDURE p8() LANGUAGE sql AS 'select 1';
+--
+tag: CREATE PROCEDURE
+
+=== #27 (line 28)
+ALTER ROUTINE p8() STRICT;
+--
+ERROR 42P13 invalid attribute in procedure definition [position 20]
+
+=== #28 (line 29)
+ALTER PROCEDURE p8() IMMUTABLE;
+--
+ERROR 42P13 invalid attribute in procedure definition [position 22]
+
+=== #29 (line 30)
+ALTER PROCEDURE p8() SET work_mem = '3MB';
+--
+tag: ALTER PROCEDURE
+
+=== #30 (line 31)
+ALTER ROUTINE p8 SECURITY DEFINER;
+--
+tag: ALTER ROUTINE
+
+=== #31 (line 32)
+ALTER FUNCTION p8() SECURITY INVOKER;
+--
+ERROR 42809 p8() is not a function
+
+=== #32 (line 33)
+ALTER FUNCTION a2(int, text) ROWS 3;
+--
+ERROR 22023 ROWS is not applicable when function does not return a set
+
+=== #33 (line 34)
+ALTER FUNCTION a2(int, text) COST -1;
+--
+ERROR 22023 COST must be positive
+
+=== #34 (line 35)
+ALTER FUNCTION a2(int, text) STRICT STRICT;
+--
+ERROR 42601 conflicting or redundant options [position 37]
+
+=== #35 (line 36)
+ALTER FUNCTION a2(int, text) STRICT RENAME TO a3;
+--
+ERROR 42601 syntax error at or near "RENAME" [position 37]
+
+=== #36 (line 37)
+ALTER FUNCTION a2(int, text) RENAME TO a2;
+--
+ERROR 42723 function a2(integer, text) already exists in schema "w18_fa"
+
+=== #37 (line 38)
+ALTER FUNCTION a2(int, text) SET SCHEMA w18_fa2;
+--
+tag: ALTER FUNCTION
+
+=== #38 (line 39)
+ALTER FUNCTION w18_fa2.a2(int, text) SET SCHEMA w18_fa2;
+--
+tag: ALTER FUNCTION
+
+=== #39 (line 40)
+ALTER FUNCTION w18_fa2.a2(int, text) SET SCHEMA nope;
+--
+ERROR 3F000 schema "nope" does not exist
+
+=== #40 (line 41)
+CREATE FUNCTION w18_fa.a2(int, text) RETURNS int LANGUAGE sql AS 'select 2';
+--
+tag: CREATE FUNCTION
+
+=== #41 (line 42)
+ALTER FUNCTION w18_fa2.a2(int, text) SET SCHEMA w18_fa;
+--
+ERROR 42723 function a2(integer, text) already exists in schema "w18_fa"
+
+=== #42 (line 43)
+SELECT w18_fa.a2(5), w18_fa2.a2(5);
+--
+ERROR 42883 function w18_fa.a2(integer) does not exist [position 8]
+
+=== #43 (line 44)
+DROP FUNCTION w18_fa.a2(int, text);
+--
+tag: DROP FUNCTION
+
+=== #44 (line 45)
+CREATE FUNCTION d1() RETURNS int LANGUAGE sql AS 'select 1';
+--
+tag: CREATE FUNCTION
+
+=== #45 (line 46)
+CREATE FUNCTION d1(int) RETURNS int LANGUAGE sql AS 'select 2';
+--
+tag: CREATE FUNCTION
+
+=== #46 (line 47)
+ALTER FUNCTION d1 STRICT;
+--
+ERROR 42725 function name "d1" is not unique
+
+=== #47 (line 48)
+ALTER ROUTINE d1(int) OWNER TO CURRENT_USER;
+--
+tag: ALTER ROUTINE
+
+=== #48 (line 49)
+DROP ROUTINE d1(), d1(int);
+--
+tag: DROP ROUTINE
+
+=== #49 (line 51)
+CREATE FUNCTION w18_fa.dbl(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select $1 * 2';
+--
+tag: CREATE FUNCTION
+
+=== #50 (line 52)
+CREATE FUNCTION w18_fa.stamp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.note := 'trg'; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #51 (line 53)
+CREATE TABLE t (i int, d int DEFAULT dbl(21), g int GENERATED ALWAYS AS (dbl(i)) STORED, note text, CHECK (dbl(i) < 1000));
+--
+tag: CREATE TABLE
+
+=== #52 (line 54)
+CREATE INDEX t_dbl ON t (dbl(i));
+--
+tag: CREATE INDEX
+
+=== #53 (line 55)
+CREATE TRIGGER t_stamp BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION stamp();
+--
+tag: CREATE TRIGGER
+
+=== #54 (line 56)
+CREATE VIEW v AS SELECT i, dbl(i) AS twice FROM t;
+--
+tag: CREATE VIEW
+
+=== #55 (line 57)
+CREATE FUNCTION w18_fa.total() RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT sum(dbl(i)) FROM t; END;
+--
+tag: CREATE FUNCTION
+
+=== #56 (line 58)
+GRANT EXECUTE ON FUNCTION dbl(int) TO PUBLIC;
+--
+tag: GRANT
+
+=== #57 (line 59)
+INSERT INTO t (i) VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #58 (line 60)
+ALTER FUNCTION dbl(int) RENAME TO double_it;
+--
+tag: ALTER FUNCTION
+
+=== #59 (line 61)
+ALTER FUNCTION stamp() RENAME TO stamp2;
+--
+tag: ALTER FUNCTION
+
+=== #60 (line 62)
+INSERT INTO t (i) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #61 (line 63)
+ALTER FUNCTION double_it(int) SET SCHEMA w18_fa2;
+--
+tag: ALTER FUNCTION
+
+=== #62 (line 64)
+ALTER FUNCTION stamp2() SET SCHEMA w18_fa2;
+--
+tag: ALTER FUNCTION
+
+=== #63 (line 65)
+INSERT INTO t (i) VALUES (3);
+--
+tag: INSERT 0 1
+
+=== #64 (line 66)
+SELECT * FROM t ORDER BY i;
+--
+columns: i (int4 23) | d (int4 23) | g (int4 23) | note (text 25)
+row: 1 | 42 | 2 | trg
+row: 2 | 42 | 4 | trg
+row: 3 | 42 | 6 | trg
+tag: SELECT 3
+
+=== #65 (line 67)
+SELECT * FROM v ORDER BY i;
+--
+columns: i (int4 23) | twice (int4 23)
+row: 1 | 2
+row: 2 | 4
+row: 3 | 6
+tag: SELECT 3
+
+=== #66 (line 68)
+SELECT total();
+--
+columns: total (int8 20)
+row: 12
+tag: SELECT 1
+
+=== #67 (line 69)
+SELECT i FROM t WHERE w18_fa2.double_it(i) = 4;
+--
+columns: i (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #68 (line 70)
+INSERT INTO t (i) VALUES (600);
+--
+ERROR 23514 new row for relation "t" violates check constraint "t_i_check"
+
+=== #69 (line 71)
+ALTER FUNCTION w18_fa2.double_it(int) VOLATILE;
+--
+tag: ALTER FUNCTION
+
+=== #70 (line 72)
+INSERT INTO t (i) VALUES (4);
+--
+tag: INSERT 0 1
+
+=== #71 (line 73)
+SELECT i, d, g FROM t ORDER BY i;
+--
+columns: i (int4 23) | d (int4 23) | g (int4 23)
+row: 1 | 42 | 2
+row: 2 | 42 | 4
+row: 3 | 42 | 6
+row: 4 | 42 | 8
+tag: SELECT 4
+
+=== #72 (line 74)
+DROP FUNCTION w18_fa2.double_it(int);
+--
+ERROR 2BP01 cannot drop function w18_fa2.double_it(integer) because other objects depend on it
+
+=== #73 (line 75)
+DROP SCHEMA w18_fa CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA
+
+=== #74 (line 76)
+DROP SCHEMA w18_fa2 CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA

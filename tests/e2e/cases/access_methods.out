@@ -1,0 +1,430 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop table if exists acm_t, acm_u, acm_p, acm_h;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+drop materialized view if exists acm_m;
+--
+notice: NOTICE 00000 materialized view "acm_m" does not exist, skipping
+tag: DROP MATERIALIZED VIEW
+
+=== #3 (line 5)
+drop access method if exists acm_heap;
+--
+notice: NOTICE 00000 access method "acm_heap" does not exist, skipping
+tag: DROP ACCESS METHOD
+
+=== #4 (line 6)
+drop access method if exists acm_tree;
+--
+notice: NOTICE 00000 access method "acm_tree" does not exist, skipping
+tag: DROP ACCESS METHOD
+
+=== #5 (line 7)
+drop role if exists acm_role;
+--
+notice: NOTICE 00000 role "acm_role" does not exist, skipping
+tag: DROP ROLE
+
+=== #6 (line 8)
+create role acm_role;
+--
+tag: CREATE ROLE
+
+=== #7 (line 10)
+select amname, amhandler, amtype from pg_am where amname in ('heap', 'btree') order by 1;
+--
+columns: amname (name 19) | amhandler (? 24) | amtype (char 18)
+row: btree | bthandler | i
+row: heap | heap_tableam_handler | t
+tag: SELECT 2
+
+=== #8 (line 11)
+create access method acm_heap type table handler heap_tableam_handler;
+--
+tag: CREATE ACCESS METHOD
+
+=== #9 (line 12)
+create access method acm_tree type index handler pg_catalog.bthandler;
+--
+tag: CREATE ACCESS METHOD
+
+=== #10 (line 13)
+create access method acm_heap type table handler heap_tableam_handler;
+--
+ERROR 42710 access method "acm_heap" already exists
+
+=== #11 (line 14)
+create access method heap type table handler heap_tableam_handler;
+--
+ERROR 42710 access method "heap" already exists
+
+=== #12 (line 15)
+create access method acm_x type table handler bthandler;
+--
+ERROR 42809 function bthandler must return type table_am_handler
+
+=== #13 (line 16)
+create access method acm_x type index handler heap_tableam_handler;
+--
+ERROR 42809 function heap_tableam_handler must return type index_am_handler
+
+=== #14 (line 17)
+create access method acm_x type table handler acm_nothing;
+--
+ERROR 42883 function acm_nothing(internal) does not exist
+
+=== #15 (line 18)
+select amname, amhandler, amtype from pg_am where amname like 'acm%' order by 1;
+--
+columns: amname (name 19) | amhandler (? 24) | amtype (char 18)
+row: acm_heap | heap_tableam_handler | t
+row: acm_tree | bthandler | i
+tag: SELECT 2
+
+=== #16 (line 20)
+create table acm_t (a int primary key, b text) using acm_heap with (fillfactor = 70);
+--
+tag: CREATE TABLE
+
+=== #17 (line 21)
+create table acm_u (a int) using heap;
+--
+tag: CREATE TABLE
+
+=== #18 (line 22)
+create table acm_h using acm_heap as select 1 as a;
+--
+tag: SELECT 1
+
+=== #19 (line 23)
+create materialized view acm_m using acm_heap as select 1 as a;
+--
+tag: SELECT 1
+
+=== #20 (line 24)
+create table acm_p (a int) partition by range (a) using acm_heap;
+--
+tag: CREATE TABLE
+
+=== #21 (line 25)
+create table acm_p1 partition of acm_p for values from (0) to (10);
+--
+tag: CREATE TABLE
+
+=== #22 (line 26)
+create table if not exists acm_u (a int) using acm_heap;
+--
+notice: NOTICE 42P07 relation "acm_u" already exists, skipping
+tag: CREATE TABLE
+
+=== #23 (line 27)
+insert into acm_t values (1, 'one');
+--
+tag: INSERT 0 1
+
+=== #24 (line 28)
+select * from acm_t;
+--
+columns: a (int4 23) | b (text 25)
+row: 1 | one
+tag: SELECT 1
+
+=== #25 (line 29)
+alter table acm_t alter column b type varchar(10);
+--
+tag: ALTER TABLE
+
+=== #26 (line 30)
+truncate acm_h;
+--
+tag: TRUNCATE TABLE
+
+=== #27 (line 31)
+select c.relname, a.amname, c.reloptions from pg_class c left join pg_am a on a.oid = c.relam
+  where c.relname in ('acm_t', 'acm_u', 'acm_h', 'acm_m', 'acm_p', 'acm_p1') order by 1;
+--
+columns: relname (name 19) | amname (name 19) | reloptions (? 1009)
+row: acm_h | acm_heap | NULL
+row: acm_m | acm_heap | NULL
+row: acm_p | acm_heap | NULL
+row: acm_p1 | acm_heap | NULL
+row: acm_t | acm_heap | {fillfactor=70}
+row: acm_u | heap | NULL
+tag: SELECT 6
+
+=== #28 (line 33)
+create table acm_x (a int) using acm_nothing;
+--
+ERROR 42704 access method "acm_nothing" does not exist
+
+=== #29 (line 34)
+create table acm_x (a int) using acm_tree;
+--
+ERROR 55000 access method "acm_tree" is not of type TABLE
+
+=== #30 (line 35)
+create table acm_x (a int) using btree;
+--
+ERROR 55000 access method "btree" is not of type TABLE
+
+=== #31 (line 37)
+drop access method heap;
+--
+ERROR 2BP01 cannot drop access method heap because it is required by the database system
+
+=== #32 (line 38)
+drop access method acm_nothing;
+--
+ERROR 42704 access method "acm_nothing" does not exist
+
+=== #33 (line 39)
+drop access method if exists acm_nothing;
+--
+notice: NOTICE 00000 access method "acm_nothing" does not exist, skipping
+tag: DROP ACCESS METHOD
+
+=== #34 (line 40)
+drop access method acm_tree;
+--
+tag: DROP ACCESS METHOD
+
+=== #35 (line 41)
+drop access method acm_heap;
+--
+ERROR 2BP01 cannot drop access method acm_heap because other objects depend on it
+
+=== #36 (line 42)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #37 (line 43)
+drop access method acm_heap cascade;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP ACCESS METHOD
+transaction status: T
+
+=== #38 (line 44)
+select count(*) from pg_class where relname in ('acm_t', 'acm_u', 'acm_h', 'acm_m', 'acm_p', 'acm_p1');
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #39 (line 45)
+rollback;
+--
+tag: ROLLBACK
+
+=== #40 (line 46)
+select count(*) from pg_class where relname in ('acm_t', 'acm_u', 'acm_h', 'acm_m', 'acm_p', 'acm_p1');
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #41 (line 48)
+set role acm_role;
+--
+tag: SET
+
+=== #42 (line 49)
+create access method acm_no type table handler heap_tableam_handler;
+--
+ERROR 42501 permission denied to create access method "acm_no"
+
+=== #43 (line 50)
+drop access method acm_heap;
+--
+ERROR 42501 must be superuser
+
+=== #44 (line 51)
+reset role;
+--
+tag: RESET
+
+=== #45 (line 53)
+drop table acm_t, acm_h, acm_p;
+--
+tag: DROP TABLE
+
+=== #46 (line 54)
+drop materialized view acm_m;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #47 (line 55)
+drop access method acm_heap;
+--
+tag: DROP ACCESS METHOD
+
+=== #48 (line 56)
+select amname from pg_am where amname like 'acm%';
+--
+columns: amname (name 19)
+tag: SELECT 0
+
+=== #49 (line 59)
+create access method acm_gone type table handler heap_tableam_handler;
+--
+tag: CREATE ACCESS METHOD
+
+=== #50 (line 60)
+create schema acm_s;
+--
+tag: CREATE SCHEMA
+
+=== #51 (line 61)
+create role acm_owner;
+--
+tag: CREATE ROLE
+
+=== #52 (line 62)
+grant create on schema public to acm_owner;
+--
+tag: GRANT
+
+=== #53 (line 63)
+create table acm_g1 (a int) using acm_gone;
+--
+tag: CREATE TABLE
+
+=== #54 (line 64)
+create table acm_s.g2 (a int) using acm_gone;
+--
+tag: CREATE TABLE
+
+=== #55 (line 65)
+create materialized view acm_g3 using acm_gone as select 1 as a;
+--
+tag: SELECT 1
+
+=== #56 (line 66)
+create table acm_g4 (a int) partition by range (a) using acm_gone;
+--
+tag: CREATE TABLE
+
+=== #57 (line 67)
+create table acm_g5 partition of acm_g4 for values from (0) to (1);
+--
+tag: CREATE TABLE
+
+=== #58 (line 68)
+set role acm_owner;
+--
+tag: SET
+
+=== #59 (line 69)
+create table acm_g6 (a int) using acm_gone;
+--
+tag: CREATE TABLE
+
+=== #60 (line 70)
+reset role;
+--
+tag: RESET
+
+=== #61 (line 71)
+create table acm_g7 (a int);
+--
+tag: CREATE TABLE
+
+=== #62 (line 72)
+create temp table acm_g7 (a int) using acm_gone;
+--
+tag: CREATE TABLE
+
+=== #63 (line 73)
+create temp table acm_g8 using acm_gone as select 1 as a;
+--
+tag: SELECT 1
+
+=== #64 (line 74)
+select a.amname, count(*) from pg_class c join pg_am a on a.oid = c.relam where c.relname in ('acm_g7', 'acm_g8') group by 1 order by 1;
+--
+columns: amname (name 19) | count (int8 20)
+row: acm_gone | 2
+row: heap | 1
+tag: SELECT 2
+
+=== #65 (line 75)
+drop table acm_g7, acm_g8;
+--
+tag: DROP TABLE
+
+=== #66 (line 76)
+drop table acm_g7;
+--
+tag: DROP TABLE
+
+=== #67 (line 77)
+create temp table acm_g9 (a int) using acm_gone;
+--
+tag: CREATE TABLE
+
+=== #68 (line 78)
+drop access method acm_gone cascade;
+--
+notice: NOTICE 00000 drop cascades to 6 other objects
+tag: DROP ACCESS METHOD
+
+=== #69 (line 79)
+select count(*) from pg_class where relname = 'acm_g9';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #70 (line 80)
+create access method acm_gone type table handler heap_tableam_handler;
+--
+tag: CREATE ACCESS METHOD
+
+=== #71 (line 81)
+drop table acm_g1, acm_g4;
+--
+ERROR 42P01 table "acm_g1" does not exist
+
+=== #72 (line 82)
+drop materialized view acm_g3;
+--
+ERROR 42P01 materialized view "acm_g3" does not exist
+
+=== #73 (line 83)
+drop schema acm_s cascade;
+--
+tag: DROP SCHEMA
+
+=== #74 (line 84)
+drop owned by acm_owner;
+--
+tag: DROP OWNED
+
+=== #75 (line 85)
+drop access method acm_gone;
+--
+tag: DROP ACCESS METHOD
+
+=== #76 (line 86)
+drop role acm_owner;
+--
+tag: DROP ROLE
+
+=== #77 (line 89)
+drop table acm_u;
+--
+tag: DROP TABLE
+
+=== #78 (line 90)
+drop role acm_role;
+--
+tag: DROP ROLE

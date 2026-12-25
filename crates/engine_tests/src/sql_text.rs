@@ -340,6 +340,25 @@ fn indexed_join_and_target_plans() {
 }
 
 #[test]
+fn merge_plans_and_index_probe() {
+    let mut e = database("merge_plans");
+    assert!(run(&mut e, "CREATE TABLE a(i int,j int); CREATE TABLE b(i int PRIMARY KEY,j int);
+        INSERT INTO a VALUES (1,10),(NULL,0),(4,40); INSERT INTO b VALUES(1,8),(2,9)").is_ok());
+    let plan = rows(&mut e, "EXPLAIN MERGE INTO b USING a ON b.i=a.i WHEN MATCHED THEN DELETE");
+    assert!(plan.first() == Some(&vec![s("Merge on b")]));
+    assert!(plan.contains(&vec![s("        ->  Index Scan using b_pkey on b")]));
+    let plan = rows(&mut e, "EXPLAIN MERGE INTO b USING a ON b.i=a.i
+        WHEN NOT MATCHED THEN INSERT VALUES (a.i,a.j) WHEN NOT MATCHED BY SOURCE THEN DELETE");
+    assert!(plan.contains(&vec![s("  ->  Nested Loop Full Join")]));
+    // EXPLAIN wrote nothing; the probe finds the row an index holds.
+    assert!(rows(&mut e, "SELECT i,j FROM b ORDER BY i") == vec![vec![s("1"),s("8")], vec![s("2"),s("9")]]);
+    assert!(run(&mut e, "MERGE INTO b USING a ON a.i=b.i WHEN MATCHED THEN UPDATE SET j=a.j
+        WHEN NOT MATCHED AND a.i IS NOT NULL THEN INSERT VALUES (a.i,a.j)").is_ok());
+    assert!(rows(&mut e, "SELECT i,j FROM b ORDER BY i")
+        == vec![vec![s("1"),s("10")], vec![s("2"),s("9")], vec![s("4"),s("40")]]);
+}
+
+#[test]
 fn math_functions() {
     let mut e = database("math_functions");
     assert!(rows(&mut e, "SELECT round(2.5),round(2.5::float8),trunc(-129.9,-1),ceil(-1.5),floor(-1.1),sign(-1.0)")
@@ -377,4 +396,74 @@ fn window_exclusion() {
     assert!(frame("unbounded preceding and unbounded following exclude ties") == vec![vec![s("{0,1,3,5,6}")]]);
     assert!(frame("unbounded preceding and 1 preceding exclude ties") == vec![vec![s("{0,1}")]]);
     assert!(frame("4 following and 5 following exclude group") == vec![vec![None]]);
+}
+
+/// The tag of an access method record; its third byte is 1 for a relation's.
+const ACCESS_METHOD: u8 = 157;
+
+fn bound_relations(db: &Engine) -> Result<usize,SqlError> {
+    let mut tx = db.store()?.begin()?;
+    let n = tx.catalog_scan()?.into_iter()
+        .filter(|(_,r)| r.first()==Some(&ACCESS_METHOD) && r.get(2)==Some(&1)).count();
+    tx.commit()?;
+    Ok(n)
+}
+
+#[test]
+fn dropped_relations_leave_no_access_method_record() {
+    let mut db = database("access_method_records");
+    assert!(run(&mut db,"create access method other type table handler heap_tableam_handler;
+        create schema s; create table a(i int) using other; create table s.b(i int) using other;
+        create materialized view m using other as select 1 as i;
+        create table p(i int) partition by range(i) using other;
+        create table p1 partition of p for values from (0) to (1);
+        create temp table t(i int) using other").is_ok());
+    assert!(db.end_batch(true).is_ok());
+    assert!(bound_relations(&db).is_ok_and(|n| n==6));
+    assert!(run(&mut db,"drop table a, p, t; drop materialized view m; drop schema s cascade").is_ok());
+    assert!(db.end_batch(true).is_ok());
+    assert!(bound_relations(&db).is_ok_and(|n| n==0));
+    assert!(db.close().is_ok());
+}
+
+/// Stored definitions name functions and types by OID. Text that a user
+/// writes may not, wherever it's read: that would go past a schema's USAGE.
+#[test]
+fn stored_names_are_refused() {
+    let mut db=database("reserved");
+    assert!(run(&mut db,"create role caller; create schema hidden; create schema open;
+        create type hidden.pair as (a int, b int);
+        create function hidden.f(int) returns int language sql as 'select $1+1';
+        create view open.v as select hidden.f(1) as x;
+        create table open.t(a int default hidden.f(2), check (hidden.f(a) > 0));
+        grant usage, create on schema open to caller; grant select on open.v to caller").is_ok());
+    let id=rows(&mut db,"select 'hidden.f(int)'::regprocedure::oid::int").concat().into_iter().flatten().collect::<String>();
+    let ty=rows(&mut db,"select 'hidden.pair'::regtype::oid::int").concat().into_iter().flatten().collect::<String>();
+    let (f,t)=(format!("\"#user:{}:23:23:\"(1)",id),format!("\"#type:{}\"",ty));
+    // What is stored by OID still works.
+    assert!(rows(&mut db,"select x from open.v")==vec![vec![s("2")]]);
+    assert!(run(&mut db,"insert into open.t default values").is_ok());
+    assert!(run(&mut db,"set role caller").is_ok());
+    assert!(code(&mut db,"select hidden.f(1)")=="42501");
+    let escaped=f.replace("\"#user","U&\"\\0023user");
+    for text in [format!("select {}",f),format!("select {}",escaped),format!("select null::{}",t),
+        format!("create view open.w as select {} as x",f),
+        format!("create table open.w(a int default {})",f),
+        format!("create function open.g(a {}) returns int language sql as 'select 1'",t),
+        format!("create function open.g() returns int language sql as $$ select {} $$",f),
+        format!("create function open.g() returns int language plpgsql as $$ begin return {}; end $$",f),
+        format!("do $$ declare x {}; begin end $$",t),
+        format!("do $$ begin perform {}; end $$",f),
+        format!("do $$ begin execute 'select {}'; end $$",f),
+        format!("select * from ts_stat('select to_tsvector({}::text)')",f)] {
+        assert!(code(&mut db,&text)=="42939");
+    }
+    assert!(code(&mut db,&format!("select '{}'::regtype",t))=="42704");
+    // A body that wasn't checked when it was created is refused when it runs.
+    assert!(run(&mut db,&format!("set check_function_bodies = off;
+        create function open.a() returns int language sql as $$ select {} $$;
+        create function open.b() returns int language plpgsql as $$ begin return {}; end $$",f,f)).is_ok());
+    assert!(code(&mut db,"select open.a()")=="42939");
+    assert!(code(&mut db,"select open.b()")=="42939");
+    assert!(db.close().is_ok());
 }

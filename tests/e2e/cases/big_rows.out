@@ -1,0 +1,401 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop schema if exists big_rows cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+create schema big_rows;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+set search_path = big_rows;
+--
+tag: SET
+
+=== #4 (line 6)
+create table big_t(id int primary key, a text, b bytea, n int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 8)
+insert into big_t values (1, repeat('x', 8100), null, 1), (2, repeat('y', 8160), null, 2),
+  (3, repeat('z', 20000), null, 3), (4, (select string_agg(i::text, ',') from generate_series(1, 40000) i), null, 4),
+  (5, repeat('q', 1000000), null, 5), (6, 'short', decode(repeat('00ff7a', 30000), 'hex'), 6);
+--
+tag: INSERT 0 6
+
+=== #6 (line 11)
+select id, length(a), md5(a), length(b), md5(b), n from big_t order by id;
+--
+columns: id (int4 23) | length (int4 23) | md5 (text 25) | length (int4 23) | md5 (text 25) | n (int4 23)
+row: 1 | 8100 | fa72f402268d91eef0ed0774fc194b0c | NULL | NULL | 1
+row: 2 | 8160 | cc8393711ef14a891fc61ae3bde18231 | NULL | NULL | 2
+row: 3 | 20000 | 60bfb7b7776658ef36d422c8cc3a23c0 | NULL | NULL | 3
+row: 4 | 228893 | 3184e3de5686889eef59631cab9207b6 | NULL | NULL | 4
+row: 5 | 1000000 | d1eb8f494cdb49716f8a7d6296d5f965 | NULL | NULL | 5
+row: 6 | 5 | 4f09daa9d95bcb166a302407a0e0babe | 90000 | c3394e3729814bcc3ddc8b64112aeafb | 6
+tag: SELECT 6
+
+=== #7 (line 12)
+select id, left(a, 12), right(a, 12) from big_t where id = 4;
+--
+columns: id (int4 23) | left (text 25) | right (text 25)
+row: 4 | 1,2,3,4,5,6, | ,39999,40000
+tag: SELECT 1
+
+=== #8 (line 13)
+select count(*), sum(length(a)) from big_t;
+--
+columns: count (int8 20) | sum (int8 20)
+row: 6 | 1265158
+tag: SELECT 1
+
+=== #9 (line 14)
+select id from big_t where a = repeat('z', 20000) order by id;
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #10 (line 15)
+select count(*) from big_t where ctid in (select ctid from big_t);
+--
+columns: count (int8 20)
+row: 6
+tag: SELECT 1
+
+=== #11 (line 16)
+select id, length(a) from big_t where ctid = (select ctid from big_t where id = 4);
+--
+columns: id (int4 23) | length (int4 23)
+row: 4 | 228893
+tag: SELECT 1
+
+=== #12 (line 18)
+update big_t set a = 'tiny' where id = 3 returning id, length(a);
+--
+columns: id (int4 23) | length (int4 23)
+row: 3 | 4
+tag: UPDATE 1
+
+=== #13 (line 19)
+update big_t set a = repeat('grown ', 9000) where id = 3 returning id, length(a), md5(a);
+--
+columns: id (int4 23) | length (int4 23) | md5 (text 25)
+row: 3 | 54000 | 0f64b4382c1ce74a6791892081ffe4be
+tag: UPDATE 1
+
+=== #14 (line 20)
+update big_t set n = n + 10 where id in (4, 5) returning id, n, md5(a);
+--
+columns: id (int4 23) | n (int4 23) | md5 (text 25)
+row: 4 | 14 | 3184e3de5686889eef59631cab9207b6
+row: 5 | 15 | d1eb8f494cdb49716f8a7d6296d5f965
+tag: UPDATE 2
+
+=== #15 (line 21)
+update big_t set a = a || a where id = 1 returning id, length(a), md5(a);
+--
+columns: id (int4 23) | length (int4 23) | md5 (text 25)
+row: 1 | 16200 | da1fe7775a2b6f25ea6ec278357abde8
+tag: UPDATE 1
+
+=== #16 (line 22)
+delete from big_t where id = 2 returning id, length(a), md5(a);
+--
+columns: id (int4 23) | length (int4 23) | md5 (text 25)
+row: 2 | 8160 | cc8393711ef14a891fc61ae3bde18231
+tag: DELETE 1
+
+=== #17 (line 23)
+select id, length(a), md5(a), n from big_t order by id;
+--
+columns: id (int4 23) | length (int4 23) | md5 (text 25) | n (int4 23)
+row: 1 | 16200 | da1fe7775a2b6f25ea6ec278357abde8 | 1
+row: 3 | 54000 | 0f64b4382c1ce74a6791892081ffe4be | 3
+row: 4 | 228893 | 3184e3de5686889eef59631cab9207b6 | 14
+row: 5 | 1000000 | d1eb8f494cdb49716f8a7d6296d5f965 | 15
+row: 6 | 5 | 4f09daa9d95bcb166a302407a0e0babe | 6
+tag: SELECT 5
+
+=== #18 (line 25)
+begin;
+--
+tag: BEGIN
+transaction status: T
+
+=== #19 (line 26)
+update big_t set a = repeat('r', 70000) where id = 4;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #20 (line 27)
+savepoint s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #21 (line 28)
+delete from big_t where id = 5;
+--
+tag: DELETE 1
+transaction status: T
+
+=== #22 (line 29)
+update big_t set a = 'gone' where id = 4;
+--
+tag: UPDATE 1
+transaction status: T
+
+=== #23 (line 30)
+insert into big_t values (7, repeat('s', 50000), null, 7);
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #24 (line 31)
+rollback to s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #25 (line 32)
+select id, length(a), md5(a) from big_t order by id;
+--
+columns: id (int4 23) | length (int4 23) | md5 (text 25)
+row: 1 | 16200 | da1fe7775a2b6f25ea6ec278357abde8
+row: 3 | 54000 | 0f64b4382c1ce74a6791892081ffe4be
+row: 4 | 70000 | 4ce818ac0ea437cdd501d1d9019bb988
+row: 5 | 1000000 | d1eb8f494cdb49716f8a7d6296d5f965
+row: 6 | 5 | 4f09daa9d95bcb166a302407a0e0babe
+tag: SELECT 5
+transaction status: T
+
+=== #26 (line 33)
+rollback;
+--
+tag: ROLLBACK
+
+=== #27 (line 34)
+select id, length(a), md5(a), n from big_t order by id;
+--
+columns: id (int4 23) | length (int4 23) | md5 (text 25) | n (int4 23)
+row: 1 | 16200 | da1fe7775a2b6f25ea6ec278357abde8 | 1
+row: 3 | 54000 | 0f64b4382c1ce74a6791892081ffe4be | 3
+row: 4 | 228893 | 3184e3de5686889eef59631cab9207b6 | 14
+row: 5 | 1000000 | d1eb8f494cdb49716f8a7d6296d5f965 | 15
+row: 6 | 5 | 4f09daa9d95bcb166a302407a0e0babe | 6
+tag: SELECT 5
+
+=== #28 (line 36)
+create index big_t_n on big_t(n);
+--
+tag: CREATE INDEX
+
+=== #29 (line 37)
+set enable_seqscan = off;
+--
+tag: SET
+
+=== #30 (line 38)
+select id, length(a) from big_t where n >= 6 order by n;
+--
+columns: id (int4 23) | length (int4 23)
+row: 6 | 5
+row: 4 | 228893
+row: 5 | 1000000
+tag: SELECT 3
+
+=== #31 (line 39)
+select id, length(a) from big_t where id = 5;
+--
+columns: id (int4 23) | length (int4 23)
+row: 5 | 1000000
+tag: SELECT 1
+
+=== #32 (line 40)
+reset enable_seqscan;
+--
+tag: RESET
+
+=== #33 (line 42)
+create table big_key(a text);
+--
+tag: CREATE TABLE
+
+=== #34 (line 43)
+create index big_key_a on big_key(a);
+--
+tag: CREATE INDEX
+
+=== #35 (line 44)
+do $$ begin insert into big_key values ((select string_agg(md5(i::text), '') from generate_series(1, 1000) i)); exception when program_limit_exceeded then raise notice 'refused %', sqlstate; end $$;
+--
+notice: NOTICE 00000 refused 54000
+tag: DO
+
+=== #36 (line 45)
+do $$ begin update big_t set a = 'x' where id = 1; insert into big_t values (4, repeat('d', 30000), null, 0); exception when unique_violation then raise notice 'refused %', sqlstate; end $$;
+--
+notice: NOTICE 00000 refused 23505
+tag: DO
+
+=== #37 (line 46)
+insert into big_t values (4, repeat('d', 30000), null, 0);
+--
+ERROR 23505 duplicate key value violates unique constraint "big_t_pkey" [DETAIL: Key (id)=(4) already exists.]
+
+=== #38 (line 47)
+select count(*) from big_key;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #39 (line 48)
+select id, length(a) from big_t order by id;
+--
+columns: id (int4 23) | length (int4 23)
+row: 1 | 16200
+row: 3 | 54000
+row: 4 | 228893
+row: 5 | 1000000
+row: 6 | 5
+tag: SELECT 5
+
+=== #40 (line 50)
+alter table big_t add column c int default 8;
+--
+tag: ALTER TABLE
+
+=== #41 (line 51)
+alter table big_t alter column n type bigint;
+--
+tag: ALTER TABLE
+
+=== #42 (line 52)
+alter table big_t add column d float8 default random();
+--
+tag: ALTER TABLE
+
+=== #43 (line 53)
+alter table big_t drop column d;
+--
+tag: ALTER TABLE
+
+=== #44 (line 54)
+select id, length(a), md5(a), length(b), n, c from big_t order by id;
+--
+columns: id (int4 23) | length (int4 23) | md5 (text 25) | length (int4 23) | n (int8 20) | c (int4 23)
+row: 1 | 16200 | da1fe7775a2b6f25ea6ec278357abde8 | NULL | 1 | 8
+row: 3 | 54000 | 0f64b4382c1ce74a6791892081ffe4be | NULL | 3 | 8
+row: 4 | 228893 | 3184e3de5686889eef59631cab9207b6 | NULL | 14 | 8
+row: 5 | 1000000 | d1eb8f494cdb49716f8a7d6296d5f965 | NULL | 15 | 8
+row: 6 | 5 | 4f09daa9d95bcb166a302407a0e0babe | 90000 | 6 | 8
+tag: SELECT 5
+
+=== #45 (line 56)
+create table big_o(id int, t text[], j jsonb);
+--
+tag: CREATE TABLE
+
+=== #46 (line 57)
+insert into big_o select 1, array_agg(md5(i::text)), jsonb_build_object('k', repeat('v', 30000)) from generate_series(1, 2000) i;
+--
+tag: INSERT 0 1
+
+=== #47 (line 58)
+select id, array_length(t, 1), t[2000], length(j ->> 'k') from big_o;
+--
+columns: id (int4 23) | array_length (int4 23) | t (text 25) | length (int4 23)
+row: 1 | 2000 | 08f90c1a417155361a5c4b8d297e0d78 | 30000
+tag: SELECT 1
+
+=== #48 (line 59)
+analyze big_o;
+--
+tag: ANALYZE
+
+=== #49 (line 60)
+select attname, null_frac, n_distinct from pg_stats where schemaname = 'big_rows' and tablename = 'big_o' order by attname;
+--
+columns: attname (name 19) | null_frac (float4 700) | n_distinct (float4 700)
+row: id | 0 | -1
+row: j | 0 | -1
+row: t | 0 | -1
+tag: SELECT 3
+
+=== #50 (line 62)
+create temporary table big_temp(a text);
+--
+tag: CREATE TABLE
+
+=== #51 (line 63)
+insert into big_temp values (repeat('t', 100000));
+--
+tag: INSERT 0 1
+
+=== #52 (line 64)
+select length(a), md5(a) from big_temp;
+--
+columns: length (int4 23) | md5 (text 25)
+row: 100000 | 075417d4b62b52ed67dc1e8e5c3b8405
+tag: SELECT 1
+
+=== #53 (line 66)
+create table big_many(id int, a text);
+--
+tag: CREATE TABLE
+
+=== #54 (line 67)
+insert into big_many select i, repeat(md5(i::text), 640) from generate_series(1, 200) i;
+--
+tag: INSERT 0 200
+
+=== #55 (line 68)
+select count(*), sum(length(a)), md5(string_agg(md5(a), '' order by id)) from big_many;
+--
+columns: count (int8 20) | sum (int8 20) | md5 (text 25)
+row: 200 | 4096000 | 84664d6af0b7083f0da803d5bdadc1d4
+tag: SELECT 1
+
+=== #56 (line 69)
+update big_many set a = a || '!' where id % 3 = 0;
+--
+tag: UPDATE 66
+
+=== #57 (line 70)
+delete from big_many where id % 5 = 0;
+--
+tag: DELETE 40
+
+=== #58 (line 71)
+select count(*), sum(length(a)), md5(string_agg(md5(a), '' order by id)) from big_many;
+--
+columns: count (int8 20) | sum (int8 20) | md5 (text 25)
+row: 160 | 3276853 | 4f7d712853c89ce601b5bbbca00dc9c6
+tag: SELECT 1
+
+=== #59 (line 72)
+truncate big_many;
+--
+tag: TRUNCATE TABLE
+
+=== #60 (line 73)
+select count(*) from big_many;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #61 (line 75)
+drop schema big_rows cascade;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA

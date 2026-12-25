@@ -36,6 +36,7 @@ pub(super) fn rights(kind:&str) -> &'static [&'static str] {
         "sequence" => &["select","update","usage"],
         "database" => &["create","temp","connect"],
         "type" => &["usage"],
+        "large object" => &["select","update"],
         _ => &[],
     }
 }
@@ -53,7 +54,7 @@ fn base_public(id:u32,kind:&str,right:&str) -> bool {
         // initdb revokes TEMP on the templates from PUBLIC.
         "database" => right=="connect" || right=="temp" && !matches!(id,1|4),
         "function"|"procedure"|"routine" => right=="execute",
-        "table" => id<16384 && !matches!(id,1260|12005) && right=="select",
+        "table" => id<16384 && !matches!(id,1260|2613|12005) && right=="select",
         "type" => right=="usage",
         _ => false,
     }
@@ -86,7 +87,7 @@ impl Acl {
     }
 
     /// Remove downstream grants only after their last grant option vanishes.
-    fn prune(&mut self,s:&roles::Security,cascade:bool) -> Result<(),SqlError> {
+    pub(super) fn prune(&mut self,s:&roles::Security,cascade:bool) -> Result<(),SqlError> {
         loop {
             let Some(i)=self.items.iter().position(|g| g.by!=self.owner &&
                 !self.permits(s,g.by,&g.right,&g.column,true)) else { break; };
@@ -191,7 +192,7 @@ impl Engine {
         if let Some(a)=self.sec().acls.get(&id) { return a.owner; }
         if id==2200 { return 6171; }
         if id<16384 { return 10; } // built-in objects
-        self.tables.values().find(|t|t.indexes.iter().any(|x|x.oid==id))
+        self.tables.holder(id).filter(|t|t.oid!=id)
             .and_then(|t|self.sec().acls.get(&t.oid)).map_or(0,|a|a.owner)
     }
 
@@ -221,7 +222,7 @@ impl Engine {
     pub(super) fn allowed(&self,who:u32,id:u32,kind:&str,right:&str,col:&str,option:bool) -> bool {
         if !rights(kind).contains(&right) { return false; }
         if self.sec().admin(who) { return true; }
-        if matches!(id,1260|12005) { return false; }
+        if matches!(id,1260|2613|12005) { return false; }
         if let Some(a)=self.stored_acl(id,kind) { return a.permits(self.sec(),who,right,col,option); }
         if id==temporary::TEMP && kind=="schema" {
             return right=="usage" || right=="create" && self.allowed(who,self.sec().database,"database","temp","",false);
@@ -242,6 +243,7 @@ impl Engine {
     }
 
     pub(super) fn table_right(&self,t:&Table,right:&str,columns:&[usize]) -> Result<(),SqlError> {
+        if right=="select" && self.cleared.get() { return Ok(()); }
         self.table_right_as(self.relation_role(),t,right,columns)
     }
 
@@ -271,7 +273,7 @@ impl Engine {
     pub(super) fn remove_acl(&mut self,id:u32) -> Result<(),SqlError> {
         if let Some(a)=self.objects.security.acls.remove(&id) { self.forget_security(a.id)?; }
         let policies:Vec<_>=self.sec().policies.iter().filter(|(_,p)| p.table==id).map(|(&n,_)|n).collect();
-        for n in policies { self.objects.security.policies.remove(&n); self.forget_security(n)?; }
+        for n in policies { self.remove_policy(n)?; }
         let defaults:Vec<_>=self.sec().acls.values().filter(|a|a.defaults && a.schema==id).map(|a|a.id).collect();
         for n in defaults { self.objects.security.acls.remove(&n); self.forget_security(n)?; }
         Ok(())
@@ -299,7 +301,11 @@ impl Engine {
 
     pub(super) fn routine_oid(&self,c:&mut Cursor,kind:&str) -> Result<u32,SqlError> {
         let raw=c.object()?;
-        let args=if c.word(0)=="(" { Some(functions_user::inputs(&c.arguments()?)) } else { None };
+        let args=if c.word(0)=="(" {
+            let mut args=c.arguments()?;
+            self.resolve_arguments(&mut args,false)?;
+            Some(functions_user::inputs(&args))
+        } else { None };
         let ids=self.candidates(&raw)?;
         let mut found=ids.into_iter().filter(|id|self.objects.functions.get(id).map_or(false,|f|
             (kind=="routine" || f.procedure==(kind=="procedure")) &&
@@ -328,6 +334,9 @@ impl Engine {
                 "tables"=>"table","schemas"=>"schema","functions"|"routines"=>"function","procedures"=>"procedure",
                 "sequences"=>"sequence","types"=>"type",_=>return Err(c.bad()),
             }.to_string()
+        } else if c.eat("large") {
+            c.need("object")?;
+            "large object".to_string()
         } else if matches!(c.word(0),"table"|"function"|"procedure"|"routine"|"schema"|"database"|"sequence"|"type"|"domain") {
             c.id()?
         } else { "table".to_string() };
@@ -353,6 +362,7 @@ impl Engine {
         } else {
             loop {
                 let id=match kind {
+                    "large object"=>c.large_object_id()?,
                     "database"=>{
                         let n=c.id()?;
                         self.database_id(&n)?
@@ -362,6 +372,7 @@ impl Engine {
                     "type"=>self.named_oid(&qualified(c)?)?,
                     "sequence"=>{
                         let n=qualified(c)?;
+                        self.known_schema(&n)?;
                         let schema=self.resolve_schema(&n);
                         if schema!=0 { self.require(schema,"schema",self.space_name(schema),"usage")?; }
                         self.objects.sequences.get(&namespace::key(schema,&n.name)).ok_or_else(||
@@ -381,6 +392,7 @@ impl Engine {
         let who=self.granted_by(c)?;
         let cascade=c.eat("cascade");
         if !cascade { c.eat("restrict"); }
+        let mut notices=Vec::new();
         for id in ids {
             let mut a=if let Some((owner,schema))=defaults {
                 self.sec().acls.get(&id).cloned().unwrap_or_else(||{
@@ -389,7 +401,7 @@ impl Engine {
                     if schema!=0 { a.items.clear(); }
                     a
                 })
-            } else { self.acl(id,kind) };
+            } else if kind=="large object" { self.large_acl(id)? } else { self.acl(id,kind) };
             if a.owner==0 { return Err(denied("assign an owner before granting privileges".to_string())); }
             let by=if self.sec().has(who,a.owner,"usage") { a.owner } else { who };
             for (p,cols) in &requested {
@@ -404,7 +416,14 @@ impl Engine {
                     for &right in available {
                         if p!="all" && p!=right { continue; }
                         if by!=a.owner && !a.permits(self.sec(),by,right,col,true) {
-                            let name=if kind=="database" { self.sec().databases.get(&id).map(|d|d.name.clone()).unwrap_or_default() } else { self.object_name(id) };
+                            // A grantor who holds some privilege, but no
+                            // option to pass it on, is only warned.
+                            if kind=="large object" && rights(kind).iter().any(|&r|a.permits(self.sec(),by,r,col,false)) {
+                                let (code,done)=if revoke { ("01006","could be revoked") } else { ("01007","were granted") };
+                                notices.push(SqlError::new(code,format!("no privileges {} for \"large object {}\"",done,id)));
+                                continue;
+                            }
+                            let name=if kind=="large object" { format!("large object {}",id) } else if kind=="database" { self.sec().databases.get(&id).map(|d|d.name.clone()).unwrap_or_default() } else { self.object_name(id) };
                             return Err(denied(format!("permission denied for {} {}",kind,name)));
                         }
                         for n in &recipients {
@@ -426,9 +445,12 @@ impl Engine {
             }
             if revoke { a.prune(self.sec(),cascade)?; }
             if a.defaults && a.schema!=0 && a.items.is_empty() { self.remove_acl(id)?; }
+            else if kind=="large object" { self.put_large_acl(&a)?; }
             else { self.put_acl(a)?; }
         }
-        Ok(QueryResult::command(if defaults.is_some() {"ALTER DEFAULT PRIVILEGES"} else if revoke {"REVOKE"} else {"GRANT"}.to_string()))
+        let mut result=QueryResult::command(if defaults.is_some() {"ALTER DEFAULT PRIVILEGES"} else if revoke {"REVOKE"} else {"GRANT"}.to_string());
+        for notice in notices { result=result.with_notice("WARNING",notice); }
+        Ok(result)
     }
 }
 
@@ -438,9 +460,9 @@ impl Engine {
         if let Some(n)=self.spaces.get(&id) { return n.name.clone(); }
         if let Some(t)=self.objects.types.get(&id) { return t.name.clone(); }
         if let Some(f)=self.objects.functions.get(&id) {
-            let args:Vec<_>=f.args.iter().filter(|a|a.mode!="out").map(|a|a.ty.name()).collect();
-            return format!("{}({})",self.reg_name(24,id),args.join(","));
+            return self.signature(&self.reg_name(24,id),&f.args);
         }
+        if let Some(s)=self.objects.extended.values().find(|s|s.oid==id) { return self.statistics_label(s); }
         self.reg_name(2205,id)
     }
 
@@ -457,6 +479,9 @@ impl Engine {
         }
         for &id in self.objects.types.keys() {
             if self.owner_id(id)==owner { v.push((id,"type".to_string())); }
+        }
+        for s in self.objects.extended.values() {
+            if s.owner==owner { v.push((s.oid,"statistics object".to_string())); }
         }
         for (&id,_) in &self.spaces {
             if !matches!(id,11|99|13317) && self.owner_id(id)==owner { v.push((id,"schema".to_string())); }
@@ -485,6 +510,7 @@ impl Engine {
         for (&id,p) in &self.sec().policies {
             if p.roles.contains(&owner) { v.push((id,format!("target of policy {} on table {}",p.name,self.object_name(p.table)))); }
         }
+        v.extend(self.large_dependencies(owner));
         v.sort_by(|a,b|a.0.cmp(&b.0));
         v.into_iter().map(|(_,label)|label).collect()
     }
@@ -514,14 +540,16 @@ impl Engine {
         if !self.superuser() && schema!=0 && !self.allowed(new,schema,"schema","create","",false) {
             return Err(denied(format!("permission denied for schema {}",self.space_name(schema))));
         }
-        if kind=="sequence" && self.objects.sequences.values().any(|s|s.id==id && s.owner.is_some()) {
-            return Err(SqlError::new("0A000","cannot change owner of linked sequence".to_string()));
+        if let Some((table,_)) = self.objects.sequences.values().find(|s|kind=="sequence" && s.id==id).and_then(|s|s.owner.as_ref()) {
+            let table = self.tables.get(table).map(|t| t.name.clone()).unwrap_or_default();
+            return Err(SqlError::new("0A000",format!("cannot change owner of sequence \"{}\"",name))
+                .with_detail(format!("Sequence \"{}\" is linked to table \"{}\".",name,table)));
         }
         self.transfer(id,kind,new)
     }
 
     fn transfer(&mut self,id:u32,kind:&str,new:u32) -> Result<(),SqlError> {
-        if let Some(t)=self.tables.values().find(|t|t.oid==id) {
+        if let Some(t)=self.tables.of(id) {
             for seq in self.owned_sequences(&t.key(),None) {
                 self.transfer_acl(seq.id,"sequence",new)?;
             }
@@ -560,12 +588,15 @@ impl Engine {
         let new=if drop { 0 } else { c.need("to")?; self.role_id(&c.id()?)? };
         let cascade=c.eat("cascade");
         if !cascade { c.eat("restrict"); }
+        let mut result=QueryResult::command(if drop {"DROP OWNED"} else {"REASSIGN OWNED"}.to_string());
         for name in roles {
             let old=self.role_id(&name)?;
             if !self.sec().has(self.uid(),old,"usage") || new!=0 && !self.sec().has(self.uid(),new,"usage") {
                 return Err(denied("permission denied to reassign objects".to_string()));
             }
             let mut owned=self.owned_objects(old);
+            if drop { self.drop_owned_dependents(&owned,cascade,&mut result)?; }
+            self.large_owned(old,new)?;
             // Drop views before their inputs, including chains whose OID
             // order changed after CREATE OR REPLACE.
             while !owned.is_empty() {
@@ -576,7 +607,7 @@ impl Engine {
                 if !drop { self.transfer(id,&kind,new)?; continue; }
                 if kind=="schema" { self.drop_schema(&[self.space_name(id).to_string()],false,cascade)?; }
                 else if kind=="table" {
-                    let Some(t)=self.tables.values().find(|t|t.oid==id) else { continue; };
+                    let Some(t)=self.tables.of(id) else { continue; };
                     let kind=t.kind();
                     let n=QualifiedName { name:t.name.clone(),schema:Some(self.space_name(t.schema).to_string()),position:0 };
                     self.drop_relations(&DropTable { names:vec![n],if_exists:false,cascade },kind)?;
@@ -599,11 +630,30 @@ impl Engine {
             for (id,mut p) in self.sec().policies.clone() {
                 if !p.roles.contains(&old) { continue; }
                 p.roles.retain(|&r|r!=old);
-                if p.roles.is_empty() { self.objects.security.policies.remove(&id); self.forget_security(id)?; }
+                if p.roles.is_empty() { self.remove_policy(id)?; }
                 else { self.put_policy(id,p)?; }
             }
         }
-        Ok(QueryResult::command(if drop {"DROP OWNED"} else {"REASSIGN OWNED"}.to_string()))
+        Ok(result)
+    }
+
+    /// Report what outside `owned` depends on the sequences being dropped,
+    /// and remove every dependent: inside `owned` the order doesn't matter.
+    fn drop_owned_dependents(&mut self,owned:&[(u32,String)],cascade:bool,result:&mut QueryResult) -> Result<(),SqlError> {
+        let mut gone=sequence::Gone::default();
+        gone.objects.extend(owned.iter().map(|(id,_)|*id));
+        let seqs:Vec<u32>=self.objects.sequences.values().filter(|s|gone.objects.contains(&s.id) ||
+            s.owner.as_ref().and_then(|(table,_)|self.tables.get(table)).map_or(false,|t|gone.objects.contains(&t.oid)))
+            .map(|s|s.id).collect();
+        let root=match owned {
+            [(id,kind)] if kind=="sequence" => Some(format!("sequence {}",self.reg_name(2205,*id))),
+            _ => None,
+        };
+        let mut found=views::Cascade::default();
+        for f in self.dependents_of(&seqs,&gone)? { found.add(f.label,&f.on); }
+        found.finish(cascade,root.as_deref(),result)?;
+        let dependents=self.dependents_of(&seqs,&sequence::Gone::default())?;
+        self.remove_dependents(dependents)
     }
 }
 

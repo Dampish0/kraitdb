@@ -1,0 +1,362 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop schema if exists w19orm_seq cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+drop schema if exists w19orm_seq2 cascade;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+drop role if exists w19orm_seqrole;
+--
+(setup: output not checked)
+
+=== #4 (line 8)
+create schema w19orm_seq;
+--
+tag: CREATE SCHEMA
+
+=== #5 (line 9)
+create schema w19orm_seq2;
+--
+tag: CREATE SCHEMA
+
+=== #6 (line 10)
+create role w19orm_seqrole;
+--
+tag: CREATE ROLE
+
+=== #7 (line 11)
+set search_path = w19orm_seq;
+--
+tag: SET
+
+=== #8 (line 12)
+create table sq(id serial primary key, x int);
+--
+tag: CREATE TABLE
+
+=== #9 (line 13)
+create sequence s1;
+--
+tag: CREATE SEQUENCE
+
+=== #10 (line 14)
+create sequence a;
+--
+tag: CREATE SEQUENCE
+
+=== #11 (line 15)
+create sequence c;
+--
+tag: CREATE SEQUENCE
+
+=== #12 (line 16)
+alter table s1 rename to s2;
+--
+tag: ALTER TABLE
+
+=== #13 (line 17)
+alter table sq_id_seq rename to sq_new;
+--
+tag: ALTER TABLE
+
+=== #14 (line 18)
+select pg_get_serial_sequence('sq', 'id'), nextval('sq_new');
+--
+columns: pg_get_serial_sequence (text 25) | nextval (int8 20)
+row: w19orm_seq.sq_new | 1
+tag: SELECT 1
+
+=== #15 (line 19)
+select pg_get_expr(adbin, adrelid) from pg_attrdef where adrelid = 'sq'::regclass;
+--
+columns: pg_get_expr (text 25)
+row: nextval('sq_new'::regclass)
+tag: SELECT 1
+
+=== #16 (line 20)
+insert into sq(x) values (1) returning id;
+--
+columns: id (int4 23)
+row: 2
+tag: INSERT 0 1
+
+=== #17 (line 21)
+alter table s2 rename to sq;
+--
+ERROR 42P07 relation "sq" already exists
+
+=== #18 (line 22)
+alter table s2 rename to s2;
+--
+ERROR 42P07 relation "s2" already exists
+
+=== #19 (line 23)
+alter table s2 owner to w19orm_seqrole;
+--
+tag: ALTER TABLE
+
+=== #20 (line 24)
+alter table s2 owner to current_user;
+--
+tag: ALTER TABLE
+
+=== #21 (line 25)
+alter table s2 set schema w19orm_seq2;
+--
+tag: ALTER TABLE
+
+=== #22 (line 26)
+alter table w19orm_seq2.s2 set schema w19orm_seq;
+--
+tag: ALTER TABLE
+
+=== #23 (line 27)
+alter table sq_new set schema w19orm_seq2;
+--
+ERROR 0A000 cannot move an owned sequence into another schema
+
+=== #24 (line 28)
+alter table sq_new owner to w19orm_seqrole;
+--
+ERROR 0A000 cannot change owner of sequence "sq_new"
+
+=== #25 (line 29)
+alter table if exists nope rename to x;
+--
+notice: NOTICE 00000 relation "nope" does not exist, skipping
+tag: ALTER TABLE
+
+=== #26 (line 30)
+alter table s2 set logged;
+--
+tag: ALTER TABLE
+
+=== #27 (line 31)
+alter table s2 rename column last_value to v;
+--
+ERROR 42809 cannot rename columns of relation "s2"
+
+=== #28 (line 32)
+alter table s2 add column a int;
+--
+ERROR 42809 ALTER action ADD COLUMN cannot be performed on relation "s2"
+
+=== #29 (line 33)
+alter table s2 drop column last_value;
+--
+ERROR 42809 ALTER action DROP COLUMN cannot be performed on relation "s2"
+
+=== #30 (line 34)
+alter table s2 set (fillfactor = 50);
+--
+ERROR 42809 ALTER action SET cannot be performed on relation "s2"
+
+=== #31 (line 35)
+alter table s2 alter column last_value set default 1;
+--
+ERROR 42809 ALTER action ALTER COLUMN ... SET DEFAULT cannot be performed on relation "s2"
+
+=== #32 (line 36)
+alter table s2 alter column last_value type int;
+--
+ERROR 42809 ALTER action ALTER COLUMN ... SET DATA TYPE cannot be performed on relation "s2"
+
+=== #33 (line 37)
+alter table s2 cluster on x;
+--
+ERROR 42809 ALTER action CLUSTER ON cannot be performed on relation "s2"
+
+=== #34 (line 38)
+alter table s2 replica identity full;
+--
+ERROR 42809 ALTER action REPLICA IDENTITY cannot be performed on relation "s2"
+
+=== #35 (line 39)
+alter table s2 add constraint c check (true);
+--
+ERROR 42809 ALTER action ADD CONSTRAINT cannot be performed on relation "s2"
+
+=== #36 (line 40)
+alter table only s2 rename to s3;
+--
+tag: ALTER TABLE
+
+=== #37 (line 41)
+alter sequence a rename to b;
+--
+tag: ALTER SEQUENCE
+
+=== #38 (line 42)
+alter sequence a rename to z;
+--
+ERROR 42P01 relation "a" does not exist
+
+=== #39 (line 43)
+alter sequence if exists a rename to z;
+--
+notice: NOTICE 00000 relation "a" does not exist, skipping
+tag: ALTER SEQUENCE
+
+=== #40 (line 44)
+alter sequence b rename to c;
+--
+ERROR 42P07 relation "c" already exists
+
+=== #41 (line 45)
+alter sequence b rename to sq;
+--
+ERROR 42P07 relation "sq" already exists
+
+=== #42 (line 46)
+alter sequence b rename to b;
+--
+ERROR 42P07 relation "b" already exists
+
+=== #43 (line 47)
+alter sequence sq rename to zz;
+--
+ERROR 42809 "sq" is not a sequence
+
+=== #44 (line 48)
+alter sequence if exists sq set schema w19orm_seq2;
+--
+ERROR 42809 "sq" is not a sequence
+
+=== #45 (line 49)
+alter sequence sq owner to current_user;
+--
+ERROR 42809 "sq" is not a sequence
+
+=== #46 (line 50)
+alter sequence b set schema w19orm_seq2;
+--
+tag: ALTER SEQUENCE
+
+=== #47 (line 51)
+alter sequence w19orm_seq2.b set schema nope;
+--
+ERROR 3F000 schema "nope" does not exist
+
+=== #48 (line 52)
+alter sequence nope set schema w19orm_seq2;
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #49 (line 53)
+alter sequence if exists nope set schema w19orm_seq2;
+--
+notice: NOTICE 00000 relation "nope" does not exist, skipping
+tag: ALTER SEQUENCE
+
+=== #50 (line 54)
+alter sequence nope owner to current_user;
+--
+ERROR 42P01 relation "nope" does not exist
+
+=== #51 (line 55)
+alter sequence if exists nope owner to current_user;
+--
+notice: NOTICE 00000 relation "nope" does not exist, skipping
+tag: ALTER SEQUENCE
+
+=== #52 (line 56)
+alter sequence c owner to no_such_role;
+--
+ERROR 42704 role "no_such_role" does not exist
+
+=== #53 (line 57)
+alter sequence c owner to w19orm_seqrole;
+--
+tag: ALTER SEQUENCE
+
+=== #54 (line 58)
+alter sequence sq_new set schema w19orm_seq2;
+--
+ERROR 0A000 cannot move an owned sequence into another schema
+
+=== #55 (line 59)
+alter sequence sq_new owner to w19orm_seqrole;
+--
+ERROR 0A000 cannot change owner of sequence "sq_new"
+
+=== #56 (line 60)
+alter sequence sq_new rename to sq_seq;
+--
+tag: ALTER SEQUENCE
+
+=== #57 (line 61)
+alter sequence if exists sq_seq rename to sq_id_seq;
+--
+tag: ALTER SEQUENCE
+
+=== #58 (line 62)
+create sequence w19orm_seq2.c;
+--
+tag: CREATE SEQUENCE
+
+=== #59 (line 63)
+alter sequence c set schema w19orm_seq2;
+--
+ERROR 42P07 relation "c" already exists in schema "w19orm_seq2"
+
+=== #60 (line 64)
+alter sequence c set schema w19orm_seq;
+--
+tag: ALTER SEQUENCE
+
+=== #61 (line 65)
+alter sequence c set logged;
+--
+tag: ALTER SEQUENCE
+
+=== #62 (line 66)
+select nextval('sq_id_seq'), nextval('s3'), nextval('w19orm_seq2.b');
+--
+columns: nextval (int8 20) | nextval (int8 20) | nextval (int8 20)
+row: 3 | 1 | 1
+tag: SELECT 1
+
+=== #63 (line 67)
+insert into sq(x) values (2) returning id;
+--
+columns: id (int4 23)
+row: 4
+tag: INSERT 0 1
+
+=== #64 (line 68)
+select c.relname, n.nspname, pg_get_userbyid(c.relowner) = 'w19orm_seqrole' from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname like 'w19orm\_seq%' and c.relkind = 'S' order by 2, 1;
+--
+columns: relname (name 19) | nspname (name 19) | ?column? (bool 16)
+row: c | w19orm_seq | t
+row: s3 | w19orm_seq | f
+row: sq_id_seq | w19orm_seq | f
+row: b | w19orm_seq2 | f
+row: c | w19orm_seq2 | f
+tag: SELECT 5
+
+=== #65 (line 69)
+drop schema w19orm_seq cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA
+
+=== #66 (line 70)
+drop schema w19orm_seq2 cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA
+
+=== #67 (line 71)
+drop role w19orm_seqrole;
+--
+tag: DROP ROLE

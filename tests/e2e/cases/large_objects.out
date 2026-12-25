@@ -1,0 +1,1571 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP TABLE IF EXISTS lobs_rows;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+-- setup
+SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid BETWEEN 900000 AND 900099;
+--
+(setup: output not checked)
+
+=== #3 (line 7)
+-- setup
+DROP ROLE IF EXISTS lobs_a;
+--
+(setup: output not checked)
+
+=== #4 (line 9)
+-- setup
+DROP ROLE IF EXISTS lobs_b;
+--
+(setup: output not checked)
+
+=== #5 (line 12)
+SELECT lo_create(900001);
+--
+columns: lo_create (oid 26)
+row: 900001
+tag: SELECT 1
+
+=== #6 (line 13)
+SELECT lo_create(900001);
+--
+ERROR 23505 duplicate key value violates unique constraint "pg_largeobject_metadata_oid_index" [DETAIL: Key (oid)=(900001) already exists.]
+
+=== #7 (line 14)
+SELECT lo_from_bytea(900002, 'hello world');
+--
+columns: lo_from_bytea (oid 26)
+row: 900002
+tag: SELECT 1
+
+=== #8 (line 15)
+SELECT lo_from_bytea(900002, 'again');
+--
+ERROR 23505 duplicate key value violates unique constraint "pg_largeobject_metadata_oid_index" [DETAIL: Key (oid)=(900002) already exists.]
+
+=== #9 (line 16)
+SELECT lo_get(900002);
+--
+columns: lo_get (bytea 17)
+row: "\\x68656c6c6f20776f726c64"
+tag: SELECT 1
+
+=== #10 (line 17)
+SELECT lo_get(900002, 6, 3);
+--
+columns: lo_get (bytea 17)
+row: "\\x776f72"
+tag: SELECT 1
+
+=== #11 (line 18)
+SELECT lo_get(900002, 6, 100);
+--
+columns: lo_get (bytea 17)
+row: "\\x776f726c64"
+tag: SELECT 1
+
+=== #12 (line 19)
+SELECT lo_get(900002, 100, 3);
+--
+columns: lo_get (bytea 17)
+row: "\\x"
+tag: SELECT 1
+
+=== #13 (line 20)
+SELECT lo_get(900002, 0, -1);
+--
+ERROR 22023 requested length cannot be negative
+
+=== #14 (line 21)
+SELECT lo_get(900002, -1, 1);
+--
+ERROR 22023 invalid large object seek target: -1
+
+=== #15 (line 22)
+SELECT lo_get(900099);
+--
+ERROR 42704 large object 900099 does not exist
+
+=== #16 (line 23)
+SELECT lo_get(900099, 0, -1);
+--
+ERROR 22023 requested length cannot be negative
+
+=== #17 (line 24)
+SELECT lo_put(900002, 6, 'THERE');
+--
+columns: lo_put (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #18 (line 25)
+SELECT lo_get(900002);
+--
+columns: lo_get (bytea 17)
+row: "\\x68656c6c6f205448455245"
+tag: SELECT 1
+
+=== #19 (line 26)
+SELECT lo_put(900002, 14, 'x');
+--
+columns: lo_put (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #20 (line 27)
+SELECT lo_get(900002);
+--
+columns: lo_get (bytea 17)
+row: "\\x68656c6c6f20544845524500000078"
+tag: SELECT 1
+
+=== #21 (line 28)
+SELECT lo_put(900002, -1, 'x');
+--
+ERROR 22023 invalid large object seek target: -1
+
+=== #22 (line 29)
+SELECT lo_put(900099, 0, 'x');
+--
+ERROR 42704 large object 900099 does not exist
+
+=== #23 (line 30)
+SELECT lo_creat(-1) > 0 AS made;
+--
+columns: made (bool 16)
+row: t
+tag: SELECT 1
+
+=== #24 (line 31)
+SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid NOT IN (900001, 900002);
+--
+columns: lo_unlink (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #25 (line 32)
+SELECT lo_get(NULL::oid), lo_create(NULL);
+--
+columns: lo_get (bytea 17) | lo_create (oid 26)
+row: NULL | NULL
+tag: SELECT 1
+
+=== #26 (line 35)
+SELECT lo_put(900001, 4096, 'abc');
+--
+columns: lo_put (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #27 (line 36)
+SELECT loid, pageno, length(data) FROM pg_largeobject WHERE loid = 900001 ORDER BY pageno;
+--
+columns: loid (oid 26) | pageno (int4 23) | length (int4 23)
+row: 900001 | 2 | 3
+tag: SELECT 1
+
+=== #28 (line 37)
+SELECT length(lo_get(900001)), lo_get(900001, 2040, 12), lo_get(900001, 4090, 20);
+--
+columns: length (int4 23) | lo_get (bytea 17) | lo_get (bytea 17)
+row: 4099 | "\\x000000000000000000000000" | "\\x000000000000616263"
+tag: SELECT 1
+
+=== #29 (line 38)
+SELECT lo_put(900001, 2040, decode(repeat('ab', 16), 'hex'));
+--
+columns: lo_put (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #30 (line 39)
+SELECT pageno, length(data) FROM pg_largeobject WHERE loid = 900001 ORDER BY pageno;
+--
+columns: pageno (int4 23) | length (int4 23)
+row: 0 | 2048
+row: 1 | 8
+row: 2 | 3
+tag: SELECT 3
+
+=== #31 (line 40)
+SELECT lo_get(900001, 2036, 24);
+--
+columns: lo_get (bytea 17)
+row: "\\x00000000abababababababababababababababab00000000"
+tag: SELECT 1
+
+=== #32 (line 43)
+SELECT lo_open(900002, 262144);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+
+=== #33 (line 44)
+SELECT loread(0, 10);
+--
+ERROR 42704 invalid large-object descriptor: 0
+
+=== #34 (line 45)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #35 (line 46)
+SELECT lo_open(900002, 393216);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #36 (line 47)
+SELECT loread(0, 5);
+--
+columns: loread (bytea 17)
+row: "\\x68656c6c6f"
+tag: SELECT 1
+transaction status: T
+
+=== #37 (line 48)
+SELECT lo_tell(0);
+--
+columns: lo_tell (int4 23)
+row: 5
+tag: SELECT 1
+transaction status: T
+
+=== #38 (line 49)
+SELECT lowrite(0, ',,,');
+--
+columns: lowrite (int4 23)
+row: 3
+tag: SELECT 1
+transaction status: T
+
+=== #39 (line 50)
+SELECT lo_tell64(0);
+--
+columns: lo_tell64 (int8 20)
+row: 8
+tag: SELECT 1
+transaction status: T
+
+=== #40 (line 51)
+SELECT lo_lseek(0, 0, 0);
+--
+columns: lo_lseek (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #41 (line 52)
+SELECT loread(0, 100);
+--
+columns: loread (bytea 17)
+row: "\\x68656c6c6f2c2c2c45524500000078"
+tag: SELECT 1
+transaction status: T
+
+=== #42 (line 53)
+SELECT lo_lseek(0, -5, 2);
+--
+columns: lo_lseek (int4 23)
+row: 10
+tag: SELECT 1
+transaction status: T
+
+=== #43 (line 54)
+SELECT loread(0, -1);
+--
+columns: loread (bytea 17)
+row: "\\x"
+tag: SELECT 1
+transaction status: T
+
+=== #44 (line 55)
+SELECT loread(0, 2);
+--
+columns: loread (bytea 17)
+row: "\\x4500"
+tag: SELECT 1
+transaction status: T
+
+=== #45 (line 56)
+SELECT lo_lseek64(0, 1, 1);
+--
+columns: lo_lseek64 (int8 20)
+row: 13
+tag: SELECT 1
+transaction status: T
+
+=== #46 (line 57)
+SELECT lo_open(900002, 262144);
+--
+columns: lo_open (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #47 (line 58)
+SELECT lo_close(0);
+--
+columns: lo_close (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #48 (line 59)
+SELECT lo_open(900001, 262144);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #49 (line 60)
+SELECT lo_close(0);
+--
+columns: lo_close (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #50 (line 61)
+SELECT lo_close(1);
+--
+columns: lo_close (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #51 (line 62)
+COMMIT;
+--
+tag: COMMIT
+
+=== #52 (line 63)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #53 (line 64)
+SELECT loread(0, 1);
+--
+ERROR 42704 invalid large-object descriptor: 0
+transaction status: E
+
+=== #54 (line 65)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #55 (line 66)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #56 (line 67)
+SELECT lo_close(7);
+--
+ERROR 42704 invalid large-object descriptor: 7
+transaction status: E
+
+=== #57 (line 68)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #58 (line 69)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #59 (line 70)
+SELECT lo_open(900002, 0);
+--
+ERROR 22023 invalid flags for opening a large object: 0
+transaction status: E
+
+=== #60 (line 71)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #61 (line 72)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #62 (line 73)
+SELECT lo_open(900099, 0);
+--
+ERROR 22023 invalid flags for opening a large object: 0
+transaction status: E
+
+=== #63 (line 74)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #64 (line 75)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #65 (line 76)
+SELECT lo_open(900099, 262144);
+--
+ERROR 42704 large object 900099 does not exist
+transaction status: E
+
+=== #66 (line 77)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #67 (line 78)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #68 (line 79)
+SELECT lo_open(900002, 262144);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #69 (line 80)
+SELECT lowrite(0, 'x');
+--
+ERROR 55000 large object descriptor 0 was not opened for writing
+transaction status: E
+
+=== #70 (line 81)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #71 (line 82)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #72 (line 83)
+SELECT lo_open(900002, 262144);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #73 (line 84)
+SELECT lo_truncate(0, 1);
+--
+ERROR 55000 large object descriptor 0 was not opened for writing
+transaction status: E
+
+=== #74 (line 85)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #75 (line 86)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #76 (line 87)
+SELECT lo_open(900002, 131072);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #77 (line 88)
+SELECT lo_lseek(0, 0, 7);
+--
+ERROR 22023 invalid whence setting: 7
+transaction status: E
+
+=== #78 (line 89)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #79 (line 90)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #80 (line 91)
+SELECT lo_open(900002, 131072);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #81 (line 92)
+SELECT lo_lseek(0, -1, 0);
+--
+ERROR 22023 invalid large object seek target: -1
+transaction status: E
+
+=== #82 (line 93)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #83 (line 94)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #84 (line 95)
+SELECT lo_open(900002, 131072);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #85 (line 96)
+SELECT lo_truncate(0, -1);
+--
+ERROR 22023 invalid large object truncation target: -1
+transaction status: E
+
+=== #86 (line 97)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #87 (line 98)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #88 (line 99)
+SELECT lo_open(900002, 393216);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #89 (line 100)
+SELECT lo_lseek64(0, 4398046509056, 0);
+--
+columns: lo_lseek64 (int8 20)
+row: 4398046509056
+tag: SELECT 1
+transaction status: T
+
+=== #90 (line 101)
+SELECT lo_tell64(0);
+--
+columns: lo_tell64 (int8 20)
+row: 4398046509056
+tag: SELECT 1
+transaction status: T
+
+=== #91 (line 102)
+SELECT lo_tell(0);
+--
+ERROR 22003 lo_tell result out of range for large-object descriptor 0
+transaction status: E
+
+=== #92 (line 103)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #93 (line 104)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #94 (line 105)
+SELECT lo_open(900002, 393216);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #95 (line 106)
+SELECT lo_lseek64(0, 4398046511104, 0);
+--
+ERROR 22023 invalid large object seek target: 4398046511104
+transaction status: E
+
+=== #96 (line 107)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #97 (line 108)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #98 (line 109)
+SELECT lo_open(900002, 393216);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #99 (line 110)
+SELECT lo_lseek(0, 2147483647, 0);
+--
+columns: lo_lseek (int4 23)
+row: 2147483647
+tag: SELECT 1
+transaction status: T
+
+=== #100 (line 111)
+SELECT lo_lseek(0, 1, 1);
+--
+ERROR 22003 lo_lseek result out of range for large-object descriptor 0
+transaction status: E
+
+=== #101 (line 112)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #102 (line 115)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #103 (line 116)
+SELECT lo_open(900001, 393216);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #104 (line 117)
+SELECT lo_truncate(0, 2050);
+--
+columns: lo_truncate (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #105 (line 118)
+SELECT pageno, length(data) FROM pg_largeobject WHERE loid = 900001 ORDER BY pageno;
+--
+columns: pageno (int4 23) | length (int4 23)
+row: 0 | 2048
+row: 1 | 2
+tag: SELECT 2
+transaction status: T
+
+=== #106 (line 119)
+SELECT lo_truncate64(0, 6144);
+--
+columns: lo_truncate64 (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #107 (line 120)
+SELECT pageno, length(data) FROM pg_largeobject WHERE loid = 900001 ORDER BY pageno;
+--
+columns: pageno (int4 23) | length (int4 23)
+row: 0 | 2048
+row: 1 | 2
+row: 3 | 0
+tag: SELECT 3
+transaction status: T
+
+=== #108 (line 121)
+SELECT lo_truncate(0, 0);
+--
+columns: lo_truncate (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #109 (line 122)
+SELECT pageno, length(data) FROM pg_largeobject WHERE loid = 900001 ORDER BY pageno;
+--
+columns: pageno (int4 23) | length (int4 23)
+row: 0 | 0
+tag: SELECT 1
+transaction status: T
+
+=== #110 (line 123)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #111 (line 124)
+SELECT length(lo_get(900001));
+--
+columns: length (int4 23)
+row: 4099
+tag: SELECT 1
+
+=== #112 (line 127)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #113 (line 128)
+SELECT lo_put(900002, 0, 'ORIGINAL!!');
+--
+columns: lo_put (? 2278)
+row: ""
+tag: SELECT 1
+transaction status: T
+
+=== #114 (line 129)
+SELECT lo_open(900002, 262144);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #115 (line 130)
+SELECT lo_open(900002, 393216);
+--
+columns: lo_open (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #116 (line 131)
+SELECT lowrite(1, 'changed');
+--
+columns: lowrite (int4 23)
+row: 7
+tag: SELECT 1
+transaction status: T
+
+=== #117 (line 132)
+SELECT loread(0, 7);
+--
+columns: loread (bytea 17)
+row: "\\x4f524947494e41"
+tag: SELECT 1
+transaction status: T
+
+=== #118 (line 133)
+SELECT lo_lseek(0, 0, 0);
+--
+columns: lo_lseek (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #119 (line 134)
+SELECT lo_lseek(1, 0, 0);
+--
+columns: lo_lseek (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #120 (line 135)
+SELECT loread(1, 7);
+--
+columns: loread (bytea 17)
+row: "\\x6368616e676564"
+tag: SELECT 1
+transaction status: T
+
+=== #121 (line 136)
+SELECT lo_truncate(1, 2);
+--
+columns: lo_truncate (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #122 (line 137)
+SELECT loread(0, 20);
+--
+columns: loread (bytea 17)
+row: "\\x4f524947494e414c21214500000078"
+tag: SELECT 1
+transaction status: T
+
+=== #123 (line 138)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #124 (line 141)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #125 (line 142)
+SELECT lo_open(900002, 393216);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #126 (line 143)
+SELECT lowrite(0, 'AB');
+--
+columns: lowrite (int4 23)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #127 (line 144)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #128 (line 145)
+SELECT lo_open(900001, 262144);
+--
+columns: lo_open (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #129 (line 146)
+SELECT lowrite(0, 'CD');
+--
+columns: lowrite (int4 23)
+row: 2
+tag: SELECT 1
+transaction status: T
+
+=== #130 (line 147)
+SELECT lo_create(900003);
+--
+columns: lo_create (oid 26)
+row: 900003
+tag: SELECT 1
+transaction status: T
+
+=== #131 (line 148)
+SELECT lo_unlink(900001);
+--
+columns: lo_unlink (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #132 (line 149)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #133 (line 150)
+SELECT lo_tell(0);
+--
+columns: lo_tell (int4 23)
+row: 4
+tag: SELECT 1
+transaction status: T
+
+=== #134 (line 151)
+SELECT lo_get(900002, 0, 4);
+--
+columns: lo_get (bytea 17)
+row: "\\x41426c6c"
+tag: SELECT 1
+transaction status: T
+
+=== #135 (line 152)
+SELECT count(*) FROM pg_largeobject_metadata WHERE oid IN (900001, 900003);
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #136 (line 153)
+SELECT lo_close(1);
+--
+ERROR 42704 invalid large-object descriptor: 1
+transaction status: E
+
+=== #137 (line 154)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #138 (line 155)
+SELECT lo_get(900002, 0, 5);
+--
+columns: lo_get (bytea 17)
+row: "\\x68656c6c6f"
+tag: SELECT 1
+
+=== #139 (line 156)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #140 (line 157)
+SELECT lo_open(900001, 262144);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #141 (line 158)
+SELECT lo_unlink(900001);
+--
+columns: lo_unlink (int4 23)
+row: 1
+tag: SELECT 1
+transaction status: T
+
+=== #142 (line 159)
+SELECT loread(0, 1);
+--
+ERROR 42704 invalid large-object descriptor: 0
+transaction status: E
+
+=== #143 (line 160)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #144 (line 163)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #145 (line 164)
+SELECT lo_get(900002, 0, 2);
+--
+columns: lo_get (bytea 17)
+row: "\\x6865"
+tag: SELECT 1
+transaction status: T
+
+=== #146 (line 165)
+SELECT lo_open(900002, 262144);
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #147 (line 166)
+SELECT loread(0, 3);
+--
+columns: loread (bytea 17)
+row: "\\x68656c"
+tag: SELECT 1
+transaction status: T
+
+=== #148 (line 167)
+SELECT lo_lseek(0, 0, 2);
+--
+columns: lo_lseek (int4 23)
+row: 15
+tag: SELECT 1
+transaction status: T
+
+=== #149 (line 168)
+SELECT lo_close(0);
+--
+columns: lo_close (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #150 (line 169)
+COMMIT;
+--
+tag: COMMIT
+
+=== #151 (line 170)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #152 (line 171)
+SELECT lo_create(900004);
+--
+ERROR 25006 cannot execute lo_create() in a read-only transaction
+transaction status: E
+
+=== #153 (line 172)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #154 (line 173)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #155 (line 174)
+SELECT lo_open(900002, 131072);
+--
+ERROR 25006 cannot execute lo_open(INV_WRITE) in a read-only transaction
+transaction status: E
+
+=== #156 (line 175)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #157 (line 176)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #158 (line 177)
+SELECT lo_put(900002, 0, 'x');
+--
+ERROR 25006 cannot execute lo_put() in a read-only transaction
+transaction status: E
+
+=== #159 (line 178)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #160 (line 179)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #161 (line 180)
+SELECT lo_unlink(900002);
+--
+ERROR 25006 cannot execute lo_unlink() in a read-only transaction
+transaction status: E
+
+=== #162 (line 181)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #163 (line 182)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #164 (line 183)
+SELECT lo_from_bytea(0, 'x');
+--
+ERROR 25006 cannot execute lo_from_bytea() in a read-only transaction
+transaction status: E
+
+=== #165 (line 184)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #166 (line 185)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #167 (line 186)
+SELECT lowrite(0, 'x');
+--
+ERROR 25006 cannot execute lowrite() in a read-only transaction
+transaction status: E
+
+=== #168 (line 187)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #169 (line 188)
+BEGIN READ ONLY;
+--
+tag: BEGIN
+transaction status: T
+
+=== #170 (line 189)
+SELECT lo_truncate(0, 1);
+--
+ERROR 25006 cannot execute lo_truncate() in a read-only transaction
+transaction status: E
+
+=== #171 (line 190)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #172 (line 193)
+CREATE ROLE lobs_a;
+--
+tag: CREATE ROLE
+
+=== #173 (line 194)
+CREATE ROLE lobs_b;
+--
+tag: CREATE ROLE
+
+=== #174 (line 195)
+SELECT lo_from_bytea(900005, 'secret');
+--
+columns: lo_from_bytea (oid 26)
+row: 900005
+tag: SELECT 1
+
+=== #175 (line 196)
+SET ROLE lobs_a;
+--
+tag: SET
+
+=== #176 (line 197)
+SELECT lo_get(900005);
+--
+ERROR 42501 permission denied for large object 900005
+
+=== #177 (line 198)
+SELECT lo_put(900005, 0, 'x');
+--
+ERROR 42501 permission denied for large object 900005
+
+=== #178 (line 199)
+SELECT lo_unlink(900005);
+--
+ERROR 42501 must be owner of large object 900005
+
+=== #179 (line 200)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #180 (line 201)
+SELECT lo_open(900005, 262144);
+--
+ERROR 42501 permission denied for large object 900005
+transaction status: E
+
+=== #181 (line 202)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #182 (line 203)
+SELECT lo_import('/nonexistent');
+--
+ERROR 42501 permission denied for function lo_import
+
+=== #183 (line 204)
+SELECT lo_export(900005, '/nonexistent');
+--
+ERROR 42501 permission denied for function lo_export
+
+=== #184 (line 205)
+GRANT SELECT ON LARGE OBJECT 900005 TO lobs_a;
+--
+ERROR 42501 permission denied for large object large object 900005
+
+=== #185 (line 206)
+SELECT count(*) FROM pg_largeobject;
+--
+ERROR 42501 permission denied for table pg_largeobject
+
+=== #186 (line 207)
+SELECT count(*) > 0 FROM pg_largeobject_metadata;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #187 (line 208)
+ALTER LARGE OBJECT 900005 OWNER TO lobs_a;
+--
+ERROR 42501 must be owner of large object 900005
+
+=== #188 (line 209)
+COMMENT ON LARGE OBJECT 900005 IS 'no';
+--
+ERROR 42501 must be owner of large object 900005
+
+=== #189 (line 210)
+SELECT lo_from_bytea(900006, 'mine');
+--
+columns: lo_from_bytea (oid 26)
+row: 900006
+tag: SELECT 1
+
+=== #190 (line 211)
+RESET ROLE;
+--
+tag: RESET
+
+=== #191 (line 212)
+SELECT lomacl FROM pg_largeobject_metadata WHERE oid = 900005;
+--
+columns: lomacl (? 1034)
+row: NULL
+tag: SELECT 1
+
+=== #192 (line 213)
+GRANT INSERT ON LARGE OBJECT 900005 TO lobs_a;
+--
+ERROR 0LP01 invalid privilege type INSERT for large object
+
+=== #193 (line 214)
+GRANT SELECT ON LARGE OBJECT 900099 TO lobs_a;
+--
+ERROR 42704 large object 900099 does not exist
+
+=== #194 (line 215)
+GRANT SELECT ON LARGE OBJECT 900005 TO lobs_a;
+--
+tag: GRANT
+
+=== #195 (line 216)
+SELECT lomowner::regrole, lomacl FROM pg_largeobject_metadata WHERE oid = 900005;
+--
+columns: lomowner (? 4096) | lomacl (? 1034)
+row: rattledb | {rattledb=rw/rattledb,lobs_a=r/rattledb}
+tag: SELECT 1
+
+=== #196 (line 217)
+SET ROLE lobs_a;
+--
+tag: SET
+
+=== #197 (line 218)
+SELECT lo_get(900005);
+--
+columns: lo_get (bytea 17)
+row: "\\x736563726574"
+tag: SELECT 1
+
+=== #198 (line 219)
+SELECT lo_put(900005, 0, 'x');
+--
+ERROR 42501 permission denied for large object 900005
+
+=== #199 (line 220)
+GRANT SELECT ON LARGE OBJECT 900005 TO lobs_b;
+--
+notice: WARNING 01007 no privileges were granted for "large object 900005"
+tag: GRANT
+
+=== #200 (line 221)
+RESET ROLE;
+--
+tag: RESET
+
+=== #201 (line 222)
+GRANT ALL ON LARGE OBJECT 900005, 900006 TO lobs_b WITH GRANT OPTION;
+--
+tag: GRANT
+
+=== #202 (line 223)
+SELECT oid, lomacl FROM pg_largeobject_metadata WHERE oid IN (900005, 900006) ORDER BY oid;
+--
+columns: oid (oid 26) | lomacl (? 1034)
+row: 900005 | {rattledb=rw/rattledb,lobs_a=r/rattledb,lobs_b=r*w*/rattledb}
+row: 900006 | {lobs_a=rw/lobs_a,lobs_b=r*w*/lobs_a}
+tag: SELECT 2
+
+=== #203 (line 224)
+REVOKE UPDATE ON LARGE OBJECT 900006 FROM lobs_b;
+--
+tag: REVOKE
+
+=== #204 (line 225)
+SELECT lomacl FROM pg_largeobject_metadata WHERE oid = 900006;
+--
+columns: lomacl (? 1034)
+row: {lobs_a=rw/lobs_a,lobs_b=r*/lobs_a}
+tag: SELECT 1
+
+=== #205 (line 226)
+DROP ROLE lobs_a;
+--
+ERROR 2BP01 role "lobs_a" cannot be dropped because some objects depend on it [DETAIL: privileges for large object 900005
+owner of large object 900006]
+
+=== #206 (line 227)
+ALTER LARGE OBJECT 900099 OWNER TO lobs_a;
+--
+ERROR 42704 large object 900099 does not exist
+
+=== #207 (line 228)
+COMMENT ON LARGE OBJECT 900099 IS 'none';
+--
+ERROR 42704 large object 900099 does not exist
+
+=== #208 (line 229)
+COMMENT ON LARGE OBJECT 900005 IS 'a secret';
+--
+tag: COMMENT
+
+=== #209 (line 230)
+SELECT objoid, classoid::regclass, objsubid, description FROM pg_description WHERE objoid = 900005;
+--
+columns: objoid (oid 26) | classoid (? 2205) | objsubid (int4 23) | description (text 25)
+row: 900005 | pg_largeobject | 0 | a secret
+tag: SELECT 1
+
+=== #210 (line 231)
+SELECT obj_description(900005, 'pg_largeobject');
+--
+columns: obj_description (text 25)
+row: a secret
+tag: SELECT 1
+
+=== #211 (line 232)
+COMMENT ON LARGE OBJECT 900005 IS NULL;
+--
+tag: COMMENT
+
+=== #212 (line 233)
+SELECT obj_description(900005, 'pg_largeobject');
+--
+columns: obj_description (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #213 (line 234)
+ALTER LARGE OBJECT 900005 OWNER TO lobs_a;
+--
+tag: ALTER LARGE OBJECT
+
+=== #214 (line 235)
+SELECT lomowner::regrole, lomacl FROM pg_largeobject_metadata WHERE oid = 900005;
+--
+columns: lomowner (? 4096) | lomacl (? 1034)
+row: lobs_a | {lobs_a=rw/lobs_a,lobs_b=r*w*/lobs_a}
+tag: SELECT 1
+
+=== #215 (line 236)
+REASSIGN OWNED BY lobs_a TO lobs_b;
+--
+tag: REASSIGN OWNED
+
+=== #216 (line 237)
+SELECT oid, lomowner::regrole, lomacl FROM pg_largeobject_metadata WHERE oid IN (900005, 900006) ORDER BY oid;
+--
+columns: oid (oid 26) | lomowner (? 4096) | lomacl (? 1034)
+row: 900005 | lobs_b | {lobs_b=r*w*/lobs_b}
+row: 900006 | lobs_b | {lobs_b=r*w/lobs_b}
+tag: SELECT 2
+
+=== #217 (line 238)
+DROP ROLE lobs_b;
+--
+ERROR 2BP01 role "lobs_b" cannot be dropped because some objects depend on it [DETAIL: owner of large object 900005
+owner of large object 900006]
+
+=== #218 (line 239)
+DROP OWNED BY lobs_b;
+--
+tag: DROP OWNED
+
+=== #219 (line 240)
+SELECT count(*) FROM pg_largeobject_metadata WHERE oid IN (900005, 900006);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #220 (line 241)
+DROP ROLE lobs_a;
+--
+tag: DROP ROLE
+
+=== #221 (line 242)
+DROP ROLE lobs_b;
+--
+tag: DROP ROLE
+
+=== #222 (line 243)
+SELECT acldefault('L', 10);
+--
+columns: acldefault (? 1034)
+row: {rattledb=rw/rattledb}
+tag: SELECT 1
+
+=== #223 (line 246)
+CREATE TABLE lobs_rows (o bigint);
+--
+tag: CREATE TABLE
+
+=== #224 (line 247)
+INSERT INTO lobs_rows VALUES (900011), (900012);
+--
+tag: INSERT 0 2
+
+=== #225 (line 248)
+SELECT lo_create(o) FROM lobs_rows;
+--
+columns: lo_create (oid 26)
+row: 900011
+row: 900012
+tag: SELECT 2
+
+=== #226 (line 249)
+SELECT lo_put(o, 0, 'x') FROM lobs_rows;
+--
+columns: lo_put (? 2278)
+row: ""
+row: ""
+tag: SELECT 2
+
+=== #227 (line 250)
+SELECT length(lo_get(o)) FROM lobs_rows;
+--
+columns: length (int4 23)
+row: 1
+row: 1
+tag: SELECT 2
+
+=== #228 (line 251)
+UPDATE lobs_rows SET o = o + 0 * lo_unlink(o);
+--
+tag: UPDATE 2
+
+=== #229 (line 252)
+SELECT lo_from_bytea(o, 'abc') FROM lobs_rows WHERE o > 0;
+--
+columns: lo_from_bytea (oid 26)
+row: 900011
+row: 900012
+tag: SELECT 2
+
+=== #230 (line 253)
+DELETE FROM lobs_rows WHERE lo_unlink(o) = 1;
+--
+tag: DELETE 2
+
+=== #231 (line 254)
+SELECT count(*) FROM pg_largeobject_metadata WHERE oid IN (900011, 900012);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #232 (line 255)
+INSERT INTO lobs_rows VALUES (lo_from_bytea(900013, 'v'));
+--
+tag: INSERT 0 1
+
+=== #233 (line 256)
+SELECT o, lo_get(o) FROM lobs_rows;
+--
+columns: o (int8 20) | lo_get (bytea 17)
+row: 900013 | "\\x76"
+tag: SELECT 1
+
+=== #234 (line 257)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #235 (line 258)
+SELECT lo_open(o, 393216) FROM lobs_rows;
+--
+columns: lo_open (int4 23)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #236 (line 259)
+SELECT lowrite(0, 'abc') FROM lobs_rows;
+--
+columns: lowrite (int4 23)
+row: 3
+tag: SELECT 1
+transaction status: T
+
+=== #237 (line 260)
+SELECT lo_get(900013);
+--
+columns: lo_get (bytea 17)
+row: "\\x616263"
+tag: SELECT 1
+transaction status: T
+
+=== #238 (line 261)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #239 (line 262)
+SELECT lo_unlink(o) FROM lobs_rows;
+--
+columns: lo_unlink (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #240 (line 263)
+DROP TABLE lobs_rows;
+--
+tag: DROP TABLE
+
+=== #241 (line 266)
+SELECT oid, proname, proargtypes, prorettype::regtype FROM pg_proc WHERE proname IN ('lo_open', 'loread', 'lowrite', 'lo_get', 'lo_put', 'lo_create') ORDER BY oid;
+--
+columns: oid (oid 26) | proname (name 19) | proargtypes (? 30) | prorettype (? 2206)
+row: 715 | lo_create | 26 | oid
+row: 952 | lo_open | 26 23 | integer
+row: 954 | loread | 23 23 | bytea
+row: 955 | lowrite | 23 17 | integer
+row: 3458 | lo_get | 26 | bytea
+row: 3459 | lo_get | 26 20 23 | bytea
+row: 3460 | lo_put | 26 20 17 | void
+tag: SELECT 7
+
+=== #242 (line 269)
+SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid BETWEEN 900000 AND 900099;
+--
+columns: lo_unlink (int4 23)
+row: 1
+row: 1
+tag: SELECT 2

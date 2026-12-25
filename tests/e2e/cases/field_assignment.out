@@ -1,0 +1,361 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+CREATE SCHEMA e2e_fa;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 3)
+SET search_path=e2e_fa;
+--
+tag: SET
+
+=== #3 (line 4)
+CREATE TYPE inn AS (p int, q text);
+--
+tag: CREATE TYPE
+
+=== #4 (line 5)
+CREATE TYPE cmp AS (x int, y text, z inn, a int[]);
+--
+tag: CREATE TYPE
+
+=== #5 (line 6)
+CREATE TABLE t(id int, c cmp, l cmp[]);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+INSERT INTO t(id,c.x,c.y) VALUES (1,2,'b'),(2,3,'c');
+--
+tag: INSERT 0 2
+
+=== #7 (line 8)
+INSERT INTO t(id,c.z.p,c.a[2]) VALUES (3,2,7);
+--
+tag: INSERT 0 1
+
+=== #8 (line 9)
+INSERT INTO t(id,l[1].x,l[2].y) VALUES (4,2,'z');
+--
+tag: INSERT 0 1
+
+=== #9 (line 10)
+SELECT id, c::text, l::text FROM t ORDER BY id;
+--
+columns: id (int4 23) | c (text 25) | l (text 25)
+row: 1 | "(2,b,,)" | NULL
+row: 2 | "(3,c,,)" | NULL
+row: 3 | "(,,\"(2,)\",[2:2]={7})" | NULL
+row: 4 | NULL | "{\"(2,,,)\",\"(,z,,)\"}"
+tag: SELECT 4
+
+=== #10 (line 11)
+UPDATE t SET c.x = c.x+1 WHERE id=1;
+--
+ERROR 42P01 missing FROM-clause entry for table "c" [position 20]
+
+=== #11 (line 12)
+UPDATE t SET c.x = (c).x+1, c.z.q='q' WHERE id<3;
+--
+tag: UPDATE 2
+
+=== #12 (line 13)
+UPDATE t SET l[1].z.q='deep' WHERE id=4;
+--
+tag: UPDATE 1
+
+=== #13 (line 14)
+UPDATE t SET c.a[1]=5 WHERE id=3;
+--
+tag: UPDATE 1
+
+=== #14 (line 15)
+SELECT id, c::text, l::text FROM t ORDER BY id;
+--
+columns: id (int4 23) | c (text 25) | l (text 25)
+row: 1 | "(3,b,\"(,q)\",)" | NULL
+row: 2 | "(4,c,\"(,q)\",)" | NULL
+row: 3 | "(,,\"(2,)\",\"{5,7}\")" | NULL
+row: 4 | NULL | "{\"(2,,\\\"(,deep)\\\",)\",\"(,z,,)\"}"
+tag: SELECT 4
+
+=== #15 (line 16)
+UPDATE t SET c.nope=1;
+--
+ERROR 42703 cannot assign to field "nope" of column "c" because there is no such column in data type cmp [position 14]
+
+=== #16 (line 17)
+UPDATE t SET id.x=1;
+--
+ERROR 42804 cannot assign to field "x" of column "id" because its type integer is not a composite type [position 14]
+
+=== #17 (line 18)
+UPDATE t SET c.x='abc';
+--
+ERROR 22P02 invalid input syntax for type integer: "abc" [position 18]
+
+=== #18 (line 19)
+UPDATE t SET c.x=DEFAULT;
+--
+ERROR 0A000 cannot set a subfield to DEFAULT [position 14]
+
+=== #19 (line 20)
+INSERT INTO t(c.x) VALUES (DEFAULT);
+--
+ERROR 0A000 cannot set a subfield to DEFAULT [position 15]
+
+=== #20 (line 21)
+INSERT INTO t(c.nope) VALUES (1);
+--
+ERROR 42703 cannot assign to field "nope" of column "c" because there is no such column in data type cmp [position 15]
+
+=== #21 (line 22)
+INSERT INTO t(id.x) VALUES (1);
+--
+ERROR 42804 cannot assign to field "x" of column "id" because its type integer is not a composite type [position 15]
+
+=== #22 (line 23)
+INSERT INTO t(c.x,c.x) VALUES (1,2);
+--
+tag: INSERT 0 1
+
+=== #23 (line 24)
+INSERT INTO t(c,c.x) VALUES (NULL,2);
+--
+ERROR 42701 column "c" specified more than once [position 17]
+
+=== #24 (line 25)
+UPDATE t SET c.x=1, c=NULL;
+--
+ERROR 42601 multiple assignments to same column "c"
+
+=== #25 (line 26)
+UPDATE t SET c=NULL, c.x=1;
+--
+ERROR 42601 multiple assignments to same column "c"
+
+=== #26 (line 27)
+UPDATE t SET (c.x,c.y)=(8,'eight') WHERE id=1;
+--
+tag: UPDATE 1
+
+=== #27 (line 28)
+UPDATE t SET (c.x,c.y)=(SELECT 9,'nine') WHERE id=2;
+--
+tag: UPDATE 1
+
+=== #28 (line 29)
+SELECT id, c::text, l::text FROM t ORDER BY id;
+--
+columns: id (int4 23) | c (text 25) | l (text 25)
+row: 1 | "(8,eight,\"(,q)\",)" | NULL
+row: 2 | "(9,nine,\"(,q)\",)" | NULL
+row: 3 | "(,,\"(2,)\",\"{5,7}\")" | NULL
+row: 4 | NULL | "{\"(2,,\\\"(,deep)\\\",)\",\"(,z,,)\"}"
+row: NULL | "(2,,,)" | NULL
+tag: SELECT 5
+
+=== #29 (line 30)
+INSERT INTO t(id,c.x,c.y) SELECT 5,6,'six';
+--
+tag: INSERT 0 1
+
+=== #30 (line 31)
+INSERT INTO t(id,c.a[1],c.a[2]) SELECT 6,6,7;
+--
+tag: INSERT 0 1
+
+=== #31 (line 32)
+INSERT INTO t(id,l[2]) SELECT 7,ROW(1,'w',NULL,NULL)::cmp;
+--
+tag: INSERT 0 1
+
+=== #32 (line 33)
+INSERT INTO t(id,c.x) SELECT 8,'x';
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 32]
+
+=== #33 (line 34)
+INSERT INTO t(id,c.x) TABLE t;
+--
+ERROR 42601 INSERT has more expressions than target columns
+
+=== #34 (line 35)
+SELECT id, c::text, l::text FROM t WHERE id>4 ORDER BY id;
+--
+columns: id (int4 23) | c (text 25) | l (text 25)
+row: 5 | "(6,six,,)" | NULL
+row: 6 | "(,,,\"{6,7}\")" | NULL
+row: 7 | NULL | "[2:2]={\"(1,w,,)\"}"
+tag: SELECT 3
+
+=== #35 (line 36)
+UPDATE t SET c.x=true;
+--
+ERROR 42804 subfield "x" is of type integer but expression is of type boolean [position 14]
+
+=== #36 (line 37)
+UPDATE t SET c.x=1.7 WHERE id=1 RETURNING c::text;
+--
+columns: c (text 25)
+row: "(2,eight,\"(,q)\",)"
+tag: UPDATE 1
+
+=== #37 (line 38)
+UPDATE t SET t.id=1;
+--
+ERROR 42703 column "t" of relation "t" does not exist [position 14]
+
+=== #38 (line 39)
+UPDATE t SET c.y=NULL WHERE id=5 RETURNING c::text;
+--
+columns: c (text 25)
+row: "(6,,,)"
+tag: UPDATE 1
+
+=== #39 (line 40)
+CREATE FUNCTION tg() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.c.x := 100; RETURN NEW; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #40 (line 41)
+CREATE TRIGGER tg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION tg();
+--
+tag: CREATE TRIGGER
+
+=== #41 (line 42)
+INSERT INTO t(id,c.y) VALUES (9,'n') RETURNING id, c::text;
+--
+columns: id (int4 23) | c (text 25)
+row: 9 | "(100,n,,)"
+tag: INSERT 0 1
+
+=== #42 (line 43)
+DO $$ DECLARE v e2e_fa.cmp; BEGIN v.z.q := 'in'; v.a[2] := 3; RAISE NOTICE '%', v; END $$;
+--
+notice: NOTICE 00000 (,,"(,in)",[2:2]={3})
+tag: DO
+
+=== #43 (line 44)
+DO $$ DECLARE v e2e_fa.cmp[]; r record; BEGIN v[2].x := 1 + 1; v[2].z.q := 'deep'; RAISE NOTICE '%', v; SELECT 1 AS a, NULL::e2e_fa.cmp AS b INTO r; r.b.z.p := 5; r.b.a[1] := 6; RAISE NOTICE '%', r; END $$;
+--
+notice: NOTICE 00000 [2:2]={"(2,,\"(,deep)\",)"}
+notice: NOTICE 00000 (1,"(,,""(5,)"",{6})")
+tag: DO
+
+=== #44 (line 45)
+DO $$ DECLARE v e2e_fa.cmp; BEGIN v.z.nope := 1; END $$;
+--
+ERROR 42703 cannot assign to field "nope" of column "v" because there is no such column in data type inn
+
+=== #45 (line 46)
+DO $$ DECLARE v e2e_fa.cmp; BEGIN v.z.p := 'x'; END $$;
+--
+ERROR 22P02 invalid input syntax for type integer: "x"
+
+=== #46 (line 47)
+MERGE INTO t USING (SELECT 1 AS k) q ON t.id=q.k WHEN MATCHED THEN UPDATE SET c.x=77;
+--
+tag: MERGE 1
+
+=== #47 (line 48)
+MERGE INTO t USING (SELECT 100 AS k) q ON t.id=q.k WHEN NOT MATCHED THEN INSERT (id,c.y) VALUES (k,'m');
+--
+tag: MERGE 1
+
+=== #48 (line 49)
+SELECT id, c::text, l::text FROM t WHERE id IN (1,100) ORDER BY id;
+--
+columns: id (int4 23) | c (text 25) | l (text 25)
+row: 1 | "(77,eight,\"(,q)\",)" | NULL
+row: 100 | "(100,m,,)" | NULL
+tag: SELECT 2
+
+=== #49 (line 50)
+CREATE TABLE u(id int PRIMARY KEY, c cmp);
+--
+tag: CREATE TABLE
+
+=== #50 (line 51)
+INSERT INTO u(id,c.x) VALUES (1,1) ON CONFLICT (id) DO UPDATE SET c.x=EXCLUDED.id;
+--
+tag: INSERT 0 1
+
+=== #51 (line 52)
+INSERT INTO u(id,c.x) VALUES (1,1) ON CONFLICT (id) DO UPDATE SET c.y='conf' RETURNING id, c::text;
+--
+columns: id (int4 23) | c (text 25)
+row: 1 | "(1,conf,,)"
+tag: INSERT 0 1
+
+=== #52 (line 53)
+CREATE DOMAIN pos AS int CHECK (VALUE > 0);
+--
+tag: CREATE DOMAIN
+
+=== #53 (line 54)
+CREATE TYPE dc AS (n pos, m int);
+--
+tag: CREATE TYPE
+
+=== #54 (line 55)
+CREATE TABLE d(id int, c dc);
+--
+tag: CREATE TABLE
+
+=== #55 (line 56)
+INSERT INTO d(id, c.n) VALUES (1, 5) RETURNING id, c::text;
+--
+columns: id (int4 23) | c (text 25)
+row: 1 | "(5,)"
+tag: INSERT 0 1
+
+=== #56 (line 57)
+INSERT INTO d(id, c.n) VALUES (1, -5);
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #57 (line 58)
+UPDATE d SET c.n = 0;
+--
+ERROR 23514 value for domain pos violates check constraint "pos_check"
+
+=== #58 (line 59)
+CREATE FUNCTION up(v int) RETURNS void LANGUAGE sql AS 'UPDATE e2e_fa.d SET c.m = v; INSERT INTO e2e_fa.d(id, c.m) SELECT v, v + 1';
+--
+tag: CREATE FUNCTION
+
+=== #59 (line 60)
+SELECT up(7);
+--
+columns: up (? 2278)
+row: NULL
+tag: SELECT 1
+
+=== #60 (line 61)
+SELECT id, c::text FROM d ORDER BY id;
+--
+columns: id (int4 23) | c (text 25)
+row: 1 | "(5,7)"
+row: 7 | "(,8)"
+tag: SELECT 2
+
+=== #61 (line 62)
+PREPARE q AS UPDATE d SET c.m = $1 WHERE id = 1 RETURNING id, c::text;
+--
+tag: PREPARE
+
+=== #62 (line 63)
+EXECUTE q(11);
+--
+columns: id (int4 23) | c (text 25)
+row: 1 | "(5,11)"
+tag: UPDATE 1
+
+=== #63 (line 64)
+DROP SCHEMA e2e_fa CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 9 other objects
+tag: DROP SCHEMA

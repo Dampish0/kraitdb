@@ -1,7 +1,20 @@
 //! The syntax tree that the parser produces. Positions are byte offsets into the query text.
 
+/// The statements of two-phase commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TwoPhase {
+    /// PREPARE TRANSACTION
+    Prepare,
+    /// COMMIT PREPARED
+    Commit,
+    /// ROLLBACK PREPARED
+    Rollback,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
+    /// Two-phase commit, with the global transaction identifier.
+    TwoPhase(TwoPhase, String),
     /// Routine and trigger utilities keep their source for the durable catalog.
     Routine(String),
     TypeDdl(QualifiedName,TypeAction,String),
@@ -9,31 +22,44 @@ pub enum Statement {
     View(View),
     Refresh(QualifiedName, bool, bool),
     DropView(DropTable, bool),
-    AlterView(QualifiedName, Alter),
-    ViewSecurity(QualifiedName, bool),
+    /// The flag says `MATERIALIZED`.
+    AlterView(QualifiedName, Alter, bool),
+    /// `ALTER SEQUENCE` where it changes what a sequence is called or who
+    /// has it rather than how it counts. The flag is `IF EXISTS`.
+    AlterSequence(QualifiedName, SequenceChange, bool),
+    /// `ALTER ... IF EXISTS`: the statement to run if its relation is there.
+    Existing(Box<Statement>),
     ViewOwner(QualifiedName, bool, String),
     Temporary(CreateTable, OnCommit),
     TableAs(CreateTable, Option<OnCommit>, Vec<Ident>, Box<Select>, bool),
     Call(Expr),
-    LockTable(Vec<QualifiedName>,u8,bool),
+    /// The tables, each with whether it was written with `ONLY`; mode; `NOWAIT`.
+    LockTable(Vec<(QualifiedName,bool)>,u8,bool),
     Owner(QualifiedName, bool, String),
     CreateSchema(String, bool, Option<String>),
     DropSchema(Vec<String>, bool, bool),
     RenameSchema(String, String),
-    Comment(String, QualifiedName, Option<String>, Option<String>),
+    /// `COMMENT ON`, as written.
+    Comment(String),
     Select(Select),
     With(Vec<Cte>,Box<Statement>),
     Insert(Insert),
     Update(Update),
     Delete(Delete),
-    Explain(Box<Statement>),
+    Merge(Merge),
+    Explain(Box<Explain>),
+    Statistics(Box<StatisticsStmt>),
     CreateIndex(CreateIndex),
-    SetConstraints(Vec<Ident>, bool),
-    DropIndex(DropTable),
+    SetConstraints(Vec<QualifiedName>, bool),
+    /// The flag is `CONCURRENTLY`.
+    DropIndex(DropTable, bool),
+    Reindex(Reindex),
+    Cluster(Cluster),
     CreateTable(CreateTable),
     DropTable(DropTable),
     Alter(QualifiedName, Alter),
-    Truncate(Vec<QualifiedName>, bool, bool),
+    /// The tables, RESTART IDENTITY, CASCADE, and which tables have ONLY.
+    Truncate(Vec<QualifiedName>, bool, bool, Vec<bool>),
     Savepoint(String),
     Release(String),
     RollbackTo(String),
@@ -45,8 +71,20 @@ pub enum Statement {
     Prepare(String, Vec<TypeName>, Box<Statement>),
     Execute(String, Vec<Expr>),
     Deallocate(Option<String>),
+    /// `LISTEN channel`.
+    Listen(String),
+    /// `UNLISTEN channel`, or `UNLISTEN *` (`None`).
+    Unlisten(Option<String>),
+    /// `NOTIFY channel [, 'payload']`.
+    Notify(String, String),
     /// `DISCARD`: forget part of the session's state.
     Discard(Discard),
+    /// SQL `DECLARE name ... CURSOR ... FOR query`.
+    DeclareCursor(Box<DeclareCursor>),
+    /// `FETCH`, or `MOVE` when `is_move`.
+    Fetch { name: String, direction: FetchDirection, is_move: bool },
+    /// `CLOSE name`, or `CLOSE ALL` for `None`.
+    CloseCursor(Option<String>),
     Copy(CopyStatement),
     Setting { command: String, name: String, value: Option<String> },
     Start(Option<bool>),
@@ -55,6 +93,52 @@ pub enum Statement {
     BeginReadOnly,
     Commit,
     Rollback,
+    /// `COMMIT AND CHAIN` (true) or `ROLLBACK AND CHAIN`.
+    Chain(bool),
+    Checkpoint,
+}
+
+/// `EXPLAIN` with its options as they work together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Explain {
+    /// Run the statement and show what it did.
+    pub analyze: bool,
+    pub timing: bool,
+    pub summary: bool,
+    /// Plan without values for the parameters.
+    pub generic: bool,
+    pub format: PlanFormat,
+    /// A query, a change of rows, `Execute`, `DeclareCursor`, `TableAs` or a
+    /// materialized `View`.
+    pub statement: Statement,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlanFormat { Text, Json, Xml, Yaml }
+
+/// The parts of a `DECLARE CURSOR` statement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeclareCursor {
+    pub name: String,
+    pub binary: bool,
+    /// `SCROLL` (true), `NO SCROLL` (false), or left to the query's plan.
+    pub scroll: Option<bool>,
+    pub insensitive: bool,
+    pub hold: bool,
+    /// A `SELECT`, or a `With` whose data-modifying CTEs the engine rejects.
+    pub query: Box<Statement>,
+    /// The text of the whole query string, as `pg_cursors.statement` shows it.
+    pub source: String,
+}
+
+/// Where `FETCH` and `MOVE` go, also in PL/pgSQL. `None` counts are `ALL`;
+/// a negative count turns `Forward` into `Backward` and back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FetchDirection {
+    Forward(Option<i64>),
+    Backward(Option<i64>),
+    Absolute(i64),
+    Relative(i64),
 }
 
 /// What `DISCARD` forgets. `TEMPORARY` is read as `Temp`.
@@ -83,20 +167,43 @@ pub struct Maintain {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum SequenceChange {
+    /// A change that `ALTER TABLE` can also make.
+    Alter(Alter),
+    Owner(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Alter {
     /// `ALTER COLUMN c SET STATISTICS n`; -1 restores the default target.
     Statistics(Ident, i64),
+    /// `SET (...)`: storage parameters.
+    Set(Vec<(String,String)>),
+    /// `RESET (...)`.
+    Reset(Vec<String>),
+    /// `ALTER COLUMN c SET (...)`.
+    ColumnSet(Ident, Vec<(String,String)>),
+    ColumnReset(Ident, Vec<String>),
+    Storage(Ident, String),
+    Compression(Ident, String),
+    Replica(ReplicaIdentity),
     SetSchema(String),
     Multiple(Vec<Alter>),
     AddMissing(ColumnDef),
     DropExisting(Ident,bool),
-    ColumnType(Ident, TypeName, Option<Expr>),
+    ColumnType(Ident, TypeName, Option<Expr>, Option<Ident>),
     RenameConstraint(Ident,Ident),
     RenameIndex(Ident),
-    Reindex,
-    PrimaryKey { name: Option<String>, columns: Vec<Ident>, mode: Option<bool>, position: usize },
+    /// `ADD CONSTRAINT .. {PRIMARY KEY|UNIQUE} USING INDEX i`.
+    UsingIndex { name: Option<String>, index: Ident, primary: bool, mode: Option<bool>, position: usize },
+    /// `SET UNLOGGED` (true) or `SET LOGGED`.
+    Persistence(bool),
+    /// `CLUSTER ON i`, or `SET WITHOUT CLUSTER` as `None`.
+    Cluster(Option<Ident>),
+    PrimaryKey { name: Option<String>, columns: Vec<Ident>, include: Vec<Ident>, mode: Option<bool>, position: usize },
     Unique { name: Option<String>, columns: Vec<Ident>, options: KeyOptions },
-    DropConstraint(Ident),
+    /// Whether it may be missing, and whether what depends on it goes too.
+    DropConstraint(Ident, bool, bool),
     Constraint(Constraint, bool),
     Validate(Ident),
     Default(Ident, Option<Expr>),
@@ -106,6 +213,63 @@ pub enum Alter {
     Drop(Ident, bool),
     RenameRelation(Ident),
     Rename(Ident, Ident),
+    /// The action, written with `ONLY`: partitions are left alone.
+    Only(Box<Alter>),
+    /// `ATTACH PARTITION p bound`.
+    Attach(QualifiedName, PartitionBound),
+    /// `DETACH PARTITION p [CONCURRENTLY | FINALIZE]`.
+    /// The flag is `CONCURRENTLY`.
+    Detach(QualifiedName,bool),
+    /// `ALTER INDEX i ATTACH PARTITION p`.
+    AttachIndex(QualifiedName),
+    /// `INHERIT p`.
+    Inherit(QualifiedName),
+    /// `NO INHERIT p`.
+    NoInherit(QualifiedName),
+}
+
+/// `REPLICA IDENTITY`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReplicaIdentity { Default, Full, Nothing, Index(Ident) }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Strategy { Range, List, Hash }
+
+/// `PARTITION BY strategy (keys)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartitionBy {
+    pub strategy: Strategy,
+    /// Each key, and where it starts.
+    pub keys: Vec<(Expr,usize)>,
+    pub position: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RangeEnd { Min(usize), Max(usize), Value(Expr) }
+
+impl RangeEnd {
+    pub fn position(&self) -> usize {
+        match self { RangeEnd::Min(at) | RangeEnd::Max(at) => *at, RangeEnd::Value(e) => e.position }
+    }
+}
+
+/// What `FOR VALUES` or `DEFAULT` says of a partition, and where its first
+/// word (`IN`, `FROM`, `WITH` or `DEFAULT`) is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartitionBound {
+    Default(usize),
+    List(Vec<Expr>, usize),
+    Range(Vec<RangeEnd>, Vec<RangeEnd>, usize),
+    /// Modulus and remainder.
+    Hash(i64, i64, usize),
+}
+
+impl PartitionBound {
+    pub fn position(&self) -> usize {
+        match self {
+            PartitionBound::Default(at) | PartitionBound::List(_, at) | PartitionBound::Range(_, _, at) | PartitionBound::Hash(_, _, at) => *at,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,10 +280,30 @@ pub enum TypeAction {
     Owner(String,bool),
     Enum(Vec<String>),
     Composite(Vec<(String,TypeName)>),
+    Range(Box<RangeDef>),
     Domain(TypeName,Vec<DomainAction>),
     AddValue(String,Option<(bool,String)>,bool),
     RenameValue(String,String),
     AlterDomain(DomainAction),
+    /// `RENAME TO`, and whether it's said of a domain.
+    Rename(String,bool),
+    SetSchema(String,bool),
+    AddAttribute(String,TypeName),
+    DropAttribute(String,bool),
+    AlterAttribute(String,TypeName),
+    RenameAttribute(String,String),
+}
+
+/// The attributes of `CREATE TYPE ... AS RANGE`, as written.
+#[derive(Debug,Clone,PartialEq)]
+pub struct RangeDef {
+    pub subtype: TypeName,
+    pub opclass: Option<String>,
+    pub collation: Option<String>,
+    pub canonical: Option<String>,
+    pub diff: Option<String>,
+    /// `multirange_type_name`, with its schema if it names one.
+    pub multirange: Option<String>,
 }
 
 #[derive(Debug,Clone,PartialEq)]
@@ -128,6 +312,8 @@ pub enum DomainAction {
     NotNull(bool),
     Check(Option<String>,Expr),
     Drop(String,bool),
+    /// `COLLATE` of `CREATE DOMAIN`.
+    Collate(Ident),
 }
 
 /// Keep the defining query text for recovery and bind the parsed tree now.
@@ -137,7 +323,8 @@ pub struct View {
     pub replace: bool,
     pub temporary: bool,
     pub materialized: bool,
-    pub invoker: bool,
+    /// `WITH (...)`, in written order.
+    pub parameters: Vec<(String,String)>,
     pub skip: bool,
     pub populated: bool,
     pub columns: Vec<Ident>,
@@ -147,6 +334,9 @@ pub struct View {
 }
 
 /// A name and where it appears.
+/// The column name of a whole-row reference `t.*` inside an expression.
+pub const WHOLE_ROW: &str = "\0*";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ident {
     pub name: String,
@@ -154,7 +344,7 @@ pub struct Ident {
 }
 
 /// A possibly schema-qualified name, such as `t` or `public.t`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct QualifiedName {
     pub schema: Option<String>,
     pub name: String,
@@ -199,9 +389,34 @@ pub enum Action {
     NoAction, Restrict, Cascade, SetNull(Vec<Ident>), SetDefault(Vec<Ident>),
 }
 
+/// `LIKE source [INCLUDING ...]` among a table's columns.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Like {
+    /// How many columns are written before it.
+    pub at: usize,
+    pub source: QualifiedName,
+    /// The `Like` constants of what to copy besides the columns.
+    pub options: u16,
+}
+
+impl Like {
+    pub const COMMENTS: u16 = 1;
+    pub const COMPRESSION: u16 = 2;
+    pub const CONSTRAINTS: u16 = 4;
+    pub const DEFAULTS: u16 = 8;
+    pub const GENERATED: u16 = 16;
+    pub const IDENTITY: u16 = 32;
+    pub const INDEXES: u16 = 64;
+    pub const STATISTICS: u16 = 128;
+    pub const STORAGE: u16 = 256;
+    pub const ALL: u16 = 511;
+    pub fn has(&self, what: u16) -> bool { self.options & what != 0 }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Constraint {
-    Check(Option<String>, Expr),
+    /// The flag is `NO INHERIT`.
+    Check(Option<String>, Expr, bool),
     Foreign {
         name: Option<String>, columns: Vec<Ident>, parent: QualifiedName, keys: Vec<Ident>,
         mode: Option<bool>, full: bool, delete: Action, update: Action,
@@ -210,6 +425,8 @@ pub enum Constraint {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColumnDef {
+    pub storage: Option<String>,
+    pub compression: Option<String>,
     pub generated: Option<Expr>,
     pub primary_mode: Option<bool>,
     pub options: KeyOptions,
@@ -223,20 +440,34 @@ pub struct ColumnDef {
     pub unique: bool,
     pub unique_name: Option<String>,
     pub default: Option<Expr>,
+    /// `COLLATE`, the schema if written kept before a NUL.
+    pub collation: Option<Ident>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct CreateTable {
+    pub unlogged: bool,
+    /// Written as `SELECT .. INTO`.
+    pub into: bool,
     pub primary_mode: Option<bool>,
     pub constraints: Vec<Constraint>,
     pub name: QualifiedName,
     pub if_not_exists: bool,
-    pub fillfactor: Option<i64>,
+    /// `WITH (...)`, in written order.
+    pub parameters: Vec<(String,String)>,
+    pub like: Vec<Like>,
     pub columns: Vec<ColumnDef>,
     /// A table constraint `PRIMARY KEY (a, b)`.
     pub primary_key: Option<Vec<Ident>>,
+    /// `INCLUDE (columns)` of the primary key.
+    pub primary_include: Vec<Ident>,
     pub key_name: Option<String>,
     pub unique: Vec<(Option<String>, Vec<Ident>, KeyOptions)>,
+    pub partition: Option<Box<PartitionBy>>,
+    /// `INHERITS (...)`, in written order.
+    pub inherits: Vec<QualifiedName>,
+    /// `PARTITION OF`: the columns then have no types.
+    pub parent: Option<Box<(QualifiedName, PartitionBound)>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -248,6 +479,11 @@ pub struct KeyOptions {
     /// A non-btree method, operator class or general exclusion. The
     /// engine moves it out before comparing stored options with defaults.
     pub access: Option<Box<Access>>,
+    /// `INCLUDE` columns. The engine moves them into the index's own list.
+    pub include: Vec<Ident>,
+    /// The elements of an exclusion constraint if one is an expression,
+    /// else empty. The engine moves them into the index's keys.
+    pub elements: Vec<Expr>,
 }
 
 /// Index access method clauses beyond plain btree keys.
@@ -257,6 +493,8 @@ pub struct Access {
     pub method: String,
     /// Operator class per key column, if written.
     pub opclasses: Vec<Option<String>>,
+    /// The `(name = value, ...)` after each written operator class.
+    pub parameters: Vec<Vec<(String, String)>>,
     /// Exclusion operator per key column (empty for CREATE INDEX).
     pub operators: Vec<String>,
     /// Storage parameters in written order, fillfactor included.
@@ -267,6 +505,9 @@ pub struct Access {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateIndex {
+    /// `ON ONLY`: not for the partitions.
+    pub only: bool,
+    pub concurrently: bool,
     pub include: Vec<Ident>,
     pub predicate: Option<Expr>,
     pub nulls_equal: bool,
@@ -278,6 +519,24 @@ pub struct CreateIndex {
     /// Column, descending, NULLS FIRST (defaults resolved by parser).
     pub columns: Vec<(Expr, bool, bool)>,
     pub access: Option<Box<Access>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ReindexKind { Index, Table, Schema, Database, System }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reindex {
+    pub kind: ReindexKind,
+    /// Only `DATABASE` and `SYSTEM` may leave it out.
+    pub name: Option<QualifiedName>,
+    pub concurrently: bool,
+}
+
+/// `CLUSTER [table [USING index]]`; without a table, every clustered one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cluster {
+    pub table: Option<QualifiedName>,
+    pub index: Option<Ident>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -310,20 +569,52 @@ pub struct Insert {
     /// True for OVERRIDING SYSTEM VALUE, false for USER.
     pub overriding: Option<bool>,
     pub returning: Vec<SelectItem>,
+    pub handed: Vec<Handed>,
     pub table: QualifiedName,
     pub columns: Option<Vec<Ident>>,
+    /// For a query as the source: the targets that are only a part of their
+    /// column, one place per column, or nothing if there are none.
+    pub places: Vec<Option<Expr>>,
     pub source: InsertSource,
+    /// As [`TableRef::system_columns`], for the target.
+    pub system_columns: u8,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableRef {
     pub lateral: bool,
     pub rows_from: Vec<Expr>,
+    /// The column definition list of each function inside `ROWS FROM(...)`,
+    /// in order. Empty when no function has one.
+    pub item_columns: Vec<Vec<(Ident, TypeName)>>,
     pub function: Option<(Expr, bool)>,
     pub derived: Option<Box<Select>>,
     pub name: QualifiedName,
     pub alias: Option<String>,
     pub columns: Vec<Ident>,
+    /// The types of a column definition list, `f() AS t(a int, b text)`: empty, or one
+    /// for each of `columns`.
+    pub column_types: Vec<TypeName>,
+    /// Set where the statement's text names a system column: 0 none, 1 one of
+    /// `xmin`, `xmax`, `cmin` or `cmax`, 2 `ctid` among them.
+    pub system_columns: u8,
+    /// The names of the relation's first columns when a stored definition was
+    /// written, if they have changed. It doesn't see the columns after them.
+    pub known: Vec<String>,
+    /// Written with `ONLY`: not its partitions.
+    pub only: bool,
+    /// `TABLESAMPLE`: only a part of the table's rows.
+    pub sample: Option<Box<Sample>>,
+    /// A joined table in parentheses. Its tables are seen under their own names.
+    pub nested: Option<Box<FromItem>>,
+}
+
+/// `TABLESAMPLE method (args) [REPEATABLE (seed)]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    pub method: QualifiedName,
+    pub args: Vec<Expr>,
+    pub repeatable: Option<Expr>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -349,6 +640,20 @@ pub struct Join {
 pub struct FromItem {
     pub first: TableRef,
     pub joins: Vec<Join>,
+}
+
+impl FromItem {
+    /// The tables that are joined, those of parenthesized joins included.
+    pub fn tables(&self) -> Vec<&TableRef> {
+        let mut out = Vec::new();
+        let mut pending = vec![self];
+        while let Some(item) = pending.pop() {
+            for r in std::iter::once(&item.first).chain(item.joins.iter().map(|j| &j.table)) {
+                match &r.nested { Some(inner) => pending.push(&**inner), None => out.push(r) }
+            }
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -388,6 +693,9 @@ pub struct Compound {
     pub all: bool,
     pub left: Select,
     pub right: Select,
+    /// The rows of a VALUES list from the third on, all of them equals of the
+    /// first two; `None` for a written set operation.
+    pub rows: Option<Vec<Select>>,
     pub height: usize,
 }
 
@@ -427,8 +735,35 @@ pub struct RowLock {
     pub skip: bool,
 }
 
+/// The schemas that unqualified names are looked up in, by OID; `None` stands
+/// for the session's own setting.
+pub type SearchPath = Option<std::sync::Arc<Vec<u32>>>;
+
+/// The role whose rights and row policies apply to the relations of a query,
+/// and how it finds the names in it. The parser never sets one: it is for a
+/// query that the engine puts together from parts of different users.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Principal {
+    pub role: u32,
+    pub path: SearchPath,
+    /// The query was planned as this role before, so its right to read holds.
+    pub cleared: bool,
+}
+
+/// A RETURNING list that is evaluated over the rows which another one gives:
+/// each is a row of `table`, followed by one of `from`. The parser never sets
+/// one: it is for a write that a rule carries out by another write.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handed {
+    pub table: TableRef,
+    pub from: Vec<FromItem>,
+    pub items: Vec<SelectItem>,
+    pub principal: Principal,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Select {
+    pub principal: Option<Principal>,
     pub locks: Vec<RowLock>,
     pub with_ties: bool,
     pub ctes: Vec<Cte>,
@@ -441,6 +776,8 @@ pub struct Select {
     pub group_by: Vec<Expr>,
     /// Each set indexes group_by, before alias resolution.
     pub sets: Vec<Vec<usize>>,
+    /// GROUP BY as written, for printing it; empty without grouping sets.
+    pub grouping: Vec<Grouping>,
     pub group_distinct: bool,
     pub windows: Vec<(Ident, Window)>,
     pub having: Option<Expr>,
@@ -460,6 +797,7 @@ pub struct Assignment {
 pub struct Update {
     pub from: Vec<FromItem>,
     pub returning: Vec<SelectItem>,
+    pub handed: Vec<Handed>,
     pub table: TableRef,
     pub assignments: Vec<Assignment>,
     pub filter: Option<Expr>,
@@ -469,8 +807,41 @@ pub struct Update {
 pub struct Delete {
     pub from: Vec<FromItem>,
     pub returning: Vec<SelectItem>,
+    pub handed: Vec<Handed>,
     pub table: TableRef,
     pub filter: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Merge {
+    /// The target; a column list is never present.
+    pub table: TableRef,
+    /// The data source, always exactly one FROM item (a list so that it
+    /// walks like `UPDATE ... FROM`).
+    pub from: Vec<FromItem>,
+    pub on: Expr,
+    /// `WHEN` clauses in the order written; the first that applies wins.
+    pub clauses: Vec<MergeWhen>,
+    pub returning: Vec<SelectItem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MergeMatch { Matched, NotMatchedByTarget, NotMatchedBySource }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergeWhen {
+    pub matched: MergeMatch,
+    pub condition: Option<Expr>,
+    pub action: MergeAction,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MergeAction {
+    Update(Vec<Assignment>),
+    Delete,
+    /// `values` is `None` for `DEFAULT VALUES`.
+    Insert { columns: Option<Vec<Ident>>, overriding: Option<bool>, values: Option<Vec<Expr>> },
+    Nothing,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -481,6 +852,24 @@ pub struct Expr {
     pub position: usize,
     /// The height of the tree under this node, which bounds recursion over it.
     pub height: usize,
+}
+
+impl Expr {
+    /// The expression under a `COLLATE`, or the expression itself.
+    pub fn uncollated(mut self) -> Expr {
+        match &mut self.kind {
+            ExprKind::Function { name, args, .. } if name == "#collate" && !args.is_empty() => args.swap_remove(0),
+            _ => self,
+        }
+    }
+
+    /// As `uncollated`, by reference.
+    pub fn uncollated_ref(&self) -> &Expr {
+        match &self.kind {
+            ExprKind::Function { name, args, .. } if name == "#collate" => args.first().unwrap_or(self),
+            _ => self,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -566,6 +955,13 @@ pub struct Window {
     pub frame: Option<Frame>,
 }
 
+/// An item of GROUP BY: keys by their index, or `rollup`, `cube` or `sets`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Grouping {
+    Keys(Vec<usize>),
+    Nested(&'static str, Vec<Grouping>),
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Options {
     pub order: Vec<OrderItem>,
@@ -601,8 +997,9 @@ pub enum ExprKind {
     InList { operand: Box<Expr>, list: Vec<Expr>, negated: bool },
     Like { operand: Box<Expr>, pattern: Box<Expr>, escape: Option<Box<Expr>>, negated: bool, case_insensitive: bool },
     Cast { operand: Box<Expr>, type_name: TypeName },
-    /// A function call; `star` is `count(*)`. The name is lower case without `pg_catalog.`.
-    Function { name: String, args: Vec<Expr>, star: bool, distinct: bool },
+    /// A function call; `star` is `count(*)`. The name is lower case without
+    /// `pg_catalog.`, and `builtin` says that it was written with it.
+    Function { name: String, args: Vec<Expr>, star: bool, distinct: bool, builtin: bool },
     Case { operand: Option<Box<Expr>>, whens: Vec<WhenClause>, else_result: Option<Box<Expr>> },
 }
 
@@ -672,4 +1069,22 @@ pub struct CopyStatement {
 pub enum CopySource {
     Table(QualifiedName, Option<Vec<Ident>>),
     Query(Box<Select>),
+}
+
+/// The statements on extended statistics objects.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatisticsStmt {
+    /// The items are columns and expressions; `from` must name one relation.
+    Create { name: Option<QualifiedName>, if_not_exists: bool, kinds: Vec<String>, items: Vec<Expr>, from: Vec<QualifiedName> },
+    Alter { name: QualifiedName, if_exists: bool, change: StatisticsChange },
+    Drop { names: Vec<QualifiedName>, if_exists: bool, cascade: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatisticsChange {
+    Rename(String),
+    Owner(String),
+    Schema(String),
+    /// `None` is DEFAULT.
+    Target(Option<i64>),
 }

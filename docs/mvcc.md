@@ -26,7 +26,7 @@ changes to indexes and definitions.
   concurrently, and dangerous rw-antidependency structures raise `40001`
   ("could not serialize access due to read/write dependencies among
   transactions"). When snapshots are disabled or a statement falls back to
-  the serialized path (DDL, triggers, COPY, effectful routines), the
+  the serialized path (most DDL, effectful routines), the
   transaction takes the installer lease and still checks concurrent
   SERIALIZABLE readers at commit.
 * In an explicit transaction, a portal materializes once and retains a guard
@@ -37,8 +37,10 @@ changes to indexes and definitions.
 * Plain INSERT, UPDATE and DELETE, upserts, sequence calls and serial
   defaults, locking SELECT and LOCK TABLE use private write sets.
   Disjoint writers can execute statements and remain open together.
-  Triggers, writable views, referential actions, COPY, effectful
-  routines and DDL take the installer for the rest of the transaction.
+  So do the triggers and referential actions of those statements.
+  So does DDL that makes [new objects](locks.md#new-objects). COPY, MERGE,
+  effectful routines called by a query and other DDL take the installer
+  for the rest of the transaction.
   See
   [locking](locks.md#what-runs-privately) for the exact list,
   the write-set allowance, waits and SQL support.
@@ -47,13 +49,41 @@ changes to indexes and definitions.
   Standalone SET TRANSACTION ISOLATION LEVEL and the pg_dump RR read-only
   form use the same settings. The grammar itself is unchanged.
 
+## Advisory locks
+
+`pg_advisory_lock`, `pg_try_advisory_lock` and `pg_advisory_unlock`, their
+`_shared` and `_xact` forms and `pg_advisory_unlock_all` take one bigint or
+two int keys and follow PostgreSQL 17. Session locks are counted, survive
+COMMIT and ROLLBACK and last until unlocked, `DISCARD ALL` or the end of the
+session. Transaction locks end with the transaction or with ROLLBACK TO. One
+session's holds never conflict with each other.
+
+They are kept in the same lock manager as row and table locks, so
+`lock_timeout`, `statement_timeout`, cancel and deadlock detection (40P01)
+cover them, also across kinds. `pg_locks` shows them as `advisory` with
+`classid`, `objid` and `objsubid` (1 for a bigint key, 2 for two ints). A
+session may hold 100,000 in each scope; more gives 53200.
+
+Waiting holds no engine lock and not the single-writer reservation, so other
+sessions go on writing and unlocking. A `SELECT` of nothing but these
+functions on constants, parameters or their `hashtext` also skips the schema lock, so that the
+holder's DDL doesn't wait for the waiter. Some waiters do hold more than in
+PostgreSQL, because of how they run:
+
+- a waiter in any other statement holds the schema lock in access mode, so
+  DDL by the holder gets 40P01 or makes a waiter get it;
+- a waiter in `DO` or `CALL`, or in a transaction that has run DDL, holds the
+  writer reservation, so a holder that then writes and can't proceed beside
+  it ends in 40P01.
+
 ## Session and admission
 
 The protocol session owns prepared statements, portals, settings, timer
 and cancel state. Its batch owns a private engine, including identity,
 temporary objects, notices, the procedural plan cache, transaction clock
 and savepoints. A schema generation change replaces definitions and
-invalidates cached plans. Parse and Describe can use committed definitions
+invalidates cached plans. A transaction with new objects of its own keeps
+them among the newer ones. Parse and Describe can use committed definitions
 before installer admission. Privileges are rechecked at execution. During
 standby replay Parse and Describe keep the previous definitions. Only a
 failed reload fences the server.
@@ -72,6 +102,40 @@ the new head. The session owns the lease through rollback or local
 publication. A failed connection drops the batch and undoes its writes.
 The installer releases the gate before synchronous replication waits.
 Backup boundaries, standby replay and promotion use the same gate.
+
+## Two-phase commit
+
+`PREPARE TRANSACTION 'gid'` does everything COMMIT does up to the
+install: deferred constraints and triggers fire, a private write set is
+validated, and a serializable transaction passes its SSI checks. It then
+writes one durable record (see [the catalog](catalog.md)) in a small
+store transaction of its own: the gid, owner, database, time,
+transaction ID, the logical log of the write set and the locks held. The
+session is outside the transaction afterwards. `COMMIT PREPARED` replays
+the log into a store transaction, deletes the record in that same
+transaction and publishes it as an ordinary commit, so a crash, a standby
+or a restored backup sees either the record or its effects.
+`ROLLBACK PREPARED` deletes the record. The locks are released after
+either. Both need the owner or a superuser, connected to the database of
+the record. A standby shows records and cannot finish them.
+
+Nothing of a prepared transaction is in the heap, so no other transaction
+sees it, and the rows its log names by TID stay where they are because it
+holds their row locks. The records are read and their locks taken before
+the server accepts connections, and again when a standby is promoted.
+
+A transaction on the private path keeps its log as it is. One that went
+to the serialized path (`TRUNCATE`, `DO`, a very large write) has its
+physical changes undone at PREPARE and keeps the same logical log, built
+from its command journal. It holds exclusive writer admission until it
+is finished, so every other writer of the database waits. It also gets a
+new transaction ID at COMMIT PREPARED: the rows' `xmin` differs from
+`pg_prepared_xacts.transaction`. A transaction that changed definitions
+cannot be prepared (`0A000`).
+
+Serializable predicate locks are kept in memory. After a restart a
+prepared serializable transaction keeps its row and table locks, but new
+serializable transactions no longer check conflicts against its reads.
 
 ## Snapshot bridge
 
@@ -135,19 +199,21 @@ serialized execution keeps its ID. Deviations: an ID that only locked
 rows or was only read back logs no decision, so it is no `xid=` target
 ([backup](backup.md)); pg_current_xact_id
 returns bigint, not xid8; a standby raises `XX000` "cannot assign
-TransactionIds during recovery"; xmin and xmax system columns and
-backend_xmin are not available.
+TransactionIds during recovery"; backend_xmin
+is not available. See [system columns](query.md#system-columns) for xmin.
 
 A reader registers and takes an Arc guard under that same mutex. All
 row accesses then borrow its session-local transaction, including index
 fetches, subqueries, joins, nested SQL and policy evaluation. Reader
 transactions have no live store owner. The installer route handles
-effectful calls and triggers. Foreign key checks can run against committed
+effectful calls. Foreign key checks can run against committed
 and private rows. The conservative classifier considers overloads, nested
 routine bodies, defaults, views, domain checks and defaults, and
 policies. It can serialize unrelated queries when an effectful
 definition is present. Existing row-local RLS restrictions remain in
-force. rattleDB has no user-defined operators, casts or aggregates. Each
+force. A user aggregate counts as its support functions do. A user operator
+or cast runs its function without naming it, so one with an effectful
+function makes every statement count as effectful. Each
 schema generation publishes a plain-data effect summary beside the
 definitions. Sessions classify outside the publication mutex and cache
 results per generation and text. They check that the generation did not
@@ -171,8 +237,27 @@ bootstraps a new primary image. No old reader crosses replay or promotion.
 
 ## Budget and reclamation
 
-`RATTLEDB_SNAPSHOT_BYTES` defaults to 268435456. Zero selects serialized
-operation. The cap charges encoded payloads, per-entry estimates and the
+`RATTLEDB_SNAPSHOT_BYTES` defaults to an eighth of the machine's memory,
+or of the container's limit if that is lower, and to 256 MB at least. Zero
+selects serialized operation.
+
+A database that outgrows the budget keeps its snapshots. Leaves that nobody
+has read lately go to a scratch file in the data directory and are read back
+when they are needed, so its reads are slower but still wait for nobody. The
+file is bounded by `RATTLEDB_SNAPSHOT_SCRATCH_BYTES`, by default four times
+the budget; zero turns it off. It has no name while it is open: it ends with
+the process, is in no backup, and nothing in it is needed after a crash. Each
+leaf in it has a CRC-32C. One that can't be read back fails the statement with
+`58030` or `XX001`, and the next commit builds the image from the store again.
+Published leaves never change, so each is written at most once. Changes
+of open transactions always stay in memory.
+
+A database that doesn't fit the budget and the file together reads through
+the buffer pool (`--buffers`, in pages of 8 kB, 128 MB by default). Its
+readers wait for writers, and an open REPEATABLE READ transaction holds up
+every writer until it ends.
+
+The cap charges encoded payloads, per-entry estimates and the
 installation journal. Private SQL values, replay logs and lock tables
 are outside this estimate. Private write sets have their own pool and
 per-transaction allowance (see [locking](locks.md#what-runs-privately));
@@ -181,8 +266,8 @@ failing. Each leaf charges a shared meter once while any root references
 it, and each root charges its unshared directory and journal. A new root
 that shares most leaves with a pinned old one costs only the changed
 leaves. This is still an estimate, not RSS. Candidate construction and
-temporary SQL memory are separate. If coverage exceeds the budget, the
-new decision disables the snapshot route. Previously pinned readers keep
+temporary SQL memory are separate. If coverage exceeds the budget and the
+scratch file, the new decision disables the snapshot route. Previously pinned readers keep
 their images. Any other failure to build an image also disables the
 route; the server is not fenced.
 
@@ -192,14 +277,15 @@ physically; deferred checks then run against the physical heap under
 exclusive writer admission. Only REPEATABLE READ raises `40001`, when
 its cut is stale.
 A disabled route retries a complete image after a backoff of 1, 2, 4,
-and up to 1024 decisions. It retries only once the last image size, or
-the whole budget after a failed complete build, fits beside the roots
-still pinned. A schema change, VACUUM, promotion or restart retries
+and up to 1024 decisions. Without a scratch file it retries only once the
+last image size, or the whole budget after a failed complete build, fits
+beside the roots still pinned. A schema change, VACUUM, promotion or restart retries
 immediately.
 
 Set `RATTLEDB_SNAPSHOT_CHECK=1` to compare each candidate against the entire
-physical heap and ordered index streams before committing. It is intended
-for tests and does not evaluate SQL twice.
+physical heap and ordered index streams before committing, apart from
+sequences, which are never read from an image. It is intended for tests and
+does not evaluate SQL twice.
 
 The last Arc release reclaims an obsolete directory and its unshared
 leaves immediately. No background scan is required. VACUUM runs through

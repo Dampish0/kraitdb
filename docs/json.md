@@ -31,6 +31,24 @@ the value as `None`. JSON null is a value whose `kind()` is `"null"`.
   NULL-key error. Use `finish()` for json or `finish_jsonb()` for jsonb.
   Empty groups yield None. Aggregates collect text until finalization.
 
+## Rows and arrays in SQL
+
+The engine (`crates/engine/src/rows.rs`) walks a value before it reaches
+`crates/json`, so `to_json`, `to_jsonb`, `row_to_json(record [, pretty])`,
+`array_to_json(anyarray [, pretty])`, the json and jsonb aggregates and
+the `build` functions all agree. Arrays become arrays and records become
+objects, to any depth up to 64. Numbers and booleans stay bare, except NaN
+and Infinity; json and jsonb are embedded; everything else is the string
+`types::format_json` writes, so dates are ISO 8601 whatever DateStyle is.
+An anonymous record names its fields `f1`, `f2`, ...; a subquery's row
+keeps the column names. Casts from a column type to json are not consulted.
+
+Going the other way, `json[b]_populate_record`, `_populate_recordset`,
+`_to_record` and `_to_recordset` build rows in FROM, the latter two with a
+column definition list (`AS x(a int, b text)`). Nested objects and arrays
+fill composite and array fields. `populate_record` may also stand in a
+SELECT list; the set-returning forms may not.
+
 ## Operations
 
 * `field(&str)`, `element(i32)` and `path(&[&str])` implement -> and #>.
@@ -92,7 +110,8 @@ starts with, like_regex and scalar methods. The regex subset has anchors,
 dot, literal characters, bracket ranges, negation, \d, \s, \w and
 *, +, ? quantifiers. Flags are i (ASCII), s, m and q. Grouping, counted
 repetition, alternation and full PostgreSQL regex syntax are unsupported.
-.datetime() returns 0A000. No record conversion is provided.
+.datetime() returns 0A000. The path language has no record conversion;
+rows convert in the engine, as below.
 
 Tree depth and path expression complexity are capped at 96 (54001).
 Path scanning accepts at most 4096 tokens. Intermediate step results have
@@ -113,3 +132,21 @@ Comparison uses sign(jsonb_cmp). Row sets use string_agg with a vertical
 bar separator and NULL for missing text. Path variables use {"v":4}.
 The test harness also exercises round trips, ordering, containment,
 malformed payloads, nesting and large input.
+
+## SQL/JSON
+
+PostgreSQL 17's forms work: `JSON_OBJECT`, `JSON_ARRAY` (values or a query),
+`JSON`, `JSON_SCALAR`, `JSON_SERIALIZE`, `JSON_ARRAYAGG`, `JSON_OBJECTAGG`,
+`x IS [NOT] JSON`, `JSON_EXISTS`, `JSON_VALUE`, `JSON_QUERY` and `JSON_TABLE`,
+with the strict and unique forms of the older JSON aggregates. As in
+PostgreSQL 17 there is no `KEY k VALUE v` spelling of a pair.
+
+The parser (`sql/src/parser/json.rs`) writes each form as a call named
+`#json <form> [flag | key=value]...`, so stored definitions keep them with no
+new format and column renames reach the expressions inside. `json_sql.rs`
+binds the call, `json_eval.rs` runs it, `json_table.rs` makes JSON_TABLE's
+rows and `json_deparse.rs` prints stored expressions.
+
+Limits: JSON_TABLE returns at most 10,000,000 rows a call (54000).
+`WITH UNIQUE KEYS` follows 1000 levels of nesting (54001). Paths have the
+limits above. Gaps are listed in compat.md.

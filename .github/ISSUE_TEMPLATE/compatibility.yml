@@ -1,0 +1,30 @@
+name: Compatibility report
+description: SQL, a driver, an ORM or a tool behaves differently than with PostgreSQL 17
+labels: ["compatibility"]
+body:
+  - type: textarea
+    id: sql
+    attributes:
+      label: Smallest SQL that shows it
+      description: Include the CREATE TABLE. For a driver or tool, name it and its version.
+      render: sql
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What rattleDB does
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What PostgreSQL 17 does
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: rattleDB release or commit
+    validations:
+      required: true

@@ -17,11 +17,11 @@ impl Engine {
     pub fn with_logins(store:Store,replication:Option<std::sync::Arc<repl::Node>>,reserved:BTreeSet<String>) -> Result<Engine,SqlError> {
         let tx = store.begin()?;
         let (tables, spaces, objects) = definition::load(&tx, None)?;
-        let mut engine = Engine { temporary: Temporary::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),
-            defining_view: std::cell::Cell::new(false),bindings: RefCell::new(None),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
+        let mut engine = Engine { temporary: Temporary::default(),returned: RefCell::default(),edits: 0,reading: Default::default(),view_depth: std::cell::Cell::new(0),view_role: std::cell::Cell::new(None),cleared: std::cell::Cell::new(false),path: RefCell::default(),
+            defining_view: std::cell::Cell::new(false),failed_build: None,bindings: RefCell::new(None),literals: RefCell::new(None),reach: RefCell::default(),subplans: std::cell::Cell::new(0),settings: Settings::new(""), tx_start: 0, stmt_start: 0,
             patterns: std::sync::Mutex::new(regex::Cache::new(32)), zone_memo: std::sync::Mutex::new(None), replication, reserved, admin: false, changed_catalog:false, counters: counters::Counters::default(),
-            tables, spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
-            locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, implicit_block: false, stale: false, dirty: false, params: None, cancel: None };
+            tables: tables.into(), spaces, virtuals: std::sync::Arc::new(system::definitions()), started: micros()?, objects, runtime: functions_user::Runtime::default(), stack: functions_user::CallStack::default(),
+            locals: Vec::new(), sql_arguments: false, plans: Plans::default(), store: Some(store), batch: RefCell::new(Some(tx)), changes:RefCell::new(changes::Changes::default()),images:RefCell::default(),journal:Default::default(),transitions:Default::default(),event: None,timing:constraints::Timing::default(),savepoints: Vec::new(), explicit: false, implicit_block: false, stale: false, dirty: false, params: None, cancel: None, memory: Default::default() };
         engine.counters.set_database(engine.store()?.space());
         // Cluster-wide entries move to the shared partition before any
         // upgrade below rewrites a role.
@@ -33,13 +33,14 @@ impl Engine {
         // specifies its backing tree, so normal startup reads no heap rows.
         let legacy: Vec<_> = engine.tables.values().filter(|t| !t.primary_key.is_empty() && t.indexes.is_empty()).cloned().collect();
         for mut table in legacy {
-            engine.primary(&mut table,None)?;
+            engine.primary(&mut table,None,&[])?;
             table.save(engine.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             engine.tables.insert(table.key(), table);
         }
+        if !engine.replication.as_ref().map_or(false, |node| node.standby()) { engine.drop_dangling_temporary()?; }
         if std::env::var("RATTLEDB_CHECK_INDEX").is_ok() {
             for table in engine.tables.values() {
-                for index in &table.indexes { index.check(table, &engine.tx()?,&engine)?; }
+                for index in &table.indexes { index.check(table, &engine)?; }
             }
         }
         // The upgraded objects belong to `rattledb`; `postgres` starts empty.
@@ -63,11 +64,11 @@ impl Engine {
         self.stale = true;
         let tx = self.store()?.begin()?;
         let (tables, spaces, objects) = definition::load(&tx, None)?;
-        self.tables = tables;
+        self.tables = tables.into();
         self.spaces = spaces;
         self.objects = objects;
         self.restore_counters();
-        self.invalidate();
+        self.current();
         self.stale = false;
         Ok(())
     }
@@ -86,16 +87,18 @@ impl Engine {
     pub(crate) fn reload_transaction(&mut self) -> Result<(), SqlError> {
         // Exception blocks can rewind a read-only SPI frame too. Its
         // definitions are already the ones pinned with the caller's cut.
+        self.absorb();
         if self.tx()?.read_view() {
+            if self.tx()?.redefined() { return self.merge_definitions(); }
             self.stale = false;
             return Ok(());
         }
         let (tables, spaces, objects) = definition::load(&self.tx()?, self.cancel.as_deref())?;
-        self.tables = tables;
+        self.tables = tables.into();
         self.spaces = spaces;
         self.objects = objects;
         self.restore_counters();
-        self.invalidate();
+        self.current();
         self.stale = false;
         Ok(())
     }
@@ -139,6 +142,8 @@ impl Engine {
     /// announcements are dropped only after the outcome is published.
     pub fn end_batch(&mut self, commit: bool) -> Result<(), SqlError> {
         let result = self.end_transaction(commit);
+        self.temporary.cursors.end(commit && result.is_ok());
+        self.temporary.signals.end(commit && result.is_ok());
         exclusion::finish(self);
         result
     }
@@ -152,10 +157,12 @@ impl Engine {
         }
         self.timing = constraints::Timing::default();
         self.savepoints.clear();
+        self.temporary.large.close_all();
         self.explicit = false;
         if let Some(mut tx) = self.batch.get_mut().take() {
             let dirty = std::mem::take(&mut self.dirty);
             let data = std::mem::take(&mut tx.temp);
+            data.untouch();
             if !commit {
                 self.counters.flush(false);
                 self.finish_temporary(data,false)?;
@@ -171,6 +178,7 @@ impl Engine {
                 return Err(e);
             }
             self.counters.flush(true);
+            self.settings.commit();
             self.finish_temporary(data,true)?;
         }
         Ok(())
@@ -178,7 +186,9 @@ impl Engine {
 
     /// Cached SPI plans skip run(), so check permissions again at execution.
     pub(crate) fn check_write(&self, name: &str) -> Result<(), SqlError> {
-        let private = matches!(name,"INSERT"|"UPDATE"|"DELETE"|"nextval()"|"setval()") && self.tx()?.private_writer();
+        let private = (matches!(name,"INSERT"|"UPDATE"|"DELETE"|"MERGE") && !self.reading.nested || matches!(name,"nextval()"|"setval()"))
+            && self.tx()?.private_writer()
+            || !matches!(name,"INSERT"|"UPDATE"|"DELETE"|"MERGE"|"nextval()"|"setval()") && self.tx()?.defining();
         if !name.is_empty() && !private { self.tx()?.deny(); }
         if !name.is_empty() && ((!private && self.tx()?.read_view()) || self.settings.read_only() || self.replication.as_ref().map_or(false, |n| n.standby())) {
             return Err(SqlError::new("25006", format!("cannot execute {} in a read-only transaction", name)));
@@ -196,24 +206,26 @@ impl Engine {
         }
         if command == "SAVEPOINT" {
             let mark = self.tx()?.mark();
-            let mut timing = self.timing.clone();
-            timing.entered = exclusion::enter(self);
-            self.savepoints.push((name.to_string(), mark, self.settings.clone(),timing));
+            let timing = self.timing.moment(exclusion::enter(self));
+            let marks = (self.temporary.cursors.mark(),self.temporary.signals.mark(),self.temporary.large.mark());
+            self.savepoints.push((name.to_string(), mark, self.settings.clone(),timing,marks));
             return Ok(QueryResult::command("SAVEPOINT".to_string()));
         }
-        let i = self.savepoints.iter().rposition(|(n,_,_,_)| n == name)
+        let i = self.savepoints.iter().rposition(|(n,_,_,_,_)| n == name)
             .ok_or_else(|| SqlError::new("3B001", format!("savepoint \"{}\" does not exist", name)))?;
         if command == "RELEASE SAVEPOINT" {
             self.savepoints.truncate(i);
             return Ok(QueryResult::command("RELEASE".to_string()));
         }
-        let (_, mark, settings,timing) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
+        let (_, mark, settings,timing,(cursors,signals,large)) = self.savepoints.get(i).ok_or_else(no_transaction)?.clone();
         self.batch.get_mut().as_mut().ok_or_else(no_transaction)?.rollback_to(mark)?;
         self.savepoints.truncate(i.saturating_add(1));
-        let entered = timing.entered;
-        self.timing = timing;
+        self.temporary.cursors.rewind(cursors);
+        self.temporary.signals.rewind(signals);
+        self.temporary.large.rewind(large);
+        self.timing.rewind(&timing);
         // Work after ROLLBACK TO is still inside the savepoint.
-        exclusion::leave(self,entered,None);
+        exclusion::leave(self,timing.exclusion,None);
         self.settings = settings;
         self.settings.start()?;
         self.stale = true;

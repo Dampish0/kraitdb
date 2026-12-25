@@ -1,0 +1,140 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+select c.cfgname from pg_ts_config c where c.oid = 'simple'::regconfig;
+--
+columns: cfgname (name 19)
+row: simple
+tag: SELECT 1
+
+=== #2 (line 3)
+select c.cfgname from pg_ts_config c where 'english'::regconfig = c.oid;
+--
+columns: cfgname (name 19)
+row: english
+tag: SELECT 1
+
+=== #3 (line 4)
+select d.dictname from pg_ts_dict d where d.oid = 'simple'::regdictionary;
+--
+columns: dictname (name 19)
+row: simple
+tag: SELECT 1
+
+=== #4 (line 5)
+select 'simple'::regconfig = 3748::oid, 'simple'::regconfig <> 3748::int, 'simple'::regdictionary = 3765::bigint, 'simple'::regdictionary > 3765::oid;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | f
+tag: SELECT 1
+
+=== #5 (line 6)
+select 'simple'::regconfig = 'simple'::regconfig, 'simple'::regconfig = 'english'::regconfig;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | f
+tag: SELECT 1
+
+=== #6 (line 7)
+select 'simple'::regconfig::oid, 'simple'::regdictionary::oid, 'simple'::regconfig::int8, 'simple'::regconfig::int4;
+--
+columns: oid (oid 26) | oid (oid 26) | int8 (int8 20) | int4 (int4 23)
+row: 3748 | 3765 | 3748 | 3748
+tag: SELECT 1
+
+=== #7 (line 8)
+select 'simple'::regconfig = 'x'::text;
+--
+ERROR 42883 operator does not exist: regconfig = text [position 28]
+
+=== #8 (line 9)
+select obj_description('simple'::regconfig, 'pg_ts_config'), obj_description('simple'::regdictionary, 'pg_ts_dict');
+--
+columns: obj_description (text 25) | obj_description (text 25)
+row: simple configuration | simple dictionary: just lower case and check for stopword
+tag: SELECT 1
+
+=== #9 (line 10)
+select count(*) from pg_ts_config_map where mapcfg = 'simple'::regconfig and mapdict = 'simple'::regdictionary;
+--
+columns: count (int8 20)
+row: 19
+tag: SELECT 1
+
+=== #10 (line 12)
+select * from a.b.c.d;
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.d [position 15]
+
+=== #11 (line 13)
+create table a.b.c.d.e(i int);
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.d.e [position 14]
+
+=== #12 (line 14)
+insert into a.b.c.d values (1);
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.d [position 13]
+
+=== #13 (line 15)
+create view a.b.c.d as select 1;
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.d [position 13]
+
+=== #14 (line 16)
+alter table a.b.c.d add x int;
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.d [position 13]
+
+=== #15 (line 17)
+truncate a.b.c.d;
+--
+ERROR 42601 improper qualified name (too many dotted names): a.b.c.d [position 10]
+
+=== #16 (line 19)
+create schema so_a;
+--
+tag: CREATE SCHEMA
+
+=== #17 (line 20)
+create schema so_b;
+--
+tag: CREATE SCHEMA
+
+=== #18 (line 21)
+create schema so_c;
+--
+tag: CREATE SCHEMA
+
+=== #19 (line 22)
+create table so_a.t(i int);
+--
+tag: CREATE TABLE
+
+=== #20 (line 23)
+create table so_b.t(i int);
+--
+tag: CREATE TABLE
+
+=== #21 (line 24)
+create table so_b.u(i int);
+--
+tag: CREATE TABLE
+
+=== #22 (line 25)
+drop schema so_c, so_a;
+--
+ERROR 2BP01 cannot drop desired object(s) because other objects depend on them
+
+=== #23 (line 26)
+drop schema so_a, so_b, so_c cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA
+
+=== #24 (line 27)
+select nspname from pg_namespace where nspname like 'so\__';
+--
+columns: nspname (name 19)
+tag: SELECT 0

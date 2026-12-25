@@ -1,0 +1,24 @@
+//! The row's place at the end of each stored key, proved in `proofs/`: `specs/Lib.antt` says what the bytes are.
+
+use storage::Tid;
+use types::SqlError;
+
+/// The key as a leaf stores it: the encoded columns, then the row's place, so that equal columns still differ.
+pub(crate) fn physical(mut key: Vec<u8>, tid: Tid) -> Vec<u8>
+    ensures { result ≡ key ++ specs.suffix tid.0 tid.1 }
+{
+    key.extend_from_slice(&tid.0.to_be_bytes());
+    key.extend_from_slice(&tid.1.to_be_bytes());
+    key
+}
+
+/// Splits a stored key again. A key with no columns before the row's place is damage.
+pub(crate) fn unpack(key: &[u8]) -> Result<(&[u8], Tid), SqlError>
+    ensures { specs.Unpacked key.now result }
+{
+    match key {
+        [prefix @ .., a, b, c, d, e, f] if !prefix.is_empty() =>
+            Ok((prefix, (u32::from_be_bytes([*a, *b, *c, *d]), u16::from_be_bytes([*e, *f])))),
+        _ => Err(crate::corrupt()),
+    }
+}

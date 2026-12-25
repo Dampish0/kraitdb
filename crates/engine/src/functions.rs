@@ -18,6 +18,26 @@ pub(super) fn bind(binder: &mut Binder, name: &str, args: Vec<Bound>, at: usize)
     let n = args.len();
     let first = args.first().map_or(Unknown, |a| a.ty);
     let second = args.get(1).map_or(Unknown, |a| a.ty);
+    if let (Some(a), "to_json" | "to_jsonb" | "row_to_json" | "array_to_json") = (args.first(), name) {
+        if a.ty == Unknown {
+            return Err(if name == "row_to_json" && matches!(a.kind, Kind::Const(Value::Text(_))) {
+                SqlError::at("0A000", "input of anonymous composite types is not implemented".to_string(), a.pos)
+            } else {
+                SqlError::new("42804", "could not determine polymorphic type because input has type unknown".to_string())
+            });
+        }
+    }
+    if name == "row_to_json" && matches!(first, Named(_)) && !binder.composite(first) {
+        return Err(not_exist_function(name, &args, at));
+    }
+    if matches!(name, "json_populate_record" | "jsonb_populate_record") && matches!(n, 2 | 3) {
+        if !binder.composite(first) || first.oid() == 2249 {
+            return Err(SqlError::new("42804", format!("first argument of {} must be a row type", name)));
+        }
+        let json = if name.starts_with("jsonb") { Jsonb } else { Json };
+        let params = [Unknown, json, Bool].into_iter().take(n).collect();
+        return scalar::bind(binder, name, args, params, first, at);
+    }
     if let Some((params,ty)) = scalar::signature(name, &args) {
         return scalar::bind(binder, name, args, params, ty, at);
     }

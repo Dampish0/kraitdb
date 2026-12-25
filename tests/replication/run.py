@@ -573,6 +573,158 @@ def restarts():
         print("STOP/CONT reconnect, primary undo, 30 standby kills,", count, "writes passed")
 
 
+def longrows():
+    """Rows over several pages: in the backup, streamed, cut off by kills, undone and promoted."""
+    def same(p, r):
+        caught_up(p, r)
+        for q in ("select i, length(v), md5(v), n from t order by i", "select count(*), sum(length(v)) from t where n >= 0",
+                  "select i from t where n between 3 and 40 order by i"):
+            assert query(p, q).rows == query(r, q).rows, q
+
+    def text(i, size):
+        return f"(select string_agg(md5(({i}*1000+g)::text), '') from generate_series(1,{size}) g)"
+
+    with cluster() as (a, b, c):
+        a.start()
+        with connect(0) as p:
+            query(p, "create table t(i int primary key, v text, n int); create index on t(n)")
+            for i in range(20):
+                query(p, f"insert into t values({i}, {text(i, 100 + 150 * i)}, {i})")
+            b.backup()
+            b.start(0)
+            with connect(1) as r:
+                same(p, r)
+            for i in range(20, 60):
+                query(p, f"insert into t values({i}, {text(i, rng.randrange(1, 4000))}, {i})")
+                # Longer, shorter, short enough for one page, and gone.
+                j = rng.randrange(i)
+                query(p, (f"update t set v = {text(j + 100, rng.randrange(1, 4000))} where i = {j}",
+                          f"update t set v = 'short' where i = {j}", f"update t set n = n + 1 where i = {j}",
+                          f"delete from t where i = {j}")[i % 4])
+                if i % 10 == 7:
+                    query(p, "vacuum full t")
+                if i % 8 == 0:
+                    b.stop(True)
+                    b.start(0)
+            # A backup of a table that moves to new files again and again.
+            with ThreadPoolExecutor(1) as pool:
+                copying = pool.submit(c.backup)
+                moves = 0
+                while not copying.done() or moves < 3:
+                    query(p, "vacuum full t")
+                    moves += 1
+                copying.result()
+            c.start(0)
+            with connect(2) as r:
+                same(p, r)
+            c.stop()
+            query(p, f"begin; insert into t values(900, {text(9, 9000)}, 9); rollback")
+            query(p, f"insert into t values(901, {text(9, 160000)}, 9)")
+            with connect(1) as r:
+                same(p, r)
+                assert query(r, "select length(v) from t where i = 901").rows == [["5120000"]]
+            query(p, "vacuum t")
+            query(p, f"insert into t select 1000 + g, repeat(md5(g::text), 700), g from generate_series(1, 40) g")
+            with connect(1) as r:
+                same(p, r)
+            # Restart has to undo these on the primary, and the standby follows.
+            query(p, "begin; update t set v = v || repeat('y', 20000)", "T")
+            a.stop(True)
+        a.start()
+        with connect(0) as p, connect(1) as r:
+            same(p, r)
+            kept = query(p, "select i, md5(v), n from t order by i").rows
+        a.stop(True)
+        with connect(1) as r:
+            assert scalar(r, "pg_promote()") == "t"
+        with connect(1) as r:
+            assert query(r, "select i, md5(v), n from t order by i").rows == kept
+            query(r, f"insert into t values(2000, {text(20, 3000)}, 1); update t set v = v || 'z' where i > 1000")
+            after = query(r, "select i, md5(v), n from t order by i").rows
+        b.stop(True)
+        b.start()
+        with connect(1) as r:
+            assert query(r, "select i, md5(v), n from t order by i").rows == after
+        b.stop()
+    print(f"long rows: base backup during {moves} VACUUM FULL, streaming with 5 standby kills, undo, promotion and restart kept every value")
+
+
+def reuse():
+    """Index pages that VACUUM frees and later rows take again: streamed, in a
+    backup taken meanwhile, cut off by kills, and on the promoted standby."""
+    first, end = 0, 0
+
+    def move(p, rows):
+        """Add rows at the end of the queue, and take all but 30 away."""
+        nonlocal first, end
+        query(p, f"insert into q select lpad(n::text, 9, '0') || repeat('k', 600), n from generate_series({end}, {end + rows - 1}) n")
+        end += rows
+        first = max(first, end - 30)
+        query(p, f"delete from q where id < '{first:09}'")
+        query(p, "vacuum q")
+
+    def held(c):
+        """The queue by its index alone, both ways. The check at the start read the index too."""
+        query(c, "set enable_seqscan = off")
+        want = [[str(n)] for n in range(first, end)]
+        assert query(c, "select n from q where id >= '' order by id").rows == want, (first, end)
+        assert query(c, "select n from q where id >= '' order by id desc").rows == want[::-1], (first, end)
+
+    def size(c):
+        return int(scalar(c, "pg_relation_size('q_pkey')"))
+
+    with cluster() as (a, b, c):
+        a.start()
+        with connect(0) as p:
+            query(p, "create table q(id text primary key, n int)")
+            move(p, 200)
+            b.backup()
+            b.start(0)
+            for i in range(24):
+                move(p, rng.randrange(1, 200))
+                if i % 6 == 5:
+                    b.stop(True)
+                    b.start(0)
+            with connect(1) as r:
+                caught_up(p, r)
+                held(r)
+                assert size(r) == size(p)
+            with ThreadPoolExecutor(1) as pool:
+                copying = pool.submit(c.backup)
+                turns = 0
+                while not copying.done() or turns < 5:
+                    move(p, 100)
+                    turns += 1
+                copying.result()
+            c.start(0)
+            with connect(2) as r:
+                caught_up(p, r)
+                held(r)
+            c.stop()
+            c.start(0)
+            c.stop()
+            assert size(p) < end * 200, (size(p), end)
+            with connect(1) as r:
+                caught_up(p, r)
+        a.stop(True)
+        with connect(1) as r:
+            assert scalar(r, "pg_promote()") == "t"
+        with connect(1) as r:
+            held(r)
+            before, passed = size(r), end
+            for _ in range(20):
+                move(r, 100)
+            held(r)
+            grown = size(r) - before
+            assert grown < (end - passed) * 200, (grown, end - passed)
+        b.stop(True)
+        b.start()
+        with connect(1) as r:
+            held(r)
+        b.stop()
+    print(f"{end} rows went through a queue whose index grew to {before + grown} bytes: 4 standby kills, a backup during {turns} VACUUM, promotion")
+
+
 def failover():
     total = races = 0
     promoted = []
@@ -867,7 +1019,7 @@ def databases():
 
 
 if __name__ == "__main__":
-    cases = (baseline, wire, converge, restarts, failover, slots, databases, measure)
+    cases = (baseline, wire, converge, restarts, longrows, reuse, failover, slots, databases, measure)
     chosen = sys.argv[1:] or [f.__name__ for f in cases]
     for name in chosen:
         next(f for f in cases if f.__name__ == name)()

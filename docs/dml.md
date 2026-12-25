@@ -15,6 +15,29 @@ Use nextval, currval, lastval, setval and pg_get_serial_sequence.
 Sequence names participate in search_path, regclass and the shared relation
 namespace. Serial and identity defaults use the counter's catalog OID.
 ALTER TABLE SET SCHEMA moves owned sequences. DROP SCHEMA CASCADE drops them.
+
+A stored expression that names a sequence depends on it: the literal given
+to nextval, currval or setval, or cast to regclass, is kept as the sequence's
+OID. DROP SEQUENCE reports 2BP01 while column or domain defaults, table or
+domain CHECKs, row policies, views, routine argument defaults, SQL-standard
+routine bodies or trigger WHEN conditions use it. CASCADE removes them; a
+domain whose default uses the sequence goes with the columns of that type.
+DROP TABLE, ALTER TABLE DROP COLUMN and DROP IDENTITY apply the same rules
+to the sequences that they drop, as do DROP SCHEMA and DROP OWNED. There is
+no dependency record: the drop reads the stored expressions.
+
+DISCARD TEMP and the end of a session remove, without a notice, what depends
+on a temporary sequence, so a permanent column loses that default. If the
+server stops first, loading the database removes it.
+
+The same rules apply to the user functions and types that stored definitions
+use, and to generated columns, index expressions and index predicates that
+call a function.
+
+Generated column and index expressions don't pin sequence literals yet, so
+they don't depend on those and fail when the sequence is gone. When several
+objects are dropped at once, the lines of the detail can be in another order
+than PostgreSQL's.
 pg_sequence, pg_sequences, pg_class and information_schema.sequences expose
 definitions. As in PostgreSQL 17 the last view omits identity sequences.
 
@@ -109,6 +132,40 @@ COLUMN IF EXISTS, ALTER COLUMN TYPE with USING, and RENAME CONSTRAINT.
 A type change evaluates USING against each old tuple and rebuilds indexes.
 REINDEX and type changes allocate replacement tree OIDs.
 
+### Assigning to a part of a column
+
+`UPDATE t SET c.x = 1`, `SET c.lines[2].price = 5` and
+`INSERT INTO t(id, c.x, a[1])` change a field of a composite column, an
+element of an array, or any path of both (`crates/engine/src/places.rs`).
+Several targets of one column apply in order, and the parts that no target
+names keep their value, or are NULL in a new row. INSERT takes such targets
+with VALUES, a query and in MERGE. DEFAULT can't fill a part (`0A000`).
+
+### Copying a table's definition
+
+`CREATE TABLE t (LIKE source [INCLUDING | EXCLUDING ...], ...)` lives in
+`crates/engine/src/like.rs`. The columns take the place of the LIKE clause,
+with their types and NOT NULL. `COMMENTS`, `COMPRESSION`, `CONSTRAINTS`,
+`DEFAULTS`, `GENERATED`, `IDENTITY`, `INDEXES`, `STORAGE` and `ALL` copy the
+rest; `STATISTICS` has nothing to copy yet. A copied default keeps using the
+source's sequence, a copied identity gets its own. The source can be a table,
+a view or a composite type.
+
+### Storage parameters
+
+`WITH (...)`, `ALTER ... SET (...)` and `RESET (...)`, `SET STORAGE`,
+`SET COMPRESSION`, `REPLICA IDENTITY`, `n_distinct` and `CHECK ... NO INHERIT`
+are checked, kept and shown in the system tables and by pg_dump
+(`crates/engine/src/parameters.rs`). The storage engine has one page layout
+and no separate TOAST tables (a [long row](store.md) stays in its table's
+heap, uncompressed), so they change nothing about how rows are stored;
+`toast.` parameters are checked and then dropped. Of the view options,
+`security_invoker` and `check_option` take effect; `security_barrier` is only
+recorded. Parameters of GIN and GiST indexes can't be changed later.
+
+`ALTER TABLE`, `ALTER VIEW`, `ALTER MATERIALIZED VIEW` and `ALTER INDEX` accept
+`IF EXISTS`.
+
 ## DML
 
 INSERT VALUES and INSERT SELECT accept ON CONFLICT with a column list
@@ -120,11 +177,56 @@ expressions and requires the index predicate's
 conjuncts in the inference WHERE. An omitted target considers partial
 indexes only when the proposed tuple qualifies.
 
+Subqueries in RETURNING, ON CONFLICT DO UPDATE, MERGE actions and policy
+checks read the tables as they were when the statement began: the engine
+hides the statement's own writes from them. Functions follow their
+volatility, except that a STABLE function called in RETURNING sees the
+statement's rows, where PostgreSQL's doesn't.
+
 INSERT, UPDATE and DELETE support RETURNING expressions, including binary
 portals and PL/pgSQL INTO. UPDATE FROM and DELETE USING materialize the
 source using the SELECT join executor. Each target row uses the first
 match in execution order. Make the match unique for deterministic results.
 A bare star includes joined inputs. Use target_alias.* for only the target.
+
+## Persistence
+
+`CREATE UNLOGGED TABLE` and `ALTER TABLE ... SET LOGGED | UNLOGGED` record the
+persistence and show it in `pg_class.relpersistence`, with PostgreSQL's foreign
+key rules between the two kinds. The data stays fully logged, so it survives a
+crash and reaches standbys, unlike in PostgreSQL. Unlogged sequences give 0A000.
+
+## MERGE
+
+`MERGE INTO target USING source ON condition` takes MATCHED, NOT MATCHED
+[BY TARGET] and NOT MATCHED BY SOURCE clauses with UPDATE, DELETE, INSERT
+or DO NOTHING, and RETURNING with `merge_action()`. It works in WITH, as a
+data-changing CTE, in PL/pgSQL, in prepared statements and in EXPLAIN.
+Each action kind is an ordinary INSERT, UPDATE or DELETE queue, so
+constraints, triggers, row security, privileges and auto-updatable or
+INSTEAD OF views behave as for those statements. All rows are decided,
+and existing target rows locked, before any is written.
+
+The source drives a nested loop. An ON equality between the first key
+column of a plain index and a source column probes that index, unless a
+NOT MATCHED BY SOURCE clause needs every target row. There are no other
+join strategies, so EXPLAIN shows nested loops where PostgreSQL may hash.
+
+MERGE runs beside other writers, in a
+[private write set](locks.md#what-runs-privately). A target row that a
+clause will change is locked and waited for as for UPDATE and DELETE. In
+READ COMMITTED a row that changed meanwhile is joined and the WHEN
+conditions are tested again on its newest version; one that left the join
+or was deleted leaves its source row NOT MATCHED, and the target row NOT
+MATCHED BY SOURCE. REPEATABLE READ raises `40001`. An inserted key that
+another transaction holds is waited for and raises `23505`.
+
+Differences from PostgreSQL:
+
+- Row security on a view's base table filters rows silently; it does not
+  raise the USING-expression error.
+- System columns cannot be used in WHEN conditions, and ON must be
+  boolean.
 
 ## Constraints
 
@@ -142,8 +244,10 @@ CASCADE, SET NULL and SET DEFAULT. DELETE actions may name a subset
 of columns for SET NULL or SET DEFAULT. Checks run at statement end.
 PRIMARY KEY, UNIQUE, btree exclusion and foreign keys support DEFERRABLE
 and SET CONSTRAINTS. INITIALLY DEFERRED allows a transaction to repair a
-violation before COMMIT or SET CONSTRAINTS IMMEDIATE. Savepoints preserve
-the modes and pending checks. Deferrable unique and exclusion checks
+violation before COMMIT or SET CONSTRAINTS IMMEDIATE. A name there may have a
+schema; without one, the first schema on the search path that has it decides. Rows that functions,
+procedures and triggers write are checked in the same way. Savepoints and
+exception blocks preserve the modes and pending checks. Deferrable unique and exclusion checks
 scan the affected table under the writer reservation. Deferred foreign
 keys recheck only keys touched by writes or parent removals. RESTRICT and cascading actions run immediately.
 UNIQUE NULLS NOT DISTINCT compares NULLs as equal. EXCLUDE supports
@@ -167,6 +271,24 @@ TABLE_NAME and CONSTRAINT_NAME for row constraint violations.
 TRUNCATE CASCADE emits a notice for each additional table. All target
 tables must pass TRUNCATE checks before the first BEFORE trigger fires.
 See [query execution](query.md#ctes-and-from) for data-modifying CTEs.
+
+## Rows written twice
+
+One statement changes a row at most once. `commands.rs` keeps a journal of the
+rows written while a statement runs, by the statement itself, by functions it
+calls and by triggers, so that a second write of a row can be told apart:
+
+- Another query of the same WITH, or the same UPDATE or DELETE through a join,
+  wrote it: the later write skips the row. ON CONFLICT DO UPDATE and MERGE
+  fail with 21000.
+- A function in WHERE, SET or RETURNING, or a BEFORE trigger, wrote it: 27000,
+  and the statement is rolled back. A change of the row in an AFTER trigger
+  avoids this.
+- A row that another query of the WITH inserted isn't visible and is left
+  alone.
+
+A change that an exception block undid doesn't count. `pg_trigger_depth()`
+tells a trigger whether another one caused it.
 
 ## Savepoints
 

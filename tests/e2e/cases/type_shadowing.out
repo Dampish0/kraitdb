@@ -1,0 +1,92 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 4)
+-- setup
+drop schema if exists w19orm_types cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 5)
+create schema w19orm_types;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 6)
+set search_path = w19orm_types;
+--
+tag: SET
+
+=== #4 (line 7)
+create domain "text" as int;
+--
+tag: CREATE DOMAIN
+
+=== #5 (line 8)
+create type "date" as enum ('a');
+--
+tag: CREATE TYPE
+
+=== #6 (line 9)
+create type w19orm_types.plain as enum ('p');
+--
+tag: CREATE TYPE
+
+=== #7 (line 10)
+create table nc(a w19orm_types."text", b "date", c text, d w19orm_types."date"[], e plain);
+--
+tag: CREATE TABLE
+
+=== #8 (line 11)
+select format_type(atttypid, -1) from pg_attribute where attrelid = 'nc'::regclass and attnum > 0 order by attnum;
+--
+columns: format_type (text 25)
+row: w19orm_types.text
+row: date
+row: text
+row: w19orm_types.date[]
+row: plain
+tag: SELECT 5
+
+=== #9 (line 12)
+select t.typname, pg_type_is_visible(t.oid), n.nspname from pg_type t join pg_namespace n on n.oid = t.typnamespace where typname in ('text', 'date', '_date', 'plain') order by 1, 3;
+--
+columns: typname (name 19) | pg_type_is_visible (bool 16) | nspname (name 19)
+row: _date | t | pg_catalog
+row: _date | f | w19orm_types
+row: date | t | pg_catalog
+row: date | f | w19orm_types
+row: plain | t | w19orm_types
+row: text | t | pg_catalog
+row: text | f | w19orm_types
+tag: SELECT 7
+
+=== #10 (line 13)
+select 'w19orm_types.date'::regtype, 'date'::regtype, 'w19orm_types.text'::regtype, pg_typeof(null::w19orm_types."date");
+--
+columns: regtype (? 2206) | regtype (? 2206) | regtype (? 2206) | pg_typeof (? 2206)
+row: w19orm_types.date | date | w19orm_types.text | w19orm_types.date
+tag: SELECT 1
+
+=== #11 (line 14)
+set search_path = w19orm_types, pg_catalog;
+--
+tag: SET
+
+=== #12 (line 15)
+select pg_type_is_visible('w19orm_types.date'::regtype);
+--
+columns: pg_type_is_visible (bool 16)
+row: t
+tag: SELECT 1
+
+=== #13 (line 16)
+reset search_path;
+--
+tag: RESET
+
+=== #14 (line 17)
+drop schema w19orm_types cascade;
+--
+notice: NOTICE 00000 drop cascades to 4 other objects
+tag: DROP SCHEMA

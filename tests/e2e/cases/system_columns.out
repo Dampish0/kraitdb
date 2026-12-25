@@ -1,0 +1,403 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP SCHEMA IF EXISTS w18_system CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE SCHEMA w18_system;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+SET search_path = w18_system;
+--
+tag: SET
+
+=== #4 (line 5)
+CREATE TABLE t(id int PRIMARY KEY, v text);
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+INSERT INTO t VALUES (1,'a') RETURNING ctid, xmin = txid_current()::text::xid, xmax, cmin, cmax;
+--
+columns: ctid (? 27) | ?column? (bool 16) | xmax (? 28) | cmin (? 29) | cmax (? 29)
+row: "(0,1)" | t | 0 | 0 | 0
+tag: INSERT 0 1
+
+=== #6 (line 7)
+INSERT INTO t VALUES (2,'b'),(3,'b') RETURNING id, xmax = 0, ctid IS NOT NULL;
+--
+columns: id (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: 2 | t | t
+row: 3 | t | t
+tag: INSERT 0 2
+
+=== #7 (line 8)
+SELECT pg_typeof(ctid), pg_typeof(xmin), pg_typeof(xmax) FROM t WHERE id = 1;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: tid | xid | xid
+tag: SELECT 1
+
+=== #8 (line 9)
+SELECT xmax, cmin, cmax, xmin = xmin, xmin <> xmax FROM t ORDER BY id;
+--
+columns: xmax (? 28) | cmin (? 29) | cmax (? 29) | ?column? (bool 16) | ?column? (bool 16)
+row: 0 | 0 | 0 | t | t
+row: 0 | 0 | 0 | t | t
+row: 0 | 0 | 0 | t | t
+tag: SELECT 3
+
+=== #9 (line 10)
+CREATE TABLE seen AS SELECT id, xmin::text AS was FROM t;
+--
+tag: SELECT 3
+
+=== #10 (line 11)
+UPDATE t SET v = 'a2' FROM seen s WHERE t.id = 1 AND s.id = 1 AND t.xmin = s.was::xid;
+--
+tag: UPDATE 1
+
+=== #11 (line 12)
+SELECT t.xmin <> s.was::xid, v FROM t JOIN seen s USING (id) WHERE id = 1;
+--
+columns: ?column? (bool 16) | v (text 25)
+row: t | a2
+tag: SELECT 1
+
+=== #12 (line 13)
+UPDATE t SET v = 'a3' FROM seen s WHERE t.id = 1 AND s.id = 1 AND t.xmin = s.was::xid;
+--
+tag: UPDATE 0
+
+=== #13 (line 14)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #14 (line 15)
+UPDATE t SET v = 'a4' WHERE id = 1 RETURNING xmin = txid_current()::text::xid, xmax = 0;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: UPDATE 1
+transaction status: T
+
+=== #15 (line 16)
+SELECT xmin = txid_current()::text::xid, v FROM t WHERE id = 1;
+--
+columns: ?column? (bool 16) | v (text 25)
+row: t | a4
+tag: SELECT 1
+transaction status: T
+
+=== #16 (line 17)
+COMMIT;
+--
+tag: COMMIT
+
+=== #17 (line 18)
+SELECT id, xmin IS NOT NULL, ctid IS NOT NULL FROM t WHERE id = 3 FOR UPDATE;
+--
+columns: id (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: 3 | t | t
+tag: SELECT 1
+
+=== #18 (line 19)
+SELECT count(ctid), min(ctid) <= max(ctid) FROM t;
+--
+columns: count (int8 20) | ?column? (bool 16)
+row: 3 | t
+tag: SELECT 1
+
+=== #19 (line 20)
+SELECT id FROM t WHERE ctid = (SELECT ctid FROM t WHERE id = 2);
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT a.id, b.id FROM t a JOIN t b ON a.ctid = b.ctid ORDER BY a.id;
+--
+columns: id (int4 23) | id (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+tag: SELECT 3
+
+=== #21 (line 22)
+SELECT id FROM t a WHERE EXISTS (SELECT 1 FROM t u WHERE u.ctid = a.ctid) ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #22 (line 23)
+SELECT id, (SELECT a.ctid IS NOT NULL) FROM t a ORDER BY id;
+--
+columns: id (int4 23) | ?column? (bool 16)
+row: 1 | t
+row: 2 | t
+row: 3 | t
+tag: SELECT 3
+
+=== #23 (line 24)
+INSERT INTO t VALUES (1,'z') ON CONFLICT (id) DO UPDATE SET v = 'c' RETURNING xmax = 0, v;
+--
+columns: ?column? (bool 16) | v (text 25)
+row: f | c
+tag: INSERT 0 1
+
+=== #24 (line 25)
+INSERT INTO t VALUES (4,'b') ON CONFLICT (id) DO UPDATE SET v = 'c' RETURNING xmax = 0, v;
+--
+columns: ?column? (bool 16) | v (text 25)
+row: t | b
+tag: INSERT 0 1
+
+=== #25 (line 26)
+DELETE FROM t a USING t b WHERE a.ctid < b.ctid AND a.v = b.v RETURNING a.v, a.xmax <> 0;
+--
+columns: v (text 25) | ?column? (bool 16)
+row: b | t
+row: b | t
+tag: DELETE 2
+
+=== #26 (line 27)
+SELECT count(*), count(DISTINCT v) FROM t;
+--
+columns: count (int8 20) | count (int8 20)
+row: 2 | 2
+tag: SELECT 1
+
+=== #27 (line 28)
+DELETE FROM t WHERE ctid IN (SELECT ctid FROM t WHERE v = 'b') RETURNING v;
+--
+columns: v (text 25)
+row: b
+tag: DELETE 1
+
+=== #28 (line 29)
+SELECT * FROM t ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | c
+tag: SELECT 1
+
+=== #29 (line 30)
+CREATE TEMP TABLE tt(a int);
+--
+tag: CREATE TABLE
+
+=== #30 (line 31)
+INSERT INTO tt VALUES (1),(1),(2) RETURNING ctid IS NOT NULL, xmin IS NOT NULL;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+row: t | t
+row: t | t
+tag: INSERT 0 3
+
+=== #31 (line 32)
+DELETE FROM tt a USING tt b WHERE a.ctid < b.ctid AND a.a = b.a;
+--
+tag: DELETE 1
+
+=== #32 (line 33)
+SELECT a, xmax = 0 FROM tt ORDER BY a;
+--
+columns: a (int4 23) | ?column? (bool 16)
+row: 1 | t
+row: 2 | t
+tag: SELECT 2
+
+=== #33 (line 34)
+SELECT relname, ctid IS NOT NULL, xmin IS NOT NULL FROM pg_class WHERE relname = 't' AND relnamespace = 'w18_system'::regnamespace;
+--
+columns: relname (name 19) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t
+tag: SELECT 1
+
+=== #34 (line 35)
+CREATE VIEW vw AS SELECT ctid, xmin, id FROM t;
+--
+tag: CREATE VIEW
+
+=== #35 (line 36)
+SELECT id, ctid IS NOT NULL, xmin IS NOT NULL FROM vw ORDER BY id;
+--
+columns: id (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: 1 | t | t
+tag: SELECT 1
+
+=== #36 (line 37)
+CREATE FUNCTION f() RETURNS bool LANGUAGE plpgsql AS $$ DECLARE x xid; c tid; BEGIN SELECT xmin, ctid INTO x, c FROM t ORDER BY id LIMIT 1; RETURN x IS NOT NULL AND c IS NOT NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #37 (line 38)
+SELECT f();
+--
+columns: f (bool 16)
+row: t
+tag: SELECT 1
+
+=== #38 (line 39)
+CREATE TABLE k(x xid, c tid PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #39 (line 40)
+INSERT INTO k VALUES ('12','(3,4)'), ('-1','(0,9)');
+--
+tag: INSERT 0 2
+
+=== #40 (line 41)
+SELECT * FROM k ORDER BY c;
+--
+columns: x (? 28) | c (? 27)
+row: 4294967295 | "(0,9)"
+row: 12 | "(3,4)"
+tag: SELECT 2
+
+=== #41 (line 42)
+SELECT x = '12', x = 12, x <> 12, c > '(3,3)' FROM k ORDER BY c;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: f | f | t | f
+row: t | t | f | t
+tag: SELECT 2
+
+=== #42 (line 43)
+SELECT '(0,1)'::tid, '(4, 5)'::tid, '4294967295'::xid, ' 7 '::xid;
+--
+columns: tid (? 27) | tid (? 27) | xid (? 28) | xid (? 28)
+row: "(0,1)" | "(4,5)" | 4294967295 | 7
+tag: SELECT 1
+
+=== #43 (line 44)
+SELECT '{"(0,1)","(2,3)"}'::tid[], '{5,6}'::xid[];
+--
+columns: tid (? 1010) | xid (? 1011)
+row: "{\"(0,1)\",\"(2,3)\"}" | {5,6}
+tag: SELECT 1
+
+=== #44 (line 45)
+SELECT '(0)'::tid;
+--
+ERROR 22P02 invalid input syntax for type tid: "(0)" [position 8]
+
+=== #45 (line 46)
+SELECT 'abc'::xid;
+--
+ERROR 22P02 invalid input syntax for type xid: "abc" [position 8]
+
+=== #46 (line 47)
+SELECT 5::xid;
+--
+ERROR 42846 cannot cast type integer to xid [position 9]
+
+=== #47 (line 48)
+SELECT xmin::int FROM t;
+--
+ERROR 42846 cannot cast type xid to integer [position 12]
+
+=== #48 (line 49)
+SELECT xmin < xmin FROM t;
+--
+ERROR 42883 operator does not exist: xid < xid [position 13]
+
+=== #49 (line 50)
+SELECT * FROM t ORDER BY xmin;
+--
+ERROR 42883 could not identify an ordering operator for type xid [position 26]
+
+=== #50 (line 51)
+SELECT max(xmin) FROM t;
+--
+ERROR 42883 function max(xid) does not exist [position 8]
+
+=== #51 (line 52)
+CREATE TABLE bad(ctid int);
+--
+ERROR 42701 column name "ctid" conflicts with a system column name
+
+=== #52 (line 53)
+CREATE TABLE bad(a int, xmin text);
+--
+ERROR 42701 column name "xmin" conflicts with a system column name
+
+=== #53 (line 54)
+ALTER TABLE t ADD COLUMN cmax int;
+--
+ERROR 42701 column name "cmax" conflicts with a system column name
+
+=== #54 (line 55)
+ALTER TABLE t RENAME COLUMN v TO xmax;
+--
+ERROR 42701 column name "xmax" conflicts with a system column name
+
+=== #55 (line 56)
+CREATE TABLE bad AS SELECT 1 AS xmin;
+--
+ERROR 42701 column name "xmin" conflicts with a system column name
+
+=== #56 (line 57)
+CREATE TABLE bad(a int CHECK (ctid IS NOT NULL));
+--
+ERROR 42P10 system column "ctid" reference in check constraint is invalid [position 31]
+
+=== #57 (line 58)
+CREATE INDEX ON t(ctid);
+--
+ERROR 0A000 index creation on system columns is not supported
+
+=== #58 (line 59)
+UPDATE t SET ctid = '(0,1)';
+--
+ERROR 0A000 cannot assign to system column "ctid" [position 14]
+
+=== #59 (line 60)
+INSERT INTO t(ctid) VALUES ('(0,1)');
+--
+ERROR 42703 column "ctid" of relation "t" does not exist [position 15]
+
+=== #60 (line 61)
+SELECT s.ctid FROM (SELECT * FROM t) s;
+--
+ERROR 42703 column s.ctid does not exist [position 8]
+
+=== #61 (line 62)
+SELECT ctid FROM t a, t b;
+--
+ERROR 42702 column reference "ctid" is ambiguous [position 8]
+
+=== #62 (line 63)
+SELECT nope.ctid FROM t;
+--
+ERROR 42P01 missing FROM-clause entry for table "nope" [position 8]
+
+=== #63 (line 64)
+CREATE VIEW plain AS SELECT * FROM t;
+--
+tag: CREATE VIEW
+
+=== #64 (line 65)
+SELECT ctid FROM plain;
+--
+ERROR 42703 column "ctid" does not exist [position 8]
+
+=== #65 (line 67)
+-- setup
+DROP SCHEMA w18_system CASCADE;
+--
+(setup: output not checked)

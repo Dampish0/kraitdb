@@ -29,7 +29,13 @@ impl<'a> Parser<'a> {
             }
             let wildcard = self.peek_n(n).kind == TokenKind::Dot
                 && self.peek_n(n.saturating_add(1)).kind == TokenKind::Op(String::from("*"));
-            if wildcard && (quoted || !is_reserved(&text)) {
+            let after = self.peek_n(n.saturating_add(2)).kind.clone();
+            let continued = match &after {
+                TokenKind::Op(_) | TokenKind::DoubleColon | TokenKind::LBracket => true,
+                TokenKind::Word { text, quoted: false } => matches!(text.as_str(), "is" | "isnull" | "notnull"),
+                _ => false,
+            };
+            if wildcard && !continued && (quoted || !is_reserved(&text)) {
                 let mut parts = Vec::new();
                 for _ in 0..n.saturating_add(2) {
                     if let TokenKind::Word { text, .. } = self.bump().kind { parts.push(text); }
@@ -58,29 +64,48 @@ impl<'a> Parser<'a> {
         let lateral = !dml && self.eat_kw("lateral");
         let rows = !dml && self.is_kw("rows") && self.is_kw_n(1,"from");
         let mut rows_from = Vec::new();
+        let mut item_columns = Vec::new();
         if rows { self.bump(); self.bump(); self.expect(&TokenKind::LParen)?; }
         let position = self.start();
         let derived = if !dml && self.eat(&TokenKind::LParen) { Some(self.subquery()?) } else { None };
-        if self.is_kw("only") {
-            return Err(unsupported("ONLY", self.start()));
-        }
+        // The functions written without parentheses, as PostgreSQL takes in FROM.
+        let bare = !dml && derived.is_none() && matches!(self.keyword(), Some("current_date" | "current_time" | "current_timestamp"
+            | "localtime" | "localtimestamp" | "current_user" | "session_user" | "user" | "current_role" | "current_catalog"
+            | "current_schema"));
+        let only = derived.is_none() && self.eat_kw("only");
+        let enclosed = only && self.eat(&TokenKind::LParen);
+        let mut called = None;
         let name = if derived.is_some() {
             QualifiedName { schema: None, name: String::new(), position }
+        } else if bare {
+            let call = self.primary()?;
+            let name = match &call.kind { ExprKind::Function { name, .. } => name.clone(), _ => return Err(self.unexpected()) };
+            called = Some(call);
+            QualifiedName { schema: None, name, position }
         } else {
             self.qualified_name()?
         };
-        let function = if !dml && derived.is_none() && self.is(&TokenKind::LParen) {
-            let call = self.function_call(match &name.schema {
+        if enclosed { self.expect(&TokenKind::RParen)?; }
+        if derived.is_none() && !only && self.is_op("*") { self.bump(); }
+        let function = if let Some(call) = called {
+            let ord = self.eat_kw("with");
+            if ord { self.expect_kw("ordinality")?; }
+            Some((call, ord))
+        } else if !dml && !only && derived.is_none() && self.is(&TokenKind::LParen) {
+            let mut call = self.function_call(match &name.schema {
                 Some(s) if s != "pg_catalog" => format!("{}\0{}",s,name.name),
                 _ => name.name.clone(),
             }, position)?;
+            if name.schema.as_deref() == Some("pg_catalog") { super::expr::written_builtin(&mut call); }
             if rows {
+                item_columns.push(self.item_definitions()?);
                 while self.eat(&TokenKind::Comma) {
                     let f = self.qualified_name()?;
                     rows_from.push(self.function_call(match &f.schema {
                         Some(s) if s != "pg_catalog" => format!("{}\0{}",s,f.name),
                         _ => f.name,
                     },f.position)?);
+                    item_columns.push(self.item_definitions()?);
                 }
                 self.expect(&TokenKind::RParen)?;
             }
@@ -88,32 +113,153 @@ impl<'a> Parser<'a> {
             if ord { self.expect_kw("ordinality")?; }
             Some((call, ord))
         } else { None };
-        let alias = if self.eat_kw("as") {
-            Some(self.col_id()?.name)
-        } else {
-            match self.peek().kind.clone() {
-                TokenKind::Word { text, quoted }
-                    if quoted || !(is_reserved(&text) || is_type_func_keyword(&text) || (dml && text == "set")) =>
-                {
-                    self.bump();
-                    Some(text)
-                }
-                _ => None,
+        // `f() AS (a int)` names no alias.
+        let unnamed = function.is_some() && self.is_kw("as") && self.peek_n(1).kind == TokenKind::LParen;
+        if unnamed { self.bump(); }
+        let alias = if unnamed { None } else { self.table_alias(dml)? };
+        let mut column_types = Vec::new();
+        let columns = if unnamed {
+            self.column_definitions(&mut column_types)?
+        } else if !dml && alias.is_some() && self.is(&TokenKind::LParen) {
+            if function.is_some() && self.typed_columns() {
+                self.column_definitions(&mut column_types)?
+            } else {
+                self.name_list()?
             }
-        };
-        let columns = if !dml && alias.is_some() && self.is(&TokenKind::LParen) {
-            self.name_list()?
         } else {
             Vec::new()
         };
         if (lateral && derived.is_none() || rows) && function.is_none() { return Err(unsupported("LATERAL", position)); }
-        Ok(TableRef { lateral, rows_from, name, alias, columns, derived, function })
+        let sample = if !dml && derived.is_none() && function.is_none() && self.eat_kw("tablesample") {
+            Some(Box::new(self.sample()?))
+        } else { None };
+        if item_columns.iter().all(Vec::is_empty) { item_columns.clear(); }
+        Ok(TableRef { sample, lateral, rows_from, item_columns, name, alias, columns, column_types, derived, function, system_columns: self.system_columns, known: Vec::new(), only, nested: None })
+    }
+
+    /// What follows `TABLESAMPLE`.
+    fn sample(&mut self) -> Result<Sample, SqlError> {
+        let method = self.qualified_name()?;
+        self.expect(&TokenKind::LParen)?;
+        let mut args = Vec::new();
+        loop {
+            args.push(self.expr()?);
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        self.expect(&TokenKind::RParen)?;
+        let repeatable = if self.eat_kw("repeatable") {
+            self.expect(&TokenKind::LParen)?;
+            let seed = self.expr()?;
+            self.expect(&TokenKind::RParen)?;
+            Some(seed)
+        } else { None };
+        Ok(Sample { method, args, repeatable })
+    }
+
+    fn table_alias(&mut self, dml: bool) -> Result<Option<String>, SqlError> {
+        if self.eat_kw("as") { return Ok(Some(self.col_id()?.name)); }
+        Ok(match self.peek().kind.clone() {
+            TokenKind::Word { text, quoted }
+                if quoted || !(is_reserved(&text) || is_type_func_keyword(&text) || (dml && text == "set")) =>
+            {
+                self.bump();
+                Some(text)
+            }
+            _ => None,
+        })
+    }
+
+    /// The `AS (a int, ...)` of one function inside `ROWS FROM(...)`.
+    fn item_definitions(&mut self) -> Result<Vec<(Ident, TypeName)>, SqlError> {
+        if !self.eat_kw("as") { return Ok(Vec::new()); }
+        let mut types = Vec::new();
+        let names = self.column_definitions(&mut types)?;
+        Ok(names.into_iter().zip(types).collect())
+    }
+
+    /// Whether the list at `(` gives types: `(a int, ...)` rather than `(a, ...)`.
+    fn typed_columns(&mut self) -> bool {
+        matches!(self.peek_n(1).kind, TokenKind::Word { .. })
+            && !matches!(self.peek_n(2).kind, TokenKind::Comma | TokenKind::RParen)
+    }
+
+    fn column_definitions(&mut self, types: &mut Vec<TypeName>) -> Result<Vec<Ident>, SqlError> {
+        self.expect(&TokenKind::LParen)?;
+        let mut names = Vec::new();
+        loop {
+            names.push(self.col_id()?);
+            types.push(self.type_name()?);
+            if !self.eat(&TokenKind::Comma) { break; }
+        }
+        self.expect(&TokenKind::RParen)?;
+        Ok(names)
     }
 
     pub(super) fn from_item(&mut self) -> Result<FromItem, SqlError> {
-        let first = self.table_ref(false)?;
-        let mut joins = Vec::new();
-        while matches!(self.keyword(), Some("join" | "natural" | "cross" | "inner" | "left" | "right" | "full")) {
+        let mut item = self.join_operand()?;
+        self.joins(&mut item)?;
+        Ok(item)
+    }
+
+    fn at_join(&self) -> bool {
+        matches!(self.keyword(), Some("join" | "natural" | "cross" | "inner" | "left" | "right" | "full"))
+    }
+
+    /// Whether the parenthesis here opens a joined table and not a query.
+    fn at_joined_table(&self) -> bool {
+        let mut leading = 0usize;
+        while self.peek_n(leading).kind == TokenKind::LParen { leading = leading.saturating_add(1); }
+        if leading == 0 { return false; }
+        let word = |n: usize, words: &[&str]| matches!(&self.peek_n(n).kind,
+            TokenKind::Word { text, quoted: false } if words.contains(&text.as_str()));
+        if !word(leading, &["select","with","values","table"]) { return true; }
+        // A query is in the innermost one. What follows its end says whether
+        // the next one out holds a longer query or a table made of it.
+        let mut open = leading;
+        let mut at = leading;
+        loop {
+            let next = at.saturating_add(1);
+            match self.peek_n(at).kind {
+                TokenKind::LParen => open = open.saturating_add(1),
+                TokenKind::RParen => {
+                    open = open.saturating_sub(1);
+                    if open == 0 { return false; }
+                    if open < leading && self.peek_n(next).kind != TokenKind::RParen &&
+                        !word(next, &["union","intersect","except","order","limit","offset","fetch","for"]) { return true; }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            at = next;
+        }
+    }
+
+    /// A table, or a joined table in parentheses. The joins of the latter
+    /// stay as they are when more joins follow, since those bind to the left.
+    fn join_operand(&mut self) -> Result<FromItem, SqlError> {
+        if !self.at_joined_table() { return Ok(FromItem { first: self.table_ref(false)?, joins: Vec::new() }); }
+        let position = self.start();
+        self.bump();
+        self.enter()?;
+        let inner = self.at_joined_table();
+        let item = self.from_item()?;
+        self.leave();
+        if item.joins.is_empty() && !inner { return Err(self.unexpected()); }
+        self.expect(&TokenKind::RParen)?;
+        let Some(alias) = self.table_alias(false)? else { return Ok(item); };
+        let columns = if self.is(&TokenKind::LParen) { self.name_list()? } else { Vec::new() };
+        // Only the alias can be named from outside, as for a subquery.
+        let query = Select { items: vec![SelectItem::Wildcard { position }], from: vec![item], ..Select::default() };
+        Ok(FromItem { first: TableRef { derived: Some(Box::new(query)), alias: Some(alias), columns, ..Self::unnamed(position) }, joins: Vec::new() })
+    }
+
+    fn unnamed(position: usize) -> TableRef {
+        TableRef { sample: None, lateral: false, rows_from: Vec::new(), function: None, derived: None, name: QualifiedName { schema: None, name: String::new(), position },
+            alias: None, columns: Vec::new(), column_types: Vec::new(), item_columns: Vec::new(), system_columns: 0, known: Vec::new(), only: false, nested: None }
+    }
+
+    fn joins(&mut self, item: &mut FromItem) -> Result<(), SqlError> {
+        while self.at_join() {
             let natural = self.eat_kw("natural");
             let cross = !natural && self.eat_kw("cross");
             let kind = if cross {
@@ -130,7 +276,17 @@ impl<'a> Parser<'a> {
             };
             if kind != JoinKind::Inner { self.eat_kw("outer"); }
             self.expect_kw("join")?;
-            let table = self.table_ref(false)?;
+            let position = self.start();
+            let mut right = self.join_operand()?;
+            // `a JOIN b JOIN c ON p ON q`: the joins before the condition are the operand's.
+            if !natural && !cross && self.at_join() {
+                self.enter()?;
+                self.joins(&mut right)?;
+                self.leave();
+            }
+            let table = if right.joins.is_empty() { right.first } else {
+                TableRef { nested: Some(Box::new(right)), ..Self::unnamed(position) }
+            };
             let condition = if natural {
                 JoinCondition::Natural
             } else if cross {
@@ -141,57 +297,122 @@ impl<'a> Parser<'a> {
                 self.expect_kw("on")?;
                 JoinCondition::On(self.expr()?)
             };
-            joins.push(Join { kind, table, condition });
+            item.joins.push(Join { kind, table, condition });
         }
-        Ok(FromItem { first, joins })
+        Ok(())
     }
 
     pub(super) fn query_start(&self) -> bool {
-        matches!(self.keyword(), Some("select" | "with" | "values"))
+        matches!(self.keyword(), Some("select" | "with" | "values" | "table"))
+    }
+
+    /// Whether the parenthesis at the cursor opens a query rather than an
+    /// expression: `((SELECT ..) UNION ..)`, or a query only parenthesised.
+    /// `Some(true)` if a set operation or a query clause follows one of
+    /// them. Looks ahead over at most 64 parentheses.
+    pub(super) fn parenthesised_query(&self) -> Option<bool> {
+        let parens = (0..=64).take_while(|&n| self.peek_n(n).kind == TokenKind::LParen).count();
+        if parens == 0 || parens > 64 || !matches!(self.keyword_n(parens), Some("select" | "with" | "values" | "table")) {
+            return None;
+        }
+        for level in 0..parens {
+            let mut open = 0usize;
+            let mut at = level;
+            loop {
+                match self.peek_n(at).kind {
+                    TokenKind::LParen => open = open.saturating_add(1),
+                    TokenKind::RParen => { open = open.saturating_sub(1); if open == 0 { break; } }
+                    _ => {}
+                }
+                at = at.saturating_add(1);
+                if self.pos.saturating_add(at) >= self.tokens.len() { return None; }
+            }
+            let after = at.saturating_add(1);
+            if matches!(self.keyword_n(after), Some("union" | "intersect" | "except" | "order" | "limit" | "offset" | "fetch" | "for")) {
+                return Some(true);
+            }
+            if self.peek_n(after).kind != TokenKind::RParen { return None; }
+        }
+        Some(false)
     }
 
     /// The caller consumed '('. Keep query recursion bounded independently
     /// of expression recursion, including subqueries in FROM.
     pub(super) fn subquery(&mut self) -> Result<Box<Select>, SqlError> {
-        if self.query_depth >= 16 { return Err(too_deep(self.start())); }
         if !self.query_start() && !self.is(&TokenKind::LParen) { return Err(unsupported("non-SELECT subqueries", self.start())); }
-        self.enter()?;
-        self.query_depth += 1;
-        let q = self.select()?;
-        self.query_depth -= 1;
-        self.leave();
+        let q = self.nested_select()?;
         self.expect(&TokenKind::RParen)?;
         Ok(Box::new(q))
+    }
+
+    /// A query inside another one.
+    pub(super) fn nested_select(&mut self) -> Result<Select, SqlError> {
+        let at = self.start();
+        if self.query_depth >= MAX_QUERIES { return Err(too_deep(at)); }
+        // Counted apart from `depth`, which the expression around it uses.
+        self.query_depth += 1;
+        let (tallest, below) = (self.tallest.replace(0), std::mem::take(&mut self.below));
+        let q = self.select()?;
+        let total = self.tallest.replace(tallest).saturating_add(self.below).saturating_add(1);
+        if total > MAX_TOTAL { return Err(too_deep(at)); }
+        self.below = below.max(total);
+        self.query_depth -= 1;
+        Ok(q)
     }
 
     pub(super) fn branch(&mut self) -> Result<Select, SqlError> {
         if self.eat(&TokenKind::LParen) { return Ok(*self.subquery()?); }
         if self.eat_kw("values") {
             // Small inline tables share UNION ALL's column coercions.
-            let mut rows: Option<Select> = None;
-            let mut height = 0usize;
+            let mut rows = Vec::new();
             loop {
                 self.expect(&TokenKind::LParen)?;
                 let mut row = Select::default();
                 loop {
                     let alias = Some(format!("column{}", row.items.len().saturating_add(1)));
-                    row.items.push(SelectItem::Expr { expr: self.expr()?, alias });
+                    let expr = self.expr()?;
+                    // `t.*` is each column of `t`, as in a select list.
+                    row.items.push(match expr.kind {
+                        ExprKind::Column { table: Some(table), name } if name == crate::WHOLE_ROW =>
+                            SelectItem::TableWildcard { table, position: expr.position },
+                        _ => SelectItem::Expr { expr, alias },
+                    });
                     if !self.eat(&TokenKind::Comma) { break; }
                 }
                 self.expect(&TokenKind::RParen)?;
-                rows = Some(match rows {
-                    None => row,
-                    Some(left) => {
-                        height += 1;
-                        if height > 64 { return Err(too_deep(self.start())); }
-                        let set = Some(Box::new(Compound { op: SetOp::Union, all: true, left, right: row, height }));
-                        Select { set, ..Select::default() }
-                    }
-                });
-                if !self.eat(&TokenKind::Comma) { return rows.ok_or_else(|| self.unexpected()); }
+                rows.push(row);
+                if !self.eat(&TokenKind::Comma) { break; }
             }
+            let mut rows = rows.into_iter();
+            let left = rows.next().ok_or_else(|| self.unexpected())?;
+            return Ok(match rows.next() {
+                None => left,
+                Some(right) => {
+                    let set = Compound { op: SetOp::Union, all: true, left, right, rows: Some(rows.collect()), height: 1 };
+                    Select { set: Some(Box::new(set)), ..Select::default() }
+                }
+            });
+        }
+        if self.is_kw("table") {
+            // `TABLE t` is short for `SELECT * FROM t`.
+            // Nothing in the text stands for the columns.
+            let position = usize::MAX;
+            self.bump();
+            let only = self.eat_kw("only");
+            let name = self.qualified_name()?;
+            if !only && self.is_op("*") { self.bump(); }
+            return Ok(Select {
+                items: vec![SelectItem::Wildcard { position }],
+                from: vec![FromItem {
+                    first: TableRef { sample: None, column_types:Vec::new(), item_columns: Vec::new(), lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None,
+                        columns: Vec::new(), system_columns: self.system_columns, known: Vec::new(), only, nested: None },
+                    joins: Vec::new(),
+                }],
+                ..Select::default()
+            });
         }
         self.expect_kw("select")?;
+        if self.query_depth == 0 { self.branches = self.branches.saturating_add(1); }
         let distinct = if self.eat_kw("distinct") {
             let mut keys = Vec::new();
             if self.eat_kw("on") {
@@ -215,9 +436,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        if self.is_kw("into") {
-            return Err(unsupported("SELECT INTO", self.start()));
-        }
+        if self.eat_kw("into") { self.into_target()?; }
         let mut from = Vec::new();
         if self.eat_kw("from") {
             from.push(self.from_item()?);
@@ -227,11 +446,13 @@ impl<'a> Parser<'a> {
         let mut group_by = Vec::new();
         let mut group_distinct = false;
         let mut sets = Vec::new();
+        let mut grouping = Vec::new();
         if self.eat_kw("group") {
             self.expect_kw("by")?;
             group_distinct = self.eat_kw("distinct");
             if !group_distinct { self.eat_kw("all"); }
-            sets = self.group_list(&mut group_by, "product", 0)?;
+            sets = self.group_list(&mut group_by, "product", 0, &mut grouping)?;
+            if grouping.iter().all(|g| matches!(g, Grouping::Keys(k) if !k.is_empty())) { grouping.clear(); }
         }
         let having = if self.eat_kw("having") { Some(self.expr()?) } else { None };
         let mut windows = Vec::new();
@@ -243,12 +464,31 @@ impl<'a> Parser<'a> {
                 if !self.eat(&TokenKind::Comma) { break; }
             }
         }
-        Ok(Select { distinct, items, from, filter, group_by, group_distinct, sets, having, windows, ..Select::default() })
+        Ok(Select { distinct, items, from, filter, group_by, group_distinct, sets, grouping, having, windows, ..Select::default() })
+    }
+
+    /// The target of `SELECT .. INTO`, kept aside until the statement is
+    /// whole: only the first branch of a statement's own query may have it.
+    fn into_target(&mut self) -> Result<(), SqlError> {
+        let named = |p: &Self| matches!(p.peek_n(1).kind, TokenKind::Word { .. });
+        let temporary = matches!(self.keyword(), Some("temp" | "temporary")) && named(self);
+        if temporary { self.bump(); }
+        let unlogged = !temporary && self.is_kw("unlogged") && named(self);
+        if unlogged { self.bump(); }
+        self.eat_kw("table");
+        let name = self.qualified_name()?;
+        if self.query_depth > 0 { return Err(into_refused(name.position)); }
+        if self.branches > 1 {
+            return Err(SqlError::at(codes::SYNTAX_ERROR,
+                String::from("INTO is only allowed on first SELECT of UNION/INTERSECT/EXCEPT"), name.position));
+        }
+        self.into = Some(IntoTarget { name, temporary, unlogged });
+        Ok(())
     }
 
     /// Expand alternatives as lists of key indexes. Cap both the number
     /// and width before taking a Cartesian product.
-    pub(super) fn group_list(&mut self, keys: &mut Vec<Expr>, mode: &str, depth: usize) -> Result<Vec<Vec<usize>>,SqlError> {
+    pub(super) fn group_list(&mut self, keys: &mut Vec<Expr>, mode: &str, depth: usize, shape: &mut Vec<Grouping>) -> Result<Vec<Vec<usize>>,SqlError> {
         if depth > 16 { return Err(too_deep(self.start())); }
         let mut out = if mode == "sets" { Vec::new() } else { vec![Vec::new()] };
         let mut prefix = Vec::new();
@@ -257,17 +497,34 @@ impl<'a> Parser<'a> {
                 self.bump(); self.bump(); Some("sets")
             } else if matches!(self.keyword(),Some("rollup"|"cube")) && self.peek_n(1).kind == TokenKind::LParen {
                 if self.eat_kw("cube") { Some("cube") } else { self.bump(); Some("rollup") }
-            } else if self.is(&TokenKind::LParen) { Some("product") } else { None };
+            } else { None };
             let mut next = if let Some(kind) = nested {
                 self.expect(&TokenKind::LParen)?;
+                let mut inner = Vec::new();
                 let v = if self.is(&TokenKind::RParen) { vec![Vec::new()] }
-                    else { self.group_list(keys,kind,depth + 1)? };
+                    else { self.group_list(keys,kind,depth + 1,&mut inner)? };
+                shape.push(Grouping::Nested(kind,inner));
                 self.expect(&TokenKind::RParen)?;
                 v
+            } else if self.is(&TokenKind::LParen) && self.peek_n(1).kind == TokenKind::RParen {
+                self.bump(); self.bump();
+                shape.push(Grouping::Keys(Vec::new()));
+                vec![Vec::new()]
             } else {
-                if keys.len() >= 512 { return Err(too_deep(self.start())); }
-                keys.push(self.expr()?);
-                vec![vec![keys.len().saturating_sub(1)]]
+                // `(a, b)` is a list of keys; `(a + b) / 2` is one.
+                let mut set = Vec::new();
+                let mut stack = vec![self.expr()?];
+                while let Some(mut e) = stack.pop() {
+                    if !matches!(&e.kind, ExprKind::Function { name, .. } if name == "row") || !self.opens(e.position) {
+                        if keys.len() >= 512 { return Err(too_deep(self.start())); }
+                        set.push(keys.len());
+                        keys.push(e);
+                    } else if let ExprKind::Function { args, .. } = &mut e.kind {
+                        stack.extend(std::mem::take(args).into_iter().rev());
+                    }
+                }
+                shape.push(Grouping::Keys(set.clone()));
+                vec![set]
             };
             match mode {
                 "sets" => out.extend(next),
@@ -297,6 +554,12 @@ impl<'a> Parser<'a> {
         Ok(out)
     }
 
+    /// Whether a parenthesis starts at `position`.
+    fn opens(&self, position: usize) -> bool {
+        self.tokens.binary_search_by_key(&position, |t| t.start).ok()
+            .and_then(|i| self.tokens.get(i)).map_or(false, |t| t.kind == TokenKind::LParen)
+    }
+
     /// The upper tier consumes only INTERSECT. Each tier folds to the left.
     pub(super) fn set_expr(&mut self, upper: bool) -> Result<Select, SqlError> {
         let mut left = if upper { self.branch()? } else { self.set_expr(true)? };
@@ -313,8 +576,8 @@ impl<'a> Parser<'a> {
             let right = if upper { self.branch()? } else { self.set_expr(true)? };
             let height = left.set.as_ref().map_or(0, |s| s.height)
                 .max(right.set.as_ref().map_or(0, |s| s.height)).saturating_add(1);
-            if height > 64 { return Err(too_deep(at)); }
-            let set = Some(Box::new(Compound { op, all, left, right, height }));
+            if height > MAX_CHAIN { return Err(too_deep(at)); }
+            let set = Some(Box::new(Compound { op, all, left, right, rows: None, height }));
             left = Select { set, ..Select::default() };
         }
         Ok(left)
@@ -381,7 +644,7 @@ impl<'a> Parser<'a> {
                     else if self.eat_kw("materialized") { Some(true) } else { None };
                 self.expect(&TokenKind::LParen)?;
                 let mut change = None;
-                let query = if matches!(self.keyword(),Some("insert"|"update"|"delete")) {
+                let query = if matches!(self.keyword(),Some("insert"|"update"|"delete"|"merge")) {
                     if !top { return Err(SqlError::at("0A000","WITH clause containing a data-modifying statement must be at the top level".to_string(),name.position)); }
                     change = Some(Box::new(self.statement()?));
                     self.expect(&TokenKind::RParen)?;
@@ -410,6 +673,7 @@ impl<'a> Parser<'a> {
                 if !self.eat(&TokenKind::Comma) { break; }
             }
         }
+        if top { self.branches = 0; }
         Ok(ctes)
     }
 
@@ -467,8 +731,15 @@ impl<'a> Parser<'a> {
                     else { self.expect_kw("update")?; 3 };
                 let mut targets = Vec::new();
                 if self.eat_kw("of") {
-                    targets.push(self.col_id()?);
-                    while self.eat(&TokenKind::Comma) { targets.push(self.col_id()?); }
+                    loop {
+                        let position = self.start();
+                        targets.push(self.col_id()?);
+                        if self.is(&TokenKind::Dot) {
+                            let clause = match strength { 0 => "FOR KEY SHARE", 1 => "FOR SHARE", 2 => "FOR NO KEY UPDATE", _ => "FOR UPDATE" };
+                            return Err(SqlError::at("42601",format!("{} must specify unqualified relation names",clause),position));
+                        }
+                        if !self.eat(&TokenKind::Comma) { break; }
+                    }
                 }
                 let nowait = self.eat_kw("nowait");
                 let skip = !nowait && self.eat_kw("skip");

@@ -13,12 +13,16 @@ pub fn typmod(t: Type,a: &Array<Value>,n: usize,explicit: bool) -> Res<Value> {
             Value::Number(v.coerce(p,s)?)
         }
         Value::Bpchar(v) => types::bpchar(v,n,explicit)?,
+        Value::Bit(v) => Value::Bit(types::fit_bits(v,n,false,explicit)?),
+        Value::Varbit(v) => Value::Varbit(types::fit_bits(v,n,true,explicit)?),
         Value::Text(v) => {
             if !explicit && v.chars().skip(n).any(|c| c != ' ') {
                 return Err(SqlError::new("22001",format!("value too long for type character varying({})",n)));
             }
             Value::Text(v.chars().take(n).collect())
         }
+        Value::Timetz(v,z) => Value::Timetz(types::temporal_modify(v, i32::try_from(n).unwrap_or(-1))?,*z),
+        Value::Temporal(v) => Value::Temporal(types::temporal_modify(v, i32::try_from(n).unwrap_or(-1))?),
         _ => x.clone(),
     }))
 }
@@ -127,6 +131,8 @@ pub fn unnest(args: &[Value]) -> Res<Vec<Row>> {
 
 fn subscript(name: &str,args: &[Value],ty: Type) -> Res<Value> {
     use Value::*;
+    if ty == Type::Hstore { return crate::hstore_ext::assign(args); }
+    if ty.geo().is_some() && name.starts_with("#set") { return crate::geometry::assign(name,args); }
     let set = name.starts_with("#set");
     let empty = array::Array::empty();
     let mut iter = args.iter();

@@ -46,6 +46,23 @@ pub(super) fn pair(rel: u32, spec: &Spec, key: &[Value], tid: Tid, restore: bool
     Ok(bytes)
 }
 
+/// Relation, address, whether the edit added the pair, and the key.
+pub(super) type PairEdit = (u32, Tid, bool, Vec<Value>);
+
+/// Read back an undo payload that `pair` wrote.
+pub(super) fn parse_pair(bytes: &[u8]) -> Result<PairEdit, SqlError> {
+    let mut input = Input(bytes);
+    let added = match input.byte()? { 3 => true, 4 => false, _ => return Err(corrupt()) };
+    let rel = input.word()?;
+    let tid = (input.word()?, input.short()?);
+    input.byte()?;
+    for _ in 0..input.byte()? {
+        input.word()?;
+        input.byte()?;
+    }
+    Ok((rel, tid, added, decode_row(input.0)?))
+}
+
 pub(super) fn relation(bytes: &[u8]) -> Result<u32, SqlError> {
     let mut input = Input(bytes);
     if !matches!(input.byte()?, 3 | 4) { return Err(corrupt()); }
@@ -64,11 +81,9 @@ pub(super) fn inverse(db: &Shared, s: &mut State, bytes: &[u8]) -> Result<(), Sq
     if unique > 1 || count == 0 || count > 32 { return Err(corrupt()); }
     let mut columns = Vec::new();
     for _ in 0..count {
-        let ty = match input.word()? {
-            16 => Type::Bool, 20 => Type::Int8, 23 => Type::Int4, 25 => Type::Text,
-            701 => Type::Float8, 1042 => Type::Bpchar, 1043 => Type::Varchar,
-            oid => Type::extended(oid).ok_or_else(corrupt)?,
-        };
+        // Any other OID is a user's type: an enum, a composite or a range.
+        let oid = input.word()?;
+        let ty = Type::scalar(oid).or_else(|| Type::extended(oid)).unwrap_or(Type::Named(oid));
         let flags = input.byte()?;
         if flags > 3 { return Err(corrupt()); }
         columns.push(Column { ty, desc: flags & 1 != 0, nulls_first: flags & 2 != 0 });

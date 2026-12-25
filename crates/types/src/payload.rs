@@ -27,7 +27,7 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
         Value::Int8(v) => v.to_be_bytes().to_vec(),
         Value::Float4(v) => v.to_be_bytes().to_vec(),
         Value::Float8(v) => v.to_be_bytes().to_vec(),
-        Value::Record(_,fields) => {
+        Value::Record(_,fields,_) => {
             let mut out = i32::try_from(fields.len()).map_err(|_| invalid())?.to_be_bytes().to_vec();
             for (ty,v) in fields {
                 out.extend_from_slice(&ty.oid().to_be_bytes());
@@ -40,13 +40,26 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
             }
             out
         }
-        Value::Enum(_,_,s) | Value::Text(s) | Value::Bpchar(s) => s.as_bytes().to_vec(),
+        Value::TsVector(v) => v.send(),
+        Value::TsQuery(v) => v.send(),
+        Value::Enum(3734 | 3769, oid, _) => oid.to_be_bytes().to_vec(),
+        Value::Enum(_,_,s) | Value::Text(s) | Value::Bpchar(s) | Value::Citext(s) => s.as_bytes().to_vec(),
         Value::Bytea(v) => builtins::bytea::send(v),
         Value::Uuid(v) => v.send().to_vec(),
         Value::Inet(v) => v.send(NetKind::Inet),
         Value::Cidr(v) => v.send(NetKind::Cidr),
         Value::Macaddr(v) => v.send(),
         Value::Macaddr8(v) => v.send(),
+        Value::Bit(v) | Value::Varbit(v) => v.send(),
+        Value::Hstore(v) => v.send(),
+        Value::Money(v) => v.to_be_bytes().to_vec(),
+        Value::Geo(g) => g.send(),
+        Value::Xid(v) => v.to_be_bytes().to_vec(),
+        Value::Tid(block,line) => {
+            let mut out = block.to_be_bytes().to_vec();
+            out.extend_from_slice(&line.to_be_bytes());
+            out
+        }
         Value::Range(t,v) => v.send(t.multi())?,
         Value::Array(t,a) => a.send_with(t.oid(),send)?,
         _ => return Err(invalid()),
@@ -70,24 +83,39 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::Jsonb => Jsonb::recv(bytes).map(Value::Jsonb),
         Type::JsonPath if bytes.first() == Some(&1) =>
             JsonPath::parse(utf8(bytes.get(1..).ok_or_else(invalid)?)?).map(Value::JsonPath),
+        Type::TsVector => fts::Vector::receive(bytes).map(|v| Value::TsVector(Box::new(v))),
+        Type::TsQuery => fts::Query::receive(bytes).map(|v| Value::TsQuery(Box::new(v))),
+        Type::Regconfig | Type::Regdictionary => Ok(crate::search::reg_value(ty,
+            u32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Bool if bytes.len() == 1 => Ok(Value::Bool(bytes.first() != Some(&0))),
+        Type::Xid => Ok(Value::Xid(u32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
+        Type::Tid => {
+            let (block,line) = (bytes.get(..4).ok_or_else(invalid)?,bytes.get(4..).ok_or_else(invalid)?);
+            Ok(Value::Tid(u32::from_be_bytes(block.try_into().map_err(|_| invalid())?),
+                u16::from_be_bytes(line.try_into().map_err(|_| invalid())?)))
+        }
+        Type::Money => Ok(Value::Money(i64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Int2 => Ok(Value::Int2(i16::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Int4 => Ok(Value::Int4(i32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Int8 => Ok(Value::Int8(i64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Float4 => Ok(Value::Float4(f32::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
         Type::Float8 => Ok(Value::Float8(f64::from_be_bytes(bytes.try_into().map_err(|_| invalid())?))),
-        Type::Named(_) | Type::Text | Type::Varchar | Type::Bpchar => parse_text(ty,utf8(bytes)?),
+        Type::Named(_) | Type::Text | Type::Varchar | Type::Bpchar | Type::Citext => parse_text(ty,utf8(bytes)?),
         Type::Bytea => builtins::bytea::recv(bytes).map(Value::Bytea),
         Type::Uuid => Uuid::recv(bytes).map(Value::Uuid),
         Type::Inet => Inet::recv(NetKind::Inet,bytes).map(Value::Inet),
         Type::Cidr => Inet::recv(NetKind::Cidr,bytes).map(Value::Cidr),
         Type::Macaddr => MacAddr::recv(bytes).map(Value::Macaddr),
         Type::Macaddr8 => MacAddr8::recv(bytes).map(Value::Macaddr8),
+        Type::Bit => crate::Bits::recv(bytes).map(Value::Bit),
+        Type::Varbit => crate::Bits::recv(bytes).map(Value::Varbit),
+        Type::Hstore => crate::Hstore::recv(bytes).map(Value::Hstore),
         Type::Array(oid) => {
             let t = Type::scalar(oid).ok_or_else(invalid)?;
             let a = Array::recv_with(bytes,oid,|b| receive(t,b))?;
             Ok(Value::Array(t,Box::new(a)))
         }
+        t if t.geo().is_some() => builtins::geo::receive(t.geo().ok_or_else(invalid)?,bytes).map(|g| Value::Geo(Box::new(g))),
         t if t.family().is_some() => spans::recv(t,bytes),
         _ => Temporal::recv(ty.temporal().ok_or_else(invalid)?, bytes).map(Value::Temporal),
     }
@@ -117,5 +145,5 @@ pub fn record(id: u32, mut bytes: &[u8]) -> Result<Value,SqlError> {
         fields.push((ty,value));
     }
     if !bytes.is_empty() { return Err(invalid()); }
-    Ok(Value::Record(id,fields))
+    Ok(Value::Record(id,fields,None))
 }

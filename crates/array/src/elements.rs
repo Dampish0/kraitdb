@@ -96,6 +96,21 @@ impl Element for String {
     fn extra(&self) -> usize { self.len() }
 }
 
+/// A `box`'s text, whose arrays separate elements with semicolons.
+#[derive(Clone, Debug)]
+pub struct Semicolon(pub String);
+
+impl Element for Semicolon {
+    const OID: u32 = 603;
+    const DELIM: char = ';';
+    fn input(s: &str) -> Result<Self> { String::input(s).map(Self) }
+    fn output(&self) -> String { self.0.clone() }
+    fn send(&self) -> Vec<u8> { self.0.send() }
+    fn recv(b: &[u8]) -> Result<Self> { String::recv(b).map(Self) }
+    fn compare(&self, other: &Self) -> Ordering { self.0.cmp(&other.0) }
+    fn extra(&self) -> usize { self.0.len() }
+}
+
 #[derive(Clone, Debug)]
 pub struct Varchar(pub String);
 

@@ -13,12 +13,14 @@ pub use template::to_date;
 mod construct;
 mod arithmetic;
 mod interval;
+mod interval_modifier;
+pub use interval_modifier::{interval_fields, temporal_modify, INTERVAL_ALL_FIELDS, INTERVAL_ANY_PRECISION};
 mod parse;
 mod posix;
 mod tzif;
 mod zones;
 pub use zones::{set_zone_directory, zone_abbrevs, zone_names};
-pub use construct::{make_date, make_time, make_timestamp, make_timestamptz, to_timestamp};
+pub use construct::{make_date, make_time, make_timestamp, make_timestamptz, to_timestamp, from_unix_micros};
 pub use interval::{make_interval, parse_interval};
 use construct::local_stamp;
 use interval::{interval, unit};
@@ -63,25 +65,80 @@ impl Kind {
     }
 }
 
+/// The output half of DateStyle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dates { Iso, Sql, Postgres, German }
+
+/// The input half of DateStyle: which field of 02/03/04 is which. It also
+/// orders day and month in the SQL and Postgres output styles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order { Mdy, Dmy, Ymd }
+
+/// IntervalStyle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intervals { Postgres, Verbose, Standard, Iso }
+
+/// How a session writes values as text and reads dates. It travels with the
+/// session's zone, which every text conversion already receives. Zones that
+/// belong to a value keep the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Style {
+    pub dates: Dates,
+    pub order: Order,
+    pub intervals: Intervals,
+    /// bytea_output = escape.
+    pub escape: bool,
+    /// extra_float_digits: above 0 the shortest text that reads back exactly.
+    pub digits: i8,
+}
+
+/// A `Style` in four bytes, so that it doesn't grow `Zone`, which every
+/// value has room for. The digits, -15 to 3, also carry the escape flag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Packed(Dates, Order, Intervals, i8);
+
+const ESCAPE: i8 = -64;
+
+impl Style {
+    pub const DEFAULT: Style = Style { dates: Dates::Iso, order: Order::Mdy, intervals: Intervals::Postgres, escape: false, digits: 1 };
+
+    const fn packed(self) -> Packed {
+        Packed(self.dates,self.order,self.intervals,if self.escape { self.digits.wrapping_add(ESCAPE) } else { self.digits })
+    }
+}
+
 /// Seconds east of UTC and an abbreviation, or rules for a named zone.
 /// With zone-file rules the abbreviation, when present, is a dynamic one
 /// such as MSK; with POSIX rules it holds the standard and daylight
 /// abbreviations separated by NUL. Numeric offsets in timestamp literals
 /// use the east-positive sign.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Zone(i32, &'static str, Option<zones::Rule>);
+pub struct Zone(i32, &'static str, Option<zones::Rule>, Packed);
 
 impl Eq for Zone {}
 
 impl Zone {
-    pub const UTC: Zone = Zone(0,"UTC",None);
+    pub const UTC: Zone = Zone(0,"UTC",None,Style::DEFAULT.packed());
+
+    fn of(seconds: i32, name: &'static str, rule: Option<zones::Rule>) -> Self {
+        Zone(seconds,name,rule,Style::DEFAULT.packed())
+    }
+
+    pub fn style(self) -> Style {
+        let Packed(dates,order,intervals,digits) = self.3;
+        let escape = digits < ESCAPE / 2;
+        Style { dates,order,intervals,escape,digits: if escape { digits.wrapping_sub(ESCAPE) } else { digits } }
+    }
+
+    /// The same zone for a session that writes and reads values this way.
+    pub fn styled(self, style: Style) -> Self { Zone(self.0,self.1,self.2,style.packed()) }
 
     /// Construct a fixed displacement without the POSIX sign reversal.
     pub fn east(seconds: i32) -> Res<Self> {
         if seconds <= -57600 || seconds >= 57600 {
             return Err(err("22023", "time zone displacement out of range"));
         }
-        Ok(Zone(seconds,"",None))
+        Ok(Zone::of(seconds,"",None))
     }
 
     fn micros(self) -> i64 {

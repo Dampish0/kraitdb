@@ -1,0 +1,520 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+create schema w19_idname;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 4)
+set search_path = w19_idname;
+--
+tag: SET
+
+=== #3 (line 5)
+create table f6(o oid, n name, r regclass, na name[], oa oid[]);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+insert into f6 values (1,'a','pg_class','{a,b}','{1,2}');
+--
+tag: INSERT 0 1
+
+=== #5 (line 7)
+select pg_typeof(o::int8), pg_typeof(o::int4), pg_typeof(n::text), pg_typeof(n::varchar), pg_typeof(na::text[]), pg_typeof(oa::int8[]), pg_typeof(oa::int8[]::text[]), pg_typeof(r::oid) from f6;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: bigint | integer | text | character varying | text[] | bigint[] | text[] | oid
+tag: SELECT 1
+
+=== #6 (line 8)
+select pg_typeof(1::oid::int8), pg_typeof('a'::name::text), pg_typeof('pg_class'::regclass::int8), pg_typeof('pg_class'::regclass::oid::int8), pg_typeof('{1}'::oid[]::int8[]), pg_typeof('{a}'::name[]::text[]), pg_typeof(array_agg(n)::text[]), pg_typeof(array_agg(o)::int8[]) from f6;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: bigint | text | bigint | bigint | bigint[] | text[] | text[] | bigint[]
+tag: SELECT 1
+
+=== #7 (line 9)
+select pg_typeof(current_schemas(true)::text[]), pg_typeof(coalesce(n,'x')::text), pg_typeof(coalesce(current_user,'x')::text), pg_typeof((array_agg(n))[1]::text), pg_typeof(max(n)::text), pg_typeof(max(o)::int8), pg_typeof(min(n)) from f6 group by n;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: text[] | text | text | text | text | bigint | text
+tag: SELECT 1
+
+=== #8 (line 10)
+select pg_typeof(x::text), pg_typeof(y::int8), pg_typeof(z::text) from (select current_user x, max(o) y, (select n from f6) z from f6) s;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: text | bigint | text
+tag: SELECT 1
+
+=== #9 (line 11)
+select na::text[] = array['a','b'], current_user::text = 'rattledb', oa::int8[] = array[1,2]::int8[] from f6;
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t
+tag: SELECT 1
+
+=== #10 (line 12)
+drop table f6;
+--
+tag: DROP TABLE
+
+=== #11 (line 13)
+create table f7(o oid primary key, n name, t text); create index f7n on f7(n);
+--
+tag: CREATE TABLE
+tag: CREATE INDEX
+
+=== #12 (line 14)
+insert into f7 select g, 'n'||g, 't' from generate_series(1,3000) g; analyze f7;
+--
+tag: INSERT 0 3000
+tag: ANALYZE
+
+=== #13 (line 15)
+set enable_seqscan=off;
+--
+tag: SET
+
+=== #14 (line 16)
+explain (costs off) select * from f7 where o=5;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using f7_pkey on f7
+row: "  Index Cond: (o = '5'::oid)"
+tag: EXPLAIN
+
+=== #15 (line 17)
+explain (costs off) select * from f7 where n='n5';
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using f7n on f7
+row: "  Index Cond: (n = 'n5'::name)"
+tag: EXPLAIN
+
+=== #16 (line 18)
+explain (costs off) select * from f7 where o='5'::oid;
+--
+columns: "QUERY PLAN" (text 25)
+row: Index Scan using f7_pkey on f7
+row: "  Index Cond: (o = '5'::oid)"
+tag: EXPLAIN
+
+=== #17 (line 19)
+drop table f7;
+--
+tag: DROP TABLE
+
+=== #18 (line 20)
+create table f8(o oid primary key, n name, t text, check (n <> 'zz'), unique(n));
+--
+tag: CREATE TABLE
+
+=== #19 (line 21)
+insert into f8 values (1,'a','x'),(2,'b','y');
+--
+tag: INSERT 0 2
+
+=== #20 (line 22)
+select conname, conkey from pg_constraint where conrelid='f8'::regclass order by 1;
+--
+columns: conname (name 19) | conkey (? 1005)
+row: f8_n_check | {2}
+row: f8_n_key | {2}
+row: f8_pkey | {1}
+tag: SELECT 3
+
+=== #21 (line 23)
+create view f8v as select o, n, t from f8;
+--
+tag: CREATE VIEW
+
+=== #22 (line 24)
+select column_name, is_updatable from information_schema.columns where table_name='f8v' order by ordinal_position;
+--
+columns: column_name (name 19) | is_updatable (varchar 1043)
+row: o | YES
+row: n | YES
+row: t | YES
+tag: SELECT 3
+
+=== #23 (line 25)
+update f8v set n='c' where o=1; insert into f8v values (3,'d','z'); delete from f8v where n='b';
+--
+tag: UPDATE 1
+tag: INSERT 0 1
+tag: DELETE 1
+
+=== #24 (line 26)
+select * from f8 order by 1;
+--
+columns: o (oid 26) | n (name 19) | t (text 25)
+row: 1 | c | x
+row: 3 | d | z
+tag: SELECT 2
+
+=== #25 (line 27)
+select o, n, t from f8 group by o order by 1;
+--
+columns: o (oid 26) | n (name 19) | t (text 25)
+row: 1 | c | x
+row: 3 | d | z
+tag: SELECT 2
+
+=== #26 (line 28)
+select n, count(*) from f8 group by n order by n;
+--
+columns: n (name 19) | count (int8 20)
+row: c | 1
+row: d | 1
+tag: SELECT 2
+
+=== #27 (line 29)
+create view f8g as select o, t from f8 group by o;
+--
+tag: CREATE VIEW
+
+=== #28 (line 30)
+alter table f8 drop constraint f8_pkey;
+--
+ERROR 2BP01 cannot drop constraint f8_pkey on table f8 because other objects depend on it
+
+=== #29 (line 31)
+select collation for (n) from f8 limit 1;
+--
+columns: pg_collation_for (text 25)
+row: "\"C\""
+tag: SELECT 1
+
+=== #30 (line 32)
+select a.o, b.n from f8 a join f8 b on a.o=b.o and a.n=b.n order by 1;
+--
+columns: o (oid 26) | n (name 19)
+row: 1 | c
+row: 3 | d
+tag: SELECT 2
+
+=== #31 (line 33)
+select distinct on (o) o, n from f8 order by o, n desc;
+--
+columns: o (oid 26) | n (name 19)
+row: 1 | c
+row: 3 | d
+tag: SELECT 2
+
+=== #32 (line 34)
+select o, row_number() over (partition by n order by o) from f8 order by o;
+--
+columns: o (oid 26) | row_number (int8 20)
+row: 1 | 1
+row: 3 | 1
+tag: SELECT 2
+
+=== #33 (line 35)
+select n from f8 union select 'q' order by 1;
+--
+columns: n (name 19)
+row: c
+row: d
+row: q
+tag: SELECT 3
+
+=== #34 (line 36)
+create index f8x on f8(t) where o > 1;
+--
+tag: CREATE INDEX
+
+=== #35 (line 37)
+alter table f8 drop column n cascade; 
+--
+notice: NOTICE 00000 drop cascades to view f8v
+tag: ALTER TABLE
+
+=== #36 (line 38)
+select conname, conkey from pg_constraint where conrelid='f8'::regclass order by 1;
+--
+columns: conname (name 19) | conkey (? 1005)
+row: f8_pkey | {1}
+tag: SELECT 1
+
+=== #37 (line 39)
+create table f8i(o oid generated always as (5) stored, n name default 'q'); insert into f8i default values; select * from f8i;
+--
+tag: CREATE TABLE
+tag: INSERT 0 1
+columns: o (oid 26) | n (name 19)
+row: 5 | q
+tag: SELECT 1
+
+=== #38 (line 40)
+create table f8r(o oid references f8c, x int);
+--
+ERROR 42P01 relation "f8c" does not exist
+
+=== #39 (line 41)
+create table f8c(o oid primary key); create table f8d(o oid references f8c on delete cascade); insert into f8c values (1),(2); insert into f8d values (1),(2); delete from f8c where o=1; select * from f8d; insert into f8d values (9);
+--
+tag: CREATE TABLE
+tag: CREATE TABLE
+tag: INSERT 0 2
+tag: INSERT 0 2
+tag: DELETE 1
+columns: o (oid 26)
+row: 2
+tag: SELECT 1
+ERROR 23503 insert or update on table "f8d" violates foreign key constraint "f8d_o_fkey"
+
+=== #40 (line 42)
+select o, t from f8 order by o for update;
+--
+columns: o (oid 26) | t (text 25)
+row: 1 | x
+row: 3 | z
+tag: SELECT 2
+
+=== #41 (line 43)
+drop table f8 cascade; drop table f8i, f8c, f8d cascade;
+--
+notice: NOTICE 00000 drop cascades to view f8g
+tag: DROP TABLE
+ERROR 42P01 table "f8c" does not exist
+
+=== #42 (line 44)
+create table f8m(k name, r regclass, n int, primary key (k)); insert into f8m values ('a','pg_class',1),('b','pg_type',2);
+--
+tag: CREATE TABLE
+tag: INSERT 0 2
+
+=== #43 (line 45)
+merge into f8m m using (values ('a'::name,5),('c',6)) v(k,n) on m.k = v.k when matched then update set n = v.n when not matched then insert values (v.k,'pg_proc',v.n);
+--
+tag: MERGE 2
+
+=== #44 (line 46)
+select * from f8m order by k;
+--
+columns: k (name 19) | r (? 2205) | n (int4 23)
+row: a | pg_class | 5
+row: b | pg_type | 2
+row: c | pg_proc | 6
+tag: SELECT 3
+
+=== #45 (line 47)
+select (k,n) < ('b',3) as t from f8m order by k;
+--
+columns: t (bool 16)
+row: t
+row: t
+row: f
+tag: SELECT 3
+
+=== #46 (line 48)
+select k from f8m where (k,n) > ('a',5) order by k;
+--
+columns: k (name 19)
+row: b
+row: c
+tag: SELECT 2
+
+=== #47 (line 49)
+create function f8f(name) returns text language sql immutable as 'select $1::text || ''!''';
+--
+tag: CREATE FUNCTION
+
+=== #48 (line 50)
+create index on f8m (f8f(k)); create index on f8m ((f8f(k)::varchar)); create index on f8m ((lower(k::text)));
+--
+tag: CREATE INDEX
+tag: CREATE INDEX
+tag: CREATE INDEX
+
+=== #49 (line 51)
+select indexrelid::regclass from pg_index where indrelid = 'f8m'::regclass order by 1::text;
+--
+columns: indexrelid (? 2205)
+row: f8m_pkey
+row: f8m_f8f_idx
+row: f8m_f8f_idx1
+row: f8m_lower_idx
+tag: SELECT 4
+
+=== #50 (line 52)
+create table f8p(o oid, n name) partition by list (n); create table f8p1 partition of f8p for values in ('a'); create table f8p2 partition of f8p default;
+--
+tag: CREATE TABLE
+tag: CREATE TABLE
+tag: CREATE TABLE
+
+=== #51 (line 53)
+insert into f8p values (1,'a'),(2,'b'); select tableoid::regclass, * from f8p order by o;
+--
+tag: INSERT 0 2
+columns: tableoid (? 2205) | o (oid 26) | n (name 19)
+row: f8p1 | 1 | a
+row: f8p2 | 2 | b
+tag: SELECT 2
+
+=== #52 (line 54)
+create table f8q(o oid, s text generated always as (o::text) stored); insert into f8q values (7); select * from f8q;
+--
+tag: CREATE TABLE
+tag: INSERT 0 1
+columns: o (oid 26) | s (text 25)
+row: 7 | 7
+tag: SELECT 1
+
+=== #53 (line 55)
+drop schema w19_idname cascade;
+--
+notice: NOTICE 00000 drop cascades to 7 other objects
+tag: DROP SCHEMA
+
+=== #54 (line 56)
+create schema w19_idname2; set search_path = w19_idname2;
+--
+tag: CREATE SCHEMA
+tag: SET
+
+=== #55 (line 57)
+create table g(n name, o oid, r regclass, i int); insert into g values ('a',1,'pg_class',2);
+--
+tag: CREATE TABLE
+tag: INSERT 0 1
+
+=== #56 (line 58)
+select n from g union select 'q' order by 1;
+--
+columns: n (name 19)
+row: a
+row: q
+tag: SELECT 2
+
+=== #57 (line 59)
+select n from g union select 'q'::text order by 1;
+--
+columns: n (name 19)
+row: a
+row: q
+tag: SELECT 2
+
+=== #58 (line 60)
+select o from g union select 4 order by 1;
+--
+columns: o (oid 26)
+row: 1
+row: 4
+tag: SELECT 2
+
+=== #59 (line 61)
+select null union select n from g order by 1;
+--
+columns: ?column? (name 19)
+row: a
+row: NULL
+tag: SELECT 2
+
+=== #60 (line 62)
+select r from g union all select 'pg_type' order by 1;
+--
+columns: r (? 2205)
+row: pg_type
+row: pg_class
+tag: SELECT 2
+
+=== #61 (line 63)
+select '7' union all select o from g order by 1;
+--
+columns: ?column? (oid 26)
+row: 1
+row: 7
+tag: SELECT 2
+
+=== #62 (line 64)
+values ('a'::name),('b') order by 1;
+--
+columns: column1 (name 19)
+row: a
+row: b
+tag: SELECT 2
+
+=== #63 (line 65)
+values (1::oid),(2),('3') order by 1;
+--
+columns: column1 (oid 26)
+row: 1
+row: 2
+row: 3
+tag: SELECT 3
+
+=== #64 (line 66)
+select 'q'::text union select n from g order by 1;
+--
+columns: text (text 25)
+row: a
+row: q
+tag: SELECT 2
+
+=== #65 (line 67)
+select o from g union select i from g order by 1;
+--
+columns: o (oid 26)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #66 (line 68)
+select i from g union select o from g order by 1;
+--
+columns: i (oid 26)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #67 (line 69)
+select n from g union all select repeat('z', 70)::varchar order by 1;
+--
+columns: n (name 19)
+row: a
+row: zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+tag: SELECT 2
+
+=== #68 (line 70)
+create table k(a int primary key, t text); create view kv as select a, t from k group by a; create view kw as select * from kv; create view kx as select a from k group by a;
+--
+tag: CREATE TABLE
+tag: CREATE VIEW
+tag: CREATE VIEW
+tag: CREATE VIEW
+
+=== #69 (line 71)
+alter table k drop constraint k_pkey;
+--
+ERROR 2BP01 cannot drop constraint k_pkey on table k because other objects depend on it
+
+=== #70 (line 72)
+begin; alter table k drop constraint k_pkey cascade; select relname from pg_class where relnamespace = 'w19_idname2'::regnamespace and relkind = 'v'; rollback;
+--
+tag: BEGIN
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: ALTER TABLE
+columns: relname (name 19)
+row: kx
+tag: SELECT 1
+tag: ROLLBACK
+
+=== #71 (line 73)
+drop view kv cascade; alter table k drop constraint k_pkey; select * from kx;
+--
+notice: NOTICE 00000 drop cascades to view kw
+tag: DROP VIEW
+tag: ALTER TABLE
+columns: a (int4 23)
+tag: SELECT 0
+
+=== #72 (line 74)
+drop schema w19_idname2 cascade;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP SCHEMA

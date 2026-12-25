@@ -1,0 +1,899 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA declared_oids;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+SET search_path TO declared_oids;
+--
+tag: SET
+
+=== #3 (line 3)
+CREATE TABLE t(id int PRIMARY KEY, o oid, n name, c regclass, ty regtype, p regproc, pc regprocedure, r regrole, ns regnamespace);
+--
+tag: CREATE TABLE
+
+=== #4 (line 4)
+INSERT INTO t VALUES(1, 5, 'first', 't', 'int4', 'now', 'abs(integer)', 'rattledb', 'public');
+--
+tag: INSERT 0 1
+
+=== #5 (line 5)
+INSERT INTO t VALUES(2, 4294967295, repeat('x', 70), 'pg_class', 'oid[]', 0, '-', 10, 2200);
+--
+tag: INSERT 0 1
+
+=== #6 (line 6)
+INSERT INTO t(id, o, n) VALUES(3, -1, repeat('é', 40));
+--
+tag: INSERT 0 1
+
+=== #7 (line 7)
+INSERT INTO t(id, o) VALUES(4, 2147483648);
+--
+tag: INSERT 0 1
+
+=== #8 (line 8)
+INSERT INTO t(id, o) VALUES(5, ' 12 ');
+--
+tag: INSERT 0 1
+
+=== #9 (line 9)
+INSERT INTO t(id, o) VALUES(6, 4294967296);
+--
+ERROR 22003 OID out of range
+
+=== #10 (line 10)
+INSERT INTO t(id, o) VALUES(6, '4294967296');
+--
+ERROR 22003 value "4294967296" is out of range for type oid [position 32]
+
+=== #11 (line 11)
+INSERT INTO t(id, o) VALUES(6, 'abc');
+--
+ERROR 22P02 invalid input syntax for type oid: "abc" [position 32]
+
+=== #12 (line 12)
+INSERT INTO t(id, o) VALUES(6, 'abc'::text);
+--
+ERROR 42804 column "o" is of type oid but expression is of type text [position 32]
+
+=== #13 (line 13)
+INSERT INTO t(id, c) VALUES(6, 'nothing');
+--
+ERROR 42P01 relation "nothing" does not exist [position 32]
+
+=== #14 (line 14)
+INSERT INTO t(id, ty) VALUES(6, 'nothing');
+--
+ERROR 42704 type "nothing" does not exist [position 33]
+
+=== #15 (line 15)
+INSERT INTO t(id, p) VALUES(6, 'nothing');
+--
+ERROR 42883 function "nothing" does not exist [position 32]
+
+=== #16 (line 16)
+INSERT INTO t(id, pc) VALUES(6, 'nothing(int)');
+--
+ERROR 42883 function "nothing(int)" does not exist [position 33]
+
+=== #17 (line 17)
+INSERT INTO t(id, r) VALUES(6, 'nothing');
+--
+ERROR 42704 role "nothing" does not exist [position 32]
+
+=== #18 (line 18)
+INSERT INTO t(id, ns) VALUES(6, 'nothing');
+--
+ERROR 3F000 schema "nothing" does not exist [position 33]
+
+=== #19 (line 19)
+SELECT id, o, n, c, ty, p, pc, r, ns FROM t ORDER BY id;
+--
+columns: id (int4 23) | o (oid 26) | n (name 19) | c (? 2205) | ty (? 2206) | p (? 24) | pc (? 2202) | r (? 4096) | ns (? 4089)
+row: 1 | 5 | first | t | integer | now | abs(integer) | rattledb | public
+row: 2 | 4294967295 | xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | pg_class | oid[] | - | - | rattledb | public
+row: 3 | 4294967295 | ééééééééééééééééééééééééééééééé | NULL | NULL | NULL | NULL | NULL | NULL
+row: 4 | 2147483648 | NULL | NULL | NULL | NULL | NULL | NULL | NULL
+row: 5 | 12 | NULL | NULL | NULL | NULL | NULL | NULL | NULL
+tag: SELECT 5
+
+=== #20 (line 20)
+SELECT id, octet_length(n::text), length(n::text) FROM t WHERE n IS NOT NULL ORDER BY id;
+--
+columns: id (int4 23) | octet_length (int4 23) | length (int4 23)
+row: 1 | 5 | 5
+row: 2 | 63 | 63
+row: 3 | 62 | 31
+tag: SELECT 3
+
+=== #21 (line 21)
+SELECT o, o::bigint, o::text, n::text FROM t ORDER BY o, id;
+--
+ERROR 42702 ORDER BY "o" is ambiguous [position 55]
+
+=== #22 (line 22)
+SELECT pg_typeof(o), pg_typeof(n), pg_typeof(c), pg_typeof(ty), pg_typeof(ns) FROM t WHERE id = 1;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: oid | name | regclass | regtype | regnamespace
+tag: SELECT 1
+
+=== #23 (line 23)
+SELECT c::text, ty::text, r::text, ns::text FROM t WHERE id = 1;
+--
+columns: c (text 25) | ty (text 25) | r (text 25) | ns (text 25)
+row: t | integer | rattledb | public
+tag: SELECT 1
+
+=== #24 (line 24)
+SELECT id FROM t WHERE c = 't'::regclass;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #25 (line 25)
+SELECT id FROM t WHERE c = 't';
+--
+ERROR 22P02 invalid input syntax for type oid: "t" [position 28]
+
+=== #26 (line 26)
+SELECT id FROM t WHERE o = 5;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #27 (line 27)
+SELECT id FROM t WHERE o = '5';
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #28 (line 28)
+SELECT id FROM t WHERE n = repeat('x', 63);
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #29 (line 29)
+SELECT id FROM t WHERE n = 'first';
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #30 (line 30)
+SELECT id FROM t WHERE ty = 'integer';
+--
+ERROR 22P02 invalid input syntax for type oid: "integer" [position 29]
+
+=== #31 (line 31)
+SELECT max(o), min(o), count(DISTINCT n) FROM t;
+--
+columns: max (oid 26) | min (oid 26) | count (int8 20)
+row: 4294967295 | 5 | 3
+tag: SELECT 1
+
+=== #32 (line 32)
+SELECT array_agg(o ORDER BY id), pg_typeof(array_agg(n)), pg_typeof(max(c)) FROM t WHERE id < 3;
+--
+columns: array_agg (? 1028) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: {5,4294967295} | name[] | oid
+tag: SELECT 1
+
+=== #33 (line 33)
+SELECT n FROM t WHERE n = 'first' || '';
+--
+columns: n (name 19)
+row: first
+tag: SELECT 1
+
+=== #34 (line 34)
+SELECT coalesce(o, 0), coalesce(n, 'none'), coalesce(c, c), greatest(o, 1) FROM t WHERE id = 1;
+--
+columns: coalesce (oid 26) | coalesce (name 19) | coalesce (? 2205) | greatest (oid 26)
+row: 5 | first | t | 5
+tag: SELECT 1
+
+=== #35 (line 35)
+SELECT CASE WHEN id = 1 THEN o ELSE 0 END, CASE id WHEN 1 THEN n END FROM t WHERE id < 3 ORDER BY id;
+--
+columns: case (oid 26) | case (name 19)
+row: 5 | first
+row: 0 | NULL
+tag: SELECT 2
+
+=== #36 (line 36)
+SELECT pg_typeof(coalesce(o, 0)), pg_typeof(CASE WHEN true THEN n ELSE n END), coalesce(n, 'x'::text) FROM t WHERE id = 1;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | coalesce (name 19)
+row: oid | name | first
+tag: SELECT 1
+
+=== #37 (line 37)
+SELECT id, o FROM t WHERE o > 100 ORDER BY o DESC, id;
+--
+columns: id (int4 23) | o (oid 26)
+row: 2 | 4294967295
+row: 3 | 4294967295
+row: 4 | 2147483648
+tag: SELECT 3
+
+=== #38 (line 38)
+SELECT CAST(-1 AS oid), CAST(5000000 AS oid), '17'::oid, '-5'::oid;
+--
+columns: oid (oid 26) | oid (oid 26) | oid (oid 26) | oid (oid 26)
+row: 4294967295 | 5000000 | 17 | 4294967291
+tag: SELECT 1
+
+=== #39 (line 39)
+SELECT (-1)::bigint::oid;
+--
+ERROR 22003 OID out of range
+
+=== #40 (line 40)
+SELECT 4294967296::oid;
+--
+ERROR 22003 OID out of range
+
+=== #41 (line 41)
+SELECT '4294967296'::oid;
+--
+ERROR 22003 value "4294967296" is out of range for type oid [position 8]
+
+=== #42 (line 42)
+SELECT 'x'::oid;
+--
+ERROR 22P02 invalid input syntax for type oid: "x" [position 8]
+
+=== #43 (line 43)
+SELECT true::oid;
+--
+ERROR 42846 cannot cast type boolean to oid [position 12]
+
+=== #44 (line 44)
+SELECT 1.5::oid;
+--
+ERROR 42846 cannot cast type numeric to oid [position 11]
+
+=== #45 (line 45)
+SELECT repeat('a', 100)::name, 12::name, true::name;
+--
+columns: repeat (name 19) | name (name 19) | name (name 19)
+row: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | 12 | t
+tag: SELECT 1
+
+=== #46 (line 46)
+SELECT '{1,2,4294967295}'::oid[], '{a,bb}'::name[], '{t,pg_class}'::regclass[];
+--
+columns: oid (? 1028) | name (? 1003) | regclass (? 2210)
+row: {1,2,4294967295} | {a,bb} | {t,pg_class}
+tag: SELECT 1
+
+=== #47 (line 47)
+SELECT pg_typeof('{1}'::oid[]), pg_typeof(ARRAY['a']::name[]);
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206)
+row: oid[] | name[]
+tag: SELECT 1
+
+=== #48 (line 48)
+SELECT atttypid, atttypid::regtype, attlen, atttypmod, attcollation FROM pg_attribute WHERE attrelid = 't'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: atttypid (oid 26) | atttypid (? 2206) | attlen (int2 21) | atttypmod (int4 23) | attcollation (oid 26)
+row: 23 | integer | 4 | -1 | 0
+row: 26 | oid | 4 | -1 | 0
+row: 19 | name | 64 | -1 | 950
+row: 2205 | regclass | 4 | -1 | 0
+row: 2206 | regtype | 4 | -1 | 0
+row: 24 | regproc | 4 | -1 | 0
+row: 2202 | regprocedure | 4 | -1 | 0
+row: 4096 | regrole | 4 | -1 | 0
+row: 4089 | regnamespace | 4 | -1 | 0
+tag: SELECT 9
+
+=== #49 (line 49)
+SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 't'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: format_type (text 25)
+row: integer
+row: oid
+row: name
+row: regclass
+row: regtype
+row: regproc
+row: regprocedure
+row: regrole
+row: regnamespace
+tag: SELECT 9
+
+=== #50 (line 50)
+SELECT column_name, data_type, udt_name, udt_schema, domain_name, character_maximum_length FROM information_schema.columns WHERE table_schema = 'declared_oids' AND table_name = 't' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | udt_name (name 19) | udt_schema (name 19) | domain_name (name 19) | character_maximum_length (int4 23)
+row: id | integer | int4 | pg_catalog | NULL | NULL
+row: o | oid | oid | pg_catalog | NULL | NULL
+row: n | name | name | pg_catalog | NULL | NULL
+row: c | regclass | regclass | pg_catalog | NULL | NULL
+row: ty | regtype | regtype | pg_catalog | NULL | NULL
+row: p | regproc | regproc | pg_catalog | NULL | NULL
+row: pc | regprocedure | regprocedure | pg_catalog | NULL | NULL
+row: r | regrole | regrole | pg_catalog | NULL | NULL
+row: ns | regnamespace | regnamespace | pg_catalog | NULL | NULL
+tag: SELECT 9
+
+=== #51 (line 51)
+CREATE INDEX t_o ON t(o);
+--
+tag: CREATE INDEX
+
+=== #52 (line 52)
+CREATE INDEX t_n ON t(n);
+--
+tag: CREATE INDEX
+
+=== #53 (line 53)
+CREATE UNIQUE INDEX t_c ON t(c);
+--
+tag: CREATE INDEX
+
+=== #54 (line 54)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #55 (line 55)
+SELECT id FROM t WHERE o = 4294967295 ORDER BY id;
+--
+columns: id (int4 23)
+row: 2
+row: 3
+tag: SELECT 2
+
+=== #56 (line 56)
+SELECT id FROM t WHERE n = 'first';
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #57 (line 57)
+SELECT id FROM t WHERE c = 'pg_class'::regclass;
+--
+columns: id (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #58 (line 58)
+RESET enable_seqscan;
+--
+tag: RESET
+
+=== #59 (line 59)
+CREATE TABLE k(o oid PRIMARY KEY, n name UNIQUE);
+--
+tag: CREATE TABLE
+
+=== #60 (line 60)
+CREATE TABLE f(id int, o oid REFERENCES k, n name REFERENCES k(n));
+--
+tag: CREATE TABLE
+
+=== #61 (line 61)
+INSERT INTO k VALUES(1, 'a'), (2, 'b');
+--
+tag: INSERT 0 2
+
+=== #62 (line 62)
+INSERT INTO k VALUES(1, 'c');
+--
+ERROR 23505 duplicate key value violates unique constraint "k_pkey" [DETAIL: Key (o)=(1) already exists.]
+
+=== #63 (line 63)
+INSERT INTO f VALUES(1, 1, 'a');
+--
+tag: INSERT 0 1
+
+=== #64 (line 64)
+INSERT INTO f VALUES(2, 9, 'a');
+--
+ERROR 23503 insert or update on table "f" violates foreign key constraint "f_o_fkey"
+
+=== #65 (line 65)
+UPDATE k SET o = o WHERE o = 1;
+--
+tag: UPDATE 1
+
+=== #66 (line 66)
+UPDATE f SET o = 2, n = 'b' WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #67 (line 67)
+SELECT * FROM f;
+--
+columns: id (int4 23) | o (oid 26) | n (name 19)
+row: 1 | 2 | b
+tag: SELECT 1
+
+=== #68 (line 68)
+CREATE TABLE d(id int, o oid DEFAULT 7, n name DEFAULT 'dflt', c regclass DEFAULT 't'::regclass, a oid[] DEFAULT '{1,2}', nn name[]);
+--
+tag: CREATE TABLE
+
+=== #69 (line 69)
+INSERT INTO d(id) VALUES(1);
+--
+tag: INSERT 0 1
+
+=== #70 (line 70)
+INSERT INTO d VALUES(2, DEFAULT, DEFAULT, NULL, ARRAY[3,4]::oid[], '{x,y}');
+--
+tag: INSERT 0 1
+
+=== #71 (line 71)
+INSERT INTO d VALUES(3, NULL, NULL, 'k', '{4294967295}', ARRAY['p', 'q']);
+--
+tag: INSERT 0 1
+
+=== #72 (line 72)
+INSERT INTO d(id, a) VALUES(4, '{x}');
+--
+ERROR 22P02 invalid input syntax for type oid: "x" [position 32]
+
+=== #73 (line 73)
+SELECT * FROM d ORDER BY id;
+--
+columns: id (int4 23) | o (oid 26) | n (name 19) | c (? 2205) | a (? 1028) | nn (? 1003)
+row: 1 | 7 | dflt | t | {1,2} | NULL
+row: 2 | 7 | dflt | NULL | {3,4} | {x,y}
+row: 3 | NULL | NULL | k | {4294967295} | {p,q}
+tag: SELECT 3
+
+=== #74 (line 74)
+SELECT id, a[1], nn[2], 2::oid = ANY(a), pg_typeof(a), pg_typeof(nn) FROM d ORDER BY id;
+--
+columns: id (int4 23) | a (oid 26) | nn (name 19) | ?column? (bool 16) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: 1 | 1 | NULL | t | oid[] | name[]
+row: 2 | 3 | y | f | oid[] | name[]
+row: 3 | 4294967295 | q | f | oid[] | name[]
+tag: SELECT 3
+
+=== #75 (line 75)
+SELECT column_name, data_type, udt_name, column_default FROM information_schema.columns WHERE table_schema = 'declared_oids' AND table_name = 'd' ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | udt_name (name 19) | column_default (varchar 1043)
+row: id | integer | int4 | NULL
+row: o | oid | oid | 7
+row: n | name | name | 'dflt'::name
+row: c | regclass | regclass | 't'::regclass
+row: a | ARRAY | _oid | '{1,2}'::oid[]
+row: nn | ARRAY | _name | NULL
+tag: SELECT 6
+
+=== #76 (line 76)
+CREATE VIEW v AS SELECT o, n, c, a FROM d;
+--
+tag: CREATE VIEW
+
+=== #77 (line 77)
+SELECT * FROM v ORDER BY o;
+--
+columns: o (oid 26) | n (name 19) | c (? 2205) | a (? 1028)
+row: 7 | dflt | t | {1,2}
+row: 7 | dflt | NULL | {3,4}
+row: NULL | NULL | k | {4294967295}
+tag: SELECT 3
+
+=== #78 (line 78)
+SELECT attname, atttypid::regtype FROM pg_attribute WHERE attrelid = 'v'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (? 2206)
+row: o | oid
+row: n | name
+row: c | regclass
+row: a | oid[]
+tag: SELECT 4
+
+=== #79 (line 79)
+CREATE TABLE ct AS SELECT o, n, c, a FROM d;
+--
+tag: SELECT 3
+
+=== #80 (line 80)
+SELECT attname, atttypid::regtype FROM pg_attribute WHERE attrelid = 'ct'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (? 2206)
+row: o | oid
+row: n | name
+row: c | regclass
+row: a | oid[]
+tag: SELECT 4
+
+=== #81 (line 81)
+CREATE TABLE ct2 AS SELECT o FROM t UNION SELECT o FROM k;
+--
+tag: SELECT 6
+
+=== #82 (line 82)
+SELECT attname, atttypid::regtype FROM pg_attribute WHERE attrelid = 'ct2'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (? 2206)
+row: o | oid
+tag: SELECT 1
+
+=== #83 (line 83)
+SELECT o FROM k UNION ALL SELECT o FROM d ORDER BY o;
+--
+columns: o (oid 26)
+row: 1
+row: 2
+row: 7
+row: 7
+row: NULL
+tag: SELECT 5
+
+=== #84 (line 84)
+SELECT pg_typeof(x.o), pg_typeof(x.n) FROM (SELECT o, n FROM d) x LIMIT 1;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206)
+row: oid | name
+tag: SELECT 1
+
+=== #85 (line 85)
+CREATE VIEW vc AS SELECT '5'::oid AS o, 'x'::name AS n, 't'::regclass AS c;
+--
+tag: CREATE VIEW
+
+=== #86 (line 86)
+SELECT * FROM vc;
+--
+columns: o (oid 26) | n (name 19) | c (? 2205)
+row: 5 | x | t
+tag: SELECT 1
+
+=== #87 (line 87)
+SELECT attname, atttypid::regtype FROM pg_attribute WHERE attrelid = 'vc'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (? 2206)
+row: o | oid
+row: n | name
+row: c | regclass
+tag: SELECT 3
+
+=== #88 (line 88)
+ALTER TABLE d ADD COLUMN extra int DEFAULT 3;
+--
+tag: ALTER TABLE
+
+=== #89 (line 89)
+ALTER TABLE d ALTER COLUMN extra TYPE oid;
+--
+tag: ALTER TABLE
+
+=== #90 (line 90)
+ALTER TABLE d ADD COLUMN lbl text DEFAULT 'abc';
+--
+tag: ALTER TABLE
+
+=== #91 (line 91)
+ALTER TABLE d ALTER COLUMN lbl TYPE name;
+--
+tag: ALTER TABLE
+
+=== #92 (line 92)
+ALTER TABLE d ALTER COLUMN o TYPE bigint;
+--
+ERROR 0A000 cannot alter type of a column used by a view or rule
+
+=== #93 (line 93)
+ALTER TABLE d ALTER COLUMN o TYPE oid;
+--
+ERROR 0A000 cannot alter type of a column used by a view or rule
+
+=== #94 (line 94)
+SELECT attname, atttypid::regtype FROM pg_attribute WHERE attrelid = 'd'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (? 2206)
+row: id | integer
+row: o | oid
+row: n | name
+row: c | regclass
+row: a | oid[]
+row: nn | name[]
+row: extra | oid
+row: lbl | name
+tag: SELECT 8
+
+=== #95 (line 95)
+SELECT * FROM d ORDER BY id;
+--
+columns: id (int4 23) | o (oid 26) | n (name 19) | c (? 2205) | a (? 1028) | nn (? 1003) | extra (oid 26) | lbl (name 19)
+row: 1 | 7 | dflt | t | {1,2} | NULL | 3 | abc
+row: 2 | 7 | dflt | NULL | {3,4} | {x,y} | 3 | abc
+row: 3 | NULL | NULL | k | {4294967295} | {p,q} | 3 | abc
+tag: SELECT 3
+
+=== #96 (line 96)
+CREATE FUNCTION fo(a oid, b name, c regclass) RETURNS oid LANGUAGE sql AS $$ SELECT a $$;
+--
+tag: CREATE FUNCTION
+
+=== #97 (line 97)
+CREATE FUNCTION fn(a name) RETURNS name LANGUAGE sql AS 'SELECT a';
+--
+tag: CREATE FUNCTION
+
+=== #98 (line 99)
+-- multi
+CREATE FUNCTION fp(a oid, b oid[]) RETURNS regclass LANGUAGE plpgsql AS $$
+DECLARE x oid := a; y name; z regclass; w oid[] := b;
+BEGIN
+  y := repeat('y', 70);
+  z := 't';
+  RAISE NOTICE '% % % % % %', x, length(y::text), z::text, w, pg_typeof(x), pg_typeof(z);
+  SELECT o INTO x FROM t WHERE id = 2;
+  RAISE NOTICE '%', x;
+  RETURN z;
+END $$;
+-- end
+--
+tag: CREATE FUNCTION
+
+=== #99 (line 110)
+SELECT fo(3, 'a', 't'), fo('9', 'b', 'pg_class');
+--
+columns: fo (oid 26) | fo (oid 26)
+row: 3 | 9
+tag: SELECT 1
+
+=== #100 (line 111)
+SELECT pg_typeof(fo(1, 'a', 't')), pg_typeof(fn('a')), fn(repeat('b', 80));
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206) | fn (name 19)
+row: oid | name | bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+tag: SELECT 1
+
+=== #101 (line 112)
+SELECT fp(4294967295, '{1,2}'), pg_typeof(fp(1, NULL));
+--
+notice: NOTICE 00000 4294967295 63 t {1,2} oid regclass
+notice: NOTICE 00000 4294967295
+notice: NOTICE 00000 1 63 t <NULL> oid regclass
+notice: NOTICE 00000 4294967295
+columns: fp (? 2205) | pg_typeof (? 2206)
+row: t | regclass
+tag: SELECT 1
+
+=== #102 (line 113)
+SELECT pg_get_functiondef('fo(oid,name,regclass)'::regprocedure);
+--
+columns: pg_get_functiondef (text 25)
+row: "CREATE OR REPLACE FUNCTION declared_oids.fo(a oid, b name, c regclass)\n RETURNS oid\n LANGUAGE sql\nAS $function$ SELECT a $function$\n"
+tag: SELECT 1
+
+=== #103 (line 114)
+SELECT pg_get_function_arguments('fp'::regproc), pg_get_function_result('fp'::regproc);
+--
+columns: pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: a oid, b oid[] | regclass
+tag: SELECT 1
+
+=== #104 (line 115)
+SELECT parameter_name, data_type, udt_name FROM information_schema.parameters WHERE specific_schema = 'declared_oids' AND parameter_name IN ('a', 'b', 'c') ORDER BY specific_name, ordinal_position;
+--
+columns: parameter_name (name 19) | data_type (varchar 1043) | udt_name (name 19)
+row: a | name | name
+row: a | oid | oid
+row: b | name | name
+row: c | regclass | regclass
+row: a | oid | oid
+row: b | ARRAY | _oid
+tag: SELECT 6
+
+=== #105 (line 116)
+SELECT routine_name, data_type, type_udt_name FROM information_schema.routines WHERE routine_schema = 'declared_oids' ORDER BY routine_name;
+--
+columns: routine_name (name 19) | data_type (varchar 1043) | type_udt_name (name 19)
+row: fn | name | name
+row: fo | oid | oid
+row: fp | regclass | regclass
+tag: SELECT 3
+
+=== #106 (line 117)
+PREPARE pi(oid, name, regclass) AS INSERT INTO t(id, o, n, c) VALUES(20, $1, $2, $3);
+--
+tag: PREPARE
+
+=== #107 (line 118)
+EXECUTE pi(100, 'prep', 'k');
+--
+tag: INSERT 0 1
+
+=== #108 (line 119)
+PREPARE ps AS SELECT id, o, n, c FROM t WHERE o = $1;
+--
+tag: PREPARE
+
+=== #109 (line 120)
+EXECUTE ps(100);
+--
+columns: id (int4 23) | o (oid 26) | n (name 19) | c (? 2205)
+row: 20 | 100 | prep | k
+tag: SELECT 1
+
+=== #110 (line 121)
+EXECUTE ps('100');
+--
+columns: id (int4 23) | o (oid 26) | n (name 19) | c (? 2205)
+row: 20 | 100 | prep | k
+tag: SELECT 1
+
+=== #111 (line 122)
+SELECT typname, typtype, typlen, typarray::regtype FROM pg_type WHERE typname IN ('oid', 'name', 'regclass') ORDER BY typname;
+--
+columns: typname (name 19) | typtype (char 18) | typlen (int2 21) | typarray (? 2206)
+row: name | b | 64 | name[]
+row: oid | b | 4 | oid[]
+row: regclass | b | 4 | regclass[]
+tag: SELECT 3
+
+=== #112 (line 123)
+CREATE DOMAIN od AS oid;
+--
+tag: CREATE DOMAIN
+
+=== #113 (line 124)
+CREATE TYPE pair AS (o oid, n name);
+--
+tag: CREATE TYPE
+
+=== #114 (line 125)
+SELECT (ROW(1, 'z')::pair)::text;
+--
+columns: row (text 25)
+row: "(1,z)"
+tag: SELECT 1
+
+=== #115 (line 126)
+SELECT * FROM json_populate_record(NULL::pair, '{"o": 4, "n": "j"}');
+--
+columns: o (oid 26) | n (name 19)
+row: 4 | j
+tag: SELECT 1
+
+=== #116 (line 127)
+SELECT * FROM json_to_record('{"o": "7", "n": "k", "c": "t"}') AS x(o oid, n name, c regclass);
+--
+columns: o (oid 26) | n (name 19) | c (? 2205)
+row: 7 | k | t
+tag: SELECT 1
+
+=== #117 (line 129)
+CREATE FUNCTION oid_mixed(a oid, b oid[]) RETURNS text LANGUAGE sql AS 'SELECT a::text || '':'' || b::text';
+--
+tag: CREATE FUNCTION
+
+=== #118 (line 130)
+SELECT oid_mixed('5', '{1,2}'), oid_mixed(6, '{7}'::oid[]), oid_mixed('-1', NULL) IS NULL;
+--
+columns: oid_mixed (text 25) | oid_mixed (text 25) | ?column? (bool 16)
+row: 5:{1,2} | 6:{7} | t
+tag: SELECT 1
+
+=== #119 (line 131)
+CREATE FUNCTION class_mixed(a regclass[], b regclass) RETURNS text LANGUAGE sql AS 'SELECT a::text || '':'' || b::text';
+--
+tag: CREATE FUNCTION
+
+=== #120 (line 132)
+SELECT class_mixed('{pg_class,pg_type}', 'pg_proc');
+--
+columns: class_mixed (text 25)
+row: {pg_class,pg_type}:pg_proc
+tag: SELECT 1
+
+=== #121 (line 133)
+SELECT oid_mixed('{5}', '{1}');
+--
+ERROR 22P02 invalid input syntax for type oid: "{5}" [position 18]
+
+=== #122 (line 134)
+DROP FUNCTION oid_mixed(oid, oid[]);
+--
+tag: DROP FUNCTION
+
+=== #123 (line 135)
+DROP FUNCTION class_mixed(regclass[], regclass);
+--
+tag: DROP FUNCTION
+
+=== #124 (line 136)
+DROP SCHEMA declared_oids CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 13 other objects
+tag: DROP SCHEMA
+
+=== #125 (line 138)
+SET search_path = public;
+--
+tag: SET
+
+=== #126 (line 139)
+CREATE TABLE union_oids (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #127 (line 140)
+CREATE VIEW union_view AS SELECT i FROM union_oids;
+--
+tag: CREATE VIEW
+
+=== #128 (line 141)
+SELECT classid, refclassid FROM pg_depend WHERE refobjid = 'union_oids'::regclass AND deptype = 'n' UNION ALL SELECT 'pg_opfamily'::regclass AS classid, refclassid FROM pg_depend WHERE false UNION ALL SELECT 'pg_opfamily'::regclass, 1::oid ORDER BY 1, 2;
+--
+columns: classid (oid 26) | refclassid (oid 26)
+row: 2618 | 1259
+row: 2753 | 1
+tag: SELECT 2
+
+=== #129 (line 142)
+SELECT 5::oid AS a UNION ALL SELECT 'pg_class'::regclass ORDER BY 1;
+--
+columns: a (oid 26)
+row: 5
+row: 1259
+tag: SELECT 2
+
+=== #130 (line 143)
+SELECT 'pg_class'::regclass AS a UNION ALL SELECT 5::oid ORDER BY 1;
+--
+columns: a (? 2205)
+row: 5
+row: pg_class
+tag: SELECT 2
+
+=== #131 (line 144)
+SELECT 'pg_class'::regclass AS a UNION ALL SELECT 5 UNION ALL SELECT 1247::oid ORDER BY 1;
+--
+columns: a (? 2205)
+row: 5
+row: pg_type
+row: pg_class
+tag: SELECT 3
+
+=== #132 (line 145)
+SELECT 1247 AS a UNION ALL SELECT 'pg_class'::regclass UNION ALL SELECT 5::oid ORDER BY 1;
+--
+columns: a (? 2205)
+row: 5
+row: pg_type
+row: pg_class
+tag: SELECT 3
+
+=== #133 (line 146)
+VALUES (1247::oid), ('pg_class'::regclass), ('pg_type'::regclass);
+--
+columns: column1 (oid 26)
+row: 1247
+row: 1259
+row: 1247
+tag: SELECT 3
+
+=== #134 (line 147)
+DROP VIEW union_view;
+--
+tag: DROP VIEW
+
+=== #135 (line 148)
+DROP TABLE union_oids;
+--
+tag: DROP TABLE

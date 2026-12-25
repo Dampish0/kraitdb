@@ -36,6 +36,7 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 2618|11|pg_rewrite|r|oid:26 rulename:19 ev_class:26 ev_type:18 ev_enabled:18 is_instead:16 ev_qual:194 ev_action:194
 2620|11|pg_trigger|r|oid:26 tgrelid:26 tgparentid:26 tgname:19 tgfoid:26 tgtype:21 tgenabled:18 tgisinternal:16 tgconstrrelid:26 tgconstrindid:26 tgconstraint:26 tgdeferrable:16 tginitdeferred:16 tgnargs:21 tgattr:22 tgargs:17 tgqual:194 tgoldtable:19 tgnewtable:19
 2753|11|pg_opfamily|r|oid:26 opfmethod:26 opfname:19 opfnamespace:26 opfowner:26
+2613|11|pg_largeobject|r|loid:26 pageno:23 data:17
 2995|11|pg_largeobject_metadata|r|oid:26 lomowner:26 lomacl:1034
 3079|11|pg_extension|r|oid:26 extname:19 extowner:26 extnamespace:26 extrelocatable:16 extversion:25 extconfig:1028 extcondition:1009
 3118|11|pg_foreign_table|r|ftrelid:26 ftserver:26 ftoptions:1009
@@ -55,8 +56,13 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 12196|11|pg_statio_all_indexes|v|relid:26 indexrelid:26 schemaname:19 relname:19 indexrelname:19 idx_blks_read:20 idx_blks_hit:20
 12201|11|pg_statio_sys_indexes|v|relid:26 indexrelid:26 schemaname:19 relname:19 indexrelname:19 idx_blks_read:20 idx_blks_hit:20
 12205|11|pg_statio_user_indexes|v|relid:26 indexrelid:26 schemaname:19 relname:19 indexrelname:19 idx_blks_read:20 idx_blks_hit:20
+12297|11|pg_stat_io|v|backend_type:25 object:25 context:25 reads:20 read_time:701 writes:20 write_time:701 writebacks:20 writeback_time:701 extends:20 extend_time:701 op_bytes:20 hits:20 evictions:20 reuses:20 fsyncs:20 fsync_time:701 stats_reset:1184
 12390|2200|pg_stat_statements|v|userid:26 dbid:26 toplevel:16 queryid:20 query:25 plans:20 total_plan_time:701 min_plan_time:701 max_plan_time:701 mean_plan_time:701 stddev_plan_time:701 calls:20 total_exec_time:701 min_exec_time:701 max_exec_time:701 mean_exec_time:701 stddev_exec_time:701 rows:20 shared_blks_hit:20 shared_blks_read:20 shared_blks_dirtied:20 shared_blks_written:20 local_blks_hit:20 local_blks_read:20 local_blks_dirtied:20 local_blks_written:20 temp_blks_read:20 temp_blks_written:20 shared_blk_read_time:701 shared_blk_write_time:701 local_blk_read_time:701 local_blk_write_time:701 temp_blk_read_time:701 temp_blk_write_time:701 wal_records:20 wal_fpi:20 wal_bytes:1700 jit_functions:20 jit_generation_time:701 jit_inlining_count:20 jit_inlining_time:701 jit_optimization_count:20 jit_optimization_time:701 jit_emission_count:20 jit_emission_time:701 jit_deform_count:20 jit_deform_time:701 stats_since:1184 minmax_stats_since:1184
 12391|2200|pg_stat_statements_info|v|dealloc:20 stats_reset:1184
+12081|11|pg_available_extensions|v|name:19 default_version:25 installed_version:25 comment:25
+12085|11|pg_available_extension_versions|v|name:19 version:25 installed:16 superuser:16 trusted:16 relocatable:16 schema:19 requires:1003 comment:25
+3429|11|pg_statistic_ext_data|r|stxoid:26 stxdinherit:16 stxdndistinct:3361 stxddependencies:3402 stxdmcv:5017 stxdexpr:10028
+12058|11|pg_stats_ext|v|schemaname:19 tablename:19 statistics_schemaname:19 statistics_name:19 statistics_owner:19 attnames:1003 exprs:1009 kinds:1002 inherited:16 n_distinct:3361 dependencies:3402 most_common_vals:1009 most_common_val_nulls:1000 most_common_freqs:1022 most_common_base_freqs:1022
 3381|11|pg_statistic_ext|r|oid:26 stxrelid:26 stxname:19 stxnamespace:26 stxowner:26 stxkeys:22 stxstattarget:21 stxkind:1002 stxexprs:194
 3394|11|pg_init_privs|r|objoid:26 classoid:26 objsubid:23 privtype:18 initprivs:1034
 3456|11|pg_collation|r|oid:26 collname:19 collnamespace:26 collowner:26 collprovider:18 collisdeterministic:16 collencoding:23 collcollate:25 collctype:25 colllocale:25 collicurules:25 collversion:25
@@ -67,6 +73,7 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 3600|11|pg_ts_dict|r|oid:26 dictname:19 dictnamespace:26 dictowner:26 dicttemplate:26 dictinitoption:25
 3601|11|pg_ts_parser|r|oid:26 prsname:19 prsnamespace:26 prsstart:24 prstoken:24 prsend:24 prsheadline:24 prslextype:24
 3602|11|pg_ts_config|r|oid:26 cfgname:19 cfgnamespace:26 cfgowner:26 cfgparser:26
+3603|11|pg_ts_config_map|r|mapcfg:26 maptokentype:23 mapseqno:23 mapdict:26
 3764|11|pg_ts_template|r|oid:26 tmplname:19 tmplnamespace:26 tmplinit:24 tmpllexize:24
 6100|11|pg_subscription|r|oid:26 subdbid:26 subskiplsn:3220 subname:19 subowner:26 subenabled:16 subbinary:16 substream:18 subtwophasestate:18 subdisableonerr:16 subpasswordrequired:16 subrunasowner:16 subfailover:16 subconninfo:25 subslotname:19 subsynccommit:25 subpublications:1009 suborigin:25
 6104|11|pg_publication|r|oid:26 pubname:19 pubowner:26 puballtables:16 pubinsert:16 pubupdate:16 pubdelete:16 pubtruncate:16 pubviaroot:16
@@ -80,11 +87,15 @@ pub const LAYOUT: &str = "826|11|pg_default_acl|r|oid:26 defaclrole:26 defaclnam
 2964|11|pg_db_role_setting|r|setdatabase:26 setrole:26 setconfig:1009
 12000|11|pg_roles|v|rolname:19 rolsuper:16 rolinherit:16 rolcreaterole:16 rolcreatedb:16 rolcanlogin:16 rolreplication:16 rolconnlimit:23 rolpassword:25 rolvaliduntil:1184 rolbypassrls:16 rolconfig:1009 oid:26
 12038|11|pg_matviews|v|schemaname:19 matviewname:19 matviewowner:19 tablespace:19 hasindexes:16 ispopulated:16 definition:25
+12023|11|pg_rules|v|schemaname:19 tablename:19 rulename:19 definition:25
 12028|11|pg_views|v|schemaname:19 viewname:19 viewowner:19 definition:25
 12033|11|pg_tables|v|schemaname:19 tablename:19 tableowner:19 tablespace:19 hasindexes:16 hasrules:16 hastriggers:16 rowsecurity:16
 12043|11|pg_indexes|v|schemaname:19 tablename:19 indexname:19 tablespace:19 indexdef:25
 12048|11|pg_sequences|v|schemaname:19 sequencename:19 sequenceowner:19 data_type:2206 start_value:20 min_value:20 max_value:20 increment_by:20 cycle:16 cache_size:20 last_value:20
 12073|11|pg_locks|v|locktype:25 database:26 relation:26 page:23 tuple:21 virtualxid:25 transactionid:28 classid:26 objid:26 objsubid:21 virtualtransaction:25 pid:23 mode:25 granted:16 fastpath:16 waitstart:1184
+12114|11|pg_hba_file_rules|v|rule_number:23 file_name:25 line_number:23 type:25 database:1009 user_name:1009 address:25 netmask:25 auth_method:25 options:1009 error:25
+12090|11|pg_prepared_xacts|v|transaction:28 gid:25 prepared:1184 owner:19 database:19
+12077|11|pg_cursors|v|name:25 statement:25 is_holdable:16 is_binary:16 is_scrollable:16 creation_time:1184
 12099|11|pg_seclabels|v|objoid:26 classoid:26 objsubid:23 objtype:25 objnamespace:26 objname:25 provider:25 label:25
 12122|11|pg_timezone_abbrevs|v|abbrev:25 utc_offset:1186 is_dst:16
 12126|11|pg_timezone_names|v|name:25 abbrev:25 utc_offset:1186 is_dst:16
@@ -447,12 +458,38 @@ pub const TYPES: &str = "16|bool|boolean|b|B|0|1000|1|t|c|p|0|,|boolin|boolout
 // OID | name | arguments | result | kind | volatility | strict | set | symbol
 pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 89|version||25|f|s|t|f|pgsql_version
+400|hashtext|25|23|f|i|t|f|hashtext
+425|hashint4extended|23 20|20|f|i|t|f|hashint4extended
+442|hashint8extended|20 20|20|f|i|t|f|hashint8extended
+448|hashtextextended|25 20|20|f|i|t|f|hashtextextended
+450|hashint4|23|23|f|i|t|f|hashint4
+715|lo_create|26|26|f|v|t|f|be_lo_create
+764|lo_import|25|26|f|v|t|f|be_lo_import
+765|lo_export|26 25|23|f|v|t|f|be_lo_export
+767|lo_import|25 26|26|f|v|t|f|be_lo_import_with_oid
+949|hashint8|20|23|f|i|t|f|hashint8
+952|lo_open|26 23|23|f|v|t|f|be_lo_open
+953|lo_close|23|23|f|v|t|f|be_lo_close
+954|loread|23 23|17|f|v|t|f|be_loread
+955|lowrite|23 17|23|f|v|t|f|be_lowrite
+956|lo_lseek|23 23 23|23|f|v|t|f|be_lo_lseek
+957|lo_creat|23|26|f|v|t|f|be_lo_creat
+958|lo_tell|23|23|f|v|t|f|be_lo_tell
+964|lo_unlink|26|23|f|v|t|f|be_lo_unlink
+1004|lo_truncate|23 23|23|f|v|t|f|be_lo_truncate
 1662|pg_get_triggerdef|26|25|f|s|t|f|pg_get_triggerdef
 2098|pg_get_functiondef|26|25|f|s|t|f|pg_get_functiondef
 2162|pg_get_function_arguments|26|25|f|s|t|f|pg_get_function_arguments
 2165|pg_get_function_result|26|25|f|s|t|f|pg_get_function_result
 2232|pg_get_function_identity_arguments|26|25|f|s|t|f|pg_get_function_identity_arguments
 2730|pg_get_triggerdef|26 16|25|f|s|t|f|pg_get_triggerdef_ext
+3170|lo_lseek64|23 20 23|20|f|v|t|f|be_lo_lseek64
+3171|lo_tell64|23|20|f|v|t|f|be_lo_tell64
+3172|lo_truncate64|23 20|23|f|v|t|f|be_lo_truncate64
+3457|lo_from_bytea|26 17|26|f|v|t|f|be_lo_from_bytea
+3458|lo_get|26|17|f|v|t|f|be_lo_get
+3459|lo_get|26 20 23|17|f|v|t|f|be_lo_get_fragment
+3460|lo_put|26 20 17|2278|f|v|t|f|be_lo_put
 3914|int4range_canonical|3904|3904|f|i|t|f|int4range_canonical
 3915|daterange_canonical|3912|3912|f|i|t|f|daterange_canonical
 3922|int4range_subdiff|23 23|701|f|i|t|f|int4range_subdiff
@@ -493,6 +530,7 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 944|char|25|18|f|i|t|f|text_char
 947|mod|20 20|20|f|i|t|f|int8mod
 1026|timezone|1186 1184|1114|f|i|t|f|timestamptz_izone
+1065|pg_prepared_xact||2249|f|v|t|t|pg_prepared_xact
 1066|generate_series|23 23 23|23|f|i|t|t|generate_series_step_int4
 1067|generate_series|23 23|23|f|i|t|t|generate_series_int4
 1068|generate_series|20 20 20|20|f|i|t|t|generate_series_step_int8
@@ -598,10 +636,36 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 2020|date_trunc|25 1114|1114|f|i|t|f|timestamp_trunc
 2021|date_part|25 1114|701|f|i|t|f|timestamp_part
 2171|pg_cancel_backend|23|16|f|v|t|f|pg_cancel_backend
+2880|pg_advisory_lock|20|2278|f|v|t|f|pg_advisory_lock_int8
+2881|pg_advisory_lock_shared|20|2278|f|v|t|f|pg_advisory_lock_shared_int8
+2882|pg_try_advisory_lock|20|16|f|v|t|f|pg_try_advisory_lock_int8
+2883|pg_try_advisory_lock_shared|20|16|f|v|t|f|pg_try_advisory_lock_shared_int8
+2884|pg_advisory_unlock|20|16|f|v|t|f|pg_advisory_unlock_int8
+2885|pg_advisory_unlock_shared|20|16|f|v|t|f|pg_advisory_unlock_shared_int8
+2886|pg_advisory_lock|23 23|2278|f|v|t|f|pg_advisory_lock_int4
+2887|pg_advisory_lock_shared|23 23|2278|f|v|t|f|pg_advisory_lock_shared_int4
+2888|pg_try_advisory_lock|23 23|16|f|v|t|f|pg_try_advisory_lock_int4
+2889|pg_try_advisory_lock_shared|23 23|16|f|v|t|f|pg_try_advisory_lock_shared_int4
+2890|pg_advisory_unlock|23 23|16|f|v|t|f|pg_advisory_unlock_int4
+2891|pg_advisory_unlock_shared|23 23|16|f|v|t|f|pg_advisory_unlock_shared_int4
+2892|pg_advisory_unlock_all||2278|f|v|t|f|pg_advisory_unlock_all
+3035|pg_listening_channels||25|f|s|t|t|pg_listening_channels
+3036|pg_notify|25 25|2278|f|v|f|f|pg_notify
+3089|pg_advisory_xact_lock|20|2278|f|v|t|f|pg_advisory_xact_lock_int8
+3090|pg_advisory_xact_lock_shared|20|2278|f|v|t|f|pg_advisory_xact_lock_shared_int8
+3091|pg_try_advisory_xact_lock|20|16|f|v|t|f|pg_try_advisory_xact_lock_int8
+3092|pg_try_advisory_xact_lock_shared|20|16|f|v|t|f|pg_try_advisory_xact_lock_shared_int8
+3093|pg_advisory_xact_lock|23 23|2278|f|v|t|f|pg_advisory_xact_lock_int4
+3094|pg_advisory_xact_lock_shared|23 23|2278|f|v|t|f|pg_advisory_xact_lock_shared_int4
+3095|pg_try_advisory_xact_lock|23 23|16|f|v|t|f|pg_try_advisory_xact_lock_int4
+3096|pg_try_advisory_xact_lock_shared|23 23|16|f|v|t|f|pg_try_advisory_xact_lock_shared_int4
+3296|pg_notification_queue_usage||701|f|v|t|f|pg_notification_queue_usage
 2096|pg_terminate_backend|23 20|16|f|v|t|f|pg_terminate_backend
+2621|pg_reload_conf||16|f|v|t|f|pg_reload_conf
 2848|pg_switch_wal||3220|f|v|t|f|pg_switch_wal
 3098|pg_create_restore_point|25|3220|f|v|t|f|pg_create_restore_point
 2026|pg_backend_pid||23|f|s|t|f|pg_backend_pid
+3163|pg_trigger_depth||23|f|s|t|f|pg_trigger_depth
 2037|timezone|25 1266|1266|f|s|t|f|timetz_zone
 2038|timezone|1186 1266|1266|f|i|t|f|timetz_izone
 2048|isfinite|1114|16|f|i|t|f|timestamp_finite
@@ -619,6 +683,8 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 2079|pg_table_is_visible|26|16|f|s|t|f|pg_table_is_visible
 2080|pg_type_is_visible|26|16|f|s|t|f|pg_type_is_visible
 2081|pg_function_is_visible|26|16|f|s|t|f|pg_function_is_visible
+3842|pg_relation_is_updatable|2205 16|23|f|s|t|f|pg_relation_is_updatable
+3843|pg_column_is_updatable|2205 21 16|16|f|s|t|f|pg_column_is_updatable
 2085|substr|17 23 23|17|f|i|t|f|bytea_substr
 2086|substr|17 23|17|f|i|t|f|bytea_substr_no_len
 2087|replace|25 25 25|25|f|i|t|f|replace_text
@@ -718,6 +784,7 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 2517|bool_and|16|16|a|i|f|f|aggregate_dummy
 2518|bool_or|16|16|a|i|f|f|aggregate_dummy
 2560|pg_postmaster_start_time||1184|f|s|t|f|pg_postmaster_start_time
+2034|pg_conf_load_time||1184|f|s|t|f|pg_conf_load_time
 2641|var_samp|20|1700|a|i|f|f|aggregate_dummy
 2642|var_samp|23|1700|a|i|f|f|aggregate_dummy
 2643|var_samp|21|1700|a|i|f|f|aggregate_dummy
@@ -765,6 +832,10 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 3062|reverse|25|25|f|i|t|f|text_reverse
 3166|pg_size_pretty|1700|25|f|i|t|f|pg_size_pretty_numeric
 3175|json_agg|2283|114|a|s|f|f|aggregate_dummy
+3153|array_to_json|2277|114|f|s|t|f|array_to_json
+3154|array_to_json|2277 16|114|f|s|t|f|array_to_json_pretty
+3155|row_to_json|2249|114|f|s|t|f|row_to_json
+3156|row_to_json|2249 16|114|f|s|t|f|row_to_json_pretty
 3176|to_json|2283|114|f|s|t|f|to_json
 3197|json_object_agg|2276 2276|114|a|s|f|f|aggregate_dummy
 3198|json_build_array|2276|114|f|s|f|f|json_build_array
@@ -886,7 +957,157 @@ pub const PROCS: &str = "78|char|23|18|f|i|t|f|i4tochar
 6274|generate_series|1184 1184 1186 25|1184|f|i|t|t|generate_series_timestamptz_at_zone
 6334|timezone|1184|1114|f|s|t|f|timestamptz_at_local
 6335|timezone|1114|1184|f|s|t|f|timestamp_at_local
-6336|timezone|1266|1266|f|s|t|f|timetz_at_local";
+6336|timezone|1266|1266|f|s|t|f|timetz_at_local
+141|int4mul|23 23|23|f|i|t|f|int4mul
+176|int2pl|21 21|21|f|i|t|f|int2pl
+177|int4pl|23 23|23|f|i|t|f|int4pl
+180|int2mi|21 21|21|f|i|t|f|int2mi
+181|int4mi|23 23|23|f|i|t|f|int4mi
+204|float4pl|700 700|700|f|i|t|f|float4pl
+208|float4_accum|1022 700|1022|f|i|t|f|float4_accum
+209|float4larger|700 700|700|f|i|t|f|float4larger
+211|float4smaller|700 700|700|f|i|t|f|float4smaller
+216|float8mul|701 701|701|f|i|t|f|float8mul
+218|float8pl|701 701|701|f|i|t|f|float8pl
+219|float8mi|701 701|701|f|i|t|f|float8mi
+222|float8_accum|1022 701|1022|f|i|t|f|float8_accum
+223|float8larger|701 701|701|f|i|t|f|float8larger
+224|float8smaller|701 701|701|f|i|t|f|float8smaller
+276|float8_combine|1022 1022|1022|f|i|t|f|float8_combine
+378|array_append|5078 5077|5078|f|i|f|f|array_append
+379|array_prepend|5077 5078|5078|f|i|f|f|array_prepend
+383|array_cat|5078 5078|5078|f|i|f|f|array_cat
+458|text_larger|25 25|25|f|i|t|f|text_larger
+459|text_smaller|25 25|25|f|i|t|f|text_smaller
+463|int8pl|20 20|20|f|i|t|f|int8pl
+464|int8mi|20 20|20|f|i|t|f|int8mi
+465|int8mul|20 20|20|f|i|t|f|int8mul
+515|array_larger|2277 2277|2277|f|i|t|f|array_larger
+516|array_smaller|2277 2277|2277|f|i|t|f|array_smaller
+768|int4larger|23 23|23|f|i|t|f|int4larger
+769|int4smaller|23 23|23|f|i|t|f|int4smaller
+770|int2larger|21 21|21|f|i|t|f|int2larger
+771|int2smaller|21 21|21|f|i|t|f|int2smaller
+1138|date_larger|1082 1082|1082|f|i|t|f|date_larger
+1139|date_smaller|1082 1082|1082|f|i|t|f|date_smaller
+1169|interval_pl|1186 1186|1186|f|i|t|f|interval_pl
+1195|timestamptz_smaller|1184 1184|1184|f|i|t|f|timestamp_smaller
+1196|timestamptz_larger|1184 1184|1184|f|i|t|f|timestamp_larger
+1197|interval_smaller|1186 1186|1186|f|i|t|f|interval_smaller
+1198|interval_larger|1186 1186|1186|f|i|t|f|interval_larger
+1219|int8inc|20|20|f|i|t|f|int8inc
+1236|int8larger|20 20|20|f|i|t|f|int8larger
+1237|int8smaller|20 20|20|f|i|t|f|int8smaller
+1258|textcat|25 25|25|f|i|t|f|textcat
+1724|numeric_add|1700 1700|1700|f|i|t|f|numeric_add
+1725|numeric_sub|1700 1700|1700|f|i|t|f|numeric_sub
+1726|numeric_mul|1700 1700|1700|f|i|t|f|numeric_mul
+1766|numeric_smaller|1700 1700|1700|f|i|t|f|numeric_smaller
+1767|numeric_larger|1700 1700|1700|f|i|t|f|numeric_larger
+1830|float8_avg|1022|701|f|i|t|f|float8_avg
+1831|float8_var_samp|1022|701|f|i|t|f|float8_var_samp
+1832|float8_stddev_samp|1022|701|f|i|t|f|float8_stddev_samp
+1840|int2_sum|20 21|20|f|i|f|f|int2_sum
+1841|int4_sum|20 23|20|f|i|f|f|int4_sum
+1898|int4and|23 23|23|f|i|t|f|int4and
+1899|int4or|23 23|23|f|i|t|f|int4or
+1900|int4xor|23 23|23|f|i|t|f|int4xor
+1904|int8and|20 20|20|f|i|t|f|int8and
+1905|int8or|20 20|20|f|i|t|f|int8or
+1962|int2_avg_accum|1016 21|1016|f|i|t|f|int2_avg_accum
+1963|int4_avg_accum|1016 23|1016|f|i|t|f|int4_avg_accum
+1964|int8_avg|1016|1700|f|i|t|f|int8_avg
+2011|byteacat|17 17|17|f|i|t|f|byteacat
+2035|timestamp_smaller|1114 1114|1114|f|i|t|f|timestamp_smaller
+2036|timestamp_larger|1114 1114|1114|f|i|t|f|timestamp_larger
+2512|float8_var_pop|1022|701|f|i|t|f|float8_var_pop
+2513|float8_stddev_pop|1022|701|f|i|t|f|float8_stddev_pop
+2515|booland_statefunc|16 16|16|f|i|t|f|booland_statefunc
+2516|boolor_statefunc|16 16|16|f|i|t|f|boolor_statefunc
+2804|int8inc_any|20 2276|20|f|i|t|f|int8inc_any
+3301|jsonb_concat|3802 3802|3802|f|i|t|f|jsonb_concat
+3324|int4_avg_combine|1016 1016|1016|f|i|t|f|int4_avg_combine
+3546|int8dec|20|20|f|i|t|f|int8dec
+3547|int8dec_any|20 2276|20|f|i|t|f|int8dec_any
+3570|int2_avg_accum_inv|1016 21|1016|f|i|t|f|int2_avg_accum_inv
+3571|int4_avg_accum_inv|1016 23|1016|f|i|t|f|int4_avg_accum_inv
+56|boollt|16 16|16|f|i|t|f|boollt
+57|boolgt|16 16|16|f|i|t|f|boolgt
+60|booleq|16 16|16|f|i|t|f|booleq
+63|int2eq|21 21|16|f|i|t|f|int2eq
+64|int2lt|21 21|16|f|i|t|f|int2lt
+65|int4eq|23 23|16|f|i|t|f|int4eq
+66|int4lt|23 23|16|f|i|t|f|int4lt
+67|texteq|25 25|16|f|i|t|f|texteq
+84|boolne|16 16|16|f|i|t|f|boolne
+144|int4ne|23 23|16|f|i|t|f|int4ne
+145|int2ne|21 21|16|f|i|t|f|int2ne
+146|int2gt|21 21|16|f|i|t|f|int2gt
+147|int4gt|23 23|16|f|i|t|f|int4gt
+148|int2le|21 21|16|f|i|t|f|int2le
+149|int4le|23 23|16|f|i|t|f|int4le
+150|int4ge|23 23|16|f|i|t|f|int4ge
+151|int2ge|21 21|16|f|i|t|f|int2ge
+157|textne|25 25|16|f|i|t|f|textne
+212|int4um|23|23|f|i|t|f|int4um
+287|float4eq|700 700|16|f|i|t|f|float4eq
+288|float4ne|700 700|16|f|i|t|f|float4ne
+289|float4lt|700 700|16|f|i|t|f|float4lt
+290|float4le|700 700|16|f|i|t|f|float4le
+291|float4gt|700 700|16|f|i|t|f|float4gt
+292|float4ge|700 700|16|f|i|t|f|float4ge
+293|float8eq|701 701|16|f|i|t|f|float8eq
+294|float8ne|701 701|16|f|i|t|f|float8ne
+295|float8lt|701 701|16|f|i|t|f|float8lt
+296|float8le|701 701|16|f|i|t|f|float8le
+297|float8gt|701 701|16|f|i|t|f|float8gt
+298|float8ge|701 701|16|f|i|t|f|float8ge
+462|int8um|20|20|f|i|t|f|int8um
+467|int8eq|20 20|16|f|i|t|f|int8eq
+468|int8ne|20 20|16|f|i|t|f|int8ne
+469|int8lt|20 20|16|f|i|t|f|int8lt
+470|int8gt|20 20|16|f|i|t|f|int8gt
+471|int8le|20 20|16|f|i|t|f|int8le
+472|int8ge|20 20|16|f|i|t|f|int8ge
+1086|date_eq|1082 1082|16|f|i|t|f|date_eq
+1087|date_lt|1082 1082|16|f|i|t|f|date_lt
+1088|date_le|1082 1082|16|f|i|t|f|date_le
+1089|date_gt|1082 1082|16|f|i|t|f|date_gt
+1090|date_ge|1082 1082|16|f|i|t|f|date_ge
+1091|date_ne|1082 1082|16|f|i|t|f|date_ne
+1152|timestamptz_eq|1184 1184|16|f|i|t|f|timestamp_eq
+1153|timestamptz_ne|1184 1184|16|f|i|t|f|timestamp_ne
+1154|timestamptz_lt|1184 1184|16|f|i|t|f|timestamp_lt
+1155|timestamptz_le|1184 1184|16|f|i|t|f|timestamp_le
+1156|timestamptz_ge|1184 1184|16|f|i|t|f|timestamp_ge
+1157|timestamptz_gt|1184 1184|16|f|i|t|f|timestamp_gt
+1162|interval_eq|1186 1186|16|f|i|t|f|interval_eq
+1163|interval_ne|1186 1186|16|f|i|t|f|interval_ne
+1164|interval_lt|1186 1186|16|f|i|t|f|interval_lt
+1165|interval_le|1186 1186|16|f|i|t|f|interval_le
+1166|interval_ge|1186 1186|16|f|i|t|f|interval_ge
+1167|interval_gt|1186 1186|16|f|i|t|f|interval_gt
+1691|boolle|16 16|16|f|i|t|f|boolle
+1692|boolge|16 16|16|f|i|t|f|boolge
+1718|numeric_eq|1700 1700|16|f|i|t|f|numeric_eq
+1719|numeric_ne|1700 1700|16|f|i|t|f|numeric_ne
+1720|numeric_gt|1700 1700|16|f|i|t|f|numeric_gt
+1721|numeric_ge|1700 1700|16|f|i|t|f|numeric_ge
+1722|numeric_lt|1700 1700|16|f|i|t|f|numeric_lt
+1723|numeric_le|1700 1700|16|f|i|t|f|numeric_le
+1771|numeric_uminus|1700|1700|f|i|t|f|numeric_uminus
+2052|timestamp_eq|1114 1114|16|f|i|t|f|timestamp_eq
+2053|timestamp_ne|1114 1114|16|f|i|t|f|timestamp_ne
+2054|timestamp_lt|1114 1114|16|f|i|t|f|timestamp_lt
+2055|timestamp_le|1114 1114|16|f|i|t|f|timestamp_le
+2056|timestamp_ge|1114 1114|16|f|i|t|f|timestamp_ge
+2057|timestamp_gt|1114 1114|16|f|i|t|f|timestamp_gt
+2954|uuid_lt|2950 2950|16|f|i|t|f|uuid_lt
+2955|uuid_le|2950 2950|16|f|i|t|f|uuid_le
+2956|uuid_eq|2950 2950|16|f|i|t|f|uuid_eq
+2957|uuid_ge|2950 2950|16|f|i|t|f|uuid_ge
+2958|uuid_gt|2950 2950|16|f|i|t|f|uuid_gt
+2959|uuid_ne|2950 2950|16|f|i|t|f|uuid_ne";
 
 // Composite type OID | relation name | relation OID | array OID
 pub const COMPOSITES: &str = "71|pg_type|1247|210
@@ -944,11 +1165,15 @@ pub const COMPOSITES: &str = "71|pg_type|1247|210
 10109|pg_publication_namespace|6237|10108
 10111|pg_publication_rel|6106|10110
 12002|pg_roles|12000|12001
+12025|pg_rules|12023|12024
 12030|pg_views|12028|12029
 12035|pg_tables|12033|12034
 12045|pg_indexes|12043|12044
 12050|pg_sequences|12048|12049
 12075|pg_locks|12073|12074
+12092|pg_prepared_xacts|12090|12091
+12116|pg_hba_file_rules|12114|12115
+12079|pg_cursors|12077|12078
 12101|pg_seclabels|12099|12100
 12124|pg_timezone_abbrevs|12122|12123
 12128|pg_timezone_names|12126|12127

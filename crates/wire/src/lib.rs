@@ -231,6 +231,7 @@ pub enum Frontend {
     CopyData(Vec<u8>),
     CopyDone,
     CopyFail(String),
+    FunctionCall(FunctionCall),
     /// Any other tag.
     Unknown(u8),
 }
@@ -261,7 +262,7 @@ pub fn decode(tag: u8, body: &[u8]) -> Result<Frontend, WireError> {
             }
             Ok(if tag == b'S' { Frontend::Sync } else { Frontend::Flush })
         }
-        b'P' | b'B' | b'E' | b'D' | b'C' | b'd' | b'c' | b'f' => extended::parse(tag, body),
+        b'P' | b'B' | b'E' | b'D' | b'C' | b'd' | b'c' | b'f' | b'F' => extended::parse(tag, body),
         other => Ok(Frontend::Unknown(other)),
     }
 }
@@ -327,6 +328,15 @@ pub fn put_parameter_status(out: &mut Vec<u8>, name: &str, value: &str) {
     let start = begin(out, b'S');
     put_cstr(out, name);
     put_cstr(out, value);
+    end(out, start);
+}
+
+/// Appends `NotificationResponse`: what a `NOTIFY` of backend `process_id` sent.
+pub fn put_notification(out: &mut Vec<u8>, process_id: u32, channel: &str, payload: &str) {
+    let start = begin(out, b'A');
+    out.extend_from_slice(&process_id.to_be_bytes());
+    put_cstr(out, channel);
+    put_cstr(out, payload);
     end(out, start);
 }
 

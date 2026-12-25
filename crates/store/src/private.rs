@@ -9,21 +9,42 @@
 //! discards the statement and reruns it on the serialized path, which
 //! replays the earlier private changes first.
 use super::*;
-use crate::snapshot::Meter;
+use crate::leaves::Meter;
 use locks::{Client,Resource};
 use types::Value;
+use crate::Counter;
 
-enum Change {
+/// One logical edit: `Row(relation, address, is an insert, new values)` and
+/// `Pair(relation, index, address, key, is an addition)`.
+#[derive(Clone)]
+pub enum Change {
     Row(u32,Tid,bool,Option<Vec<Value>>),
     Pair(u32,u32,Tid,Vec<Value>,bool),
+    /// A new heap, or a new index, under a reserved OID.
+    Create(u32,Option<Arc<btree::Spec>>),
+    /// The end of a relation that this transaction created.
+    Drop(u32),
+    /// A catalog entry's value before and after.
+    Define(u32,Option<Arc<Vec<u8>>>,Option<Arc<Vec<u8>>>),
 }
 
 #[derive(Default)]
 pub(crate) struct Writes {
     pub enabled: bool,
+    /// The statement may create relations and change definitions here.
+    pub definitions: bool,
+    /// Whether any statement so far might have.
+    pub redefined: bool,
+    /// Whether it changes a definition that other sessions already have.
+    revised: std::cell::Cell<bool>,
+    /// The last OID that was reserved, to log at the install.
+    reserved: std::cell::Cell<u32>,
+    /// Live counters of sequences created here. As everywhere, rolling back
+    /// to a savepoint doesn't take them back.
+    counters: std::cell::RefCell<BTreeMap<u32,Counter>>,
     base: Option<SnapshotGuard>,
     pub edits: Vec<(CommandId,Edit)>,
-    log: Vec<Change>,
+    pub(crate) log: Vec<Change>,
     /// Estimated bytes of each `edits`/`log` pair, charged to `meter`.
     sizes: Vec<usize>,
     bytes: usize,
@@ -45,7 +66,8 @@ impl Drop for Writes {
 fn weight(e:&Edit) -> usize {
     let payload = match e {
         Edit::Row(_,_,Some((_,v))) | Edit::Pair(_,v,..) => v.len(),
-        Edit::Row(..) => 0,
+        Edit::Define(_,_,Some(v)) => v.len(),
+        Edit::Row(..) | Edit::Create(..) | Edit::Drop(_) | Edit::Define(..) => 0,
     };
     payload.saturating_mul(2).saturating_add(160)
 }
@@ -54,13 +76,149 @@ fn weight(e:&Edit) -> usize {
 /// Nobody else can see such a row, so it never needs a tuple lock.
 fn synthetic(tid:Tid) -> bool { tid.1 == u16::MAX }
 
+/// The identity of a row that a write set changes. None stands for the whole
+/// relation, which is always safe, so it covers a failure to look too.
+fn identity(root:Option<&SnapshotGuard>,rel:u32,tid:Tid) -> Option<crate::RowId> {
+    root?.row_id(rel,tid).ok().flatten()
+}
+
 impl Txn {
     pub fn participate(&mut self,client:Client,write:bool) {
         self.locks = Some(client);
         self.private.enabled |= write;
     }
 
-    fn view(&self) -> Result<&SnapshotGuard,SqlError> {
+    /// Whether the statement that starts may keep its new relations and
+    /// definitions in the private set. Without this they need the lease.
+    pub fn define_privately(&mut self,on:bool) {
+        self.private.definitions = on && self.private.enabled && self.snapshot.is_some();
+        self.private.redefined |= self.private.definitions;
+    }
+
+    /// Whether the running statement may define privately.
+    pub fn defining(&self) -> bool { self.private.definitions }
+
+    /// Whether any statement of this transaction might have.
+    pub fn redefined(&self) -> bool { self.private.redefined }
+
+    /// Whether this transaction made or dropped catalog entry `key` itself:
+    /// no other transaction has ever seen it.
+    pub fn owns_definition(&self,key:u32) -> bool {
+        self.temp.contains(key) || self.private.base.as_ref().map_or(false,|b| !b.definitions().contains_key(&key))
+            && self.snapshot.as_ref().map_or(false,|v| v.definitions().contains_key(&key))
+    }
+
+    /// Note that the transaction changes catalog entry `key`, or what hangs
+    /// on it, where others may already have it: at COMMIT they have to hear
+    /// of it as of any other change.
+    pub fn revise(&self,key:u32) {
+        if !self.private.definitions || self.temp.contains(key) { return; }
+        let base = self.private.base.as_ref().or(self.snapshot.as_ref());
+        // Built-in objects may have no entry of their own.
+        if key < 16384 || base.map_or(true,|b| b.definitions().contains_key(&key)) { self.private.revised.set(true); }
+    }
+
+    /// Whether `revise` found such a change.
+    pub fn revises(&self) -> bool { self.private.revised.get() }
+
+    /// Whether the transaction wrote catalog entry `key`: a new one or a change.
+    pub fn wrote_definition(&self,key:u32) -> bool {
+        if self.temp.contains(key) { return true; }
+        match (&self.private.base,&self.snapshot) {
+            (Some(base),Some(view)) => view.definitions().get(&key)
+                .map_or(false,|now| base.definitions().get(&key) != Some(now)),
+            _ => false,
+        }
+    }
+
+    /// Hold a name that this statement defines until the transaction ends,
+    /// so that another definition of it waits. Definitions may have been
+    /// committed since this statement's were read. If `takes` says that one
+    /// of those entries has the name, the statement has to run again.
+    pub fn claim(&self,space:u32,name:&str,takes:&dyn Fn(u32,&[u8]) -> bool) -> Result<(),SqlError> {
+        if !self.hold(space,name,takes)? { return Ok(()); }
+        if self.locks.as_ref().map_or(false,|l| l.repeatable) { return Err(locks::stale()); }
+        Err(self.run_again())
+    }
+
+    /// `claim`, for a caller that has its own answer where this statement had
+    /// to wait and the holder then committed what `takes` accepts: true.
+    pub fn hold(&self,space:u32,name:&str,takes:&dyn Fn(u32,&[u8]) -> bool) -> Result<bool,SqlError> {
+        if !self.private.definitions || self.temp.contains(space) { return Ok(false); }
+        let l = self.locks.as_ref().ok_or_else(corrupt)?;
+        let entry = Resource::Name(space,name.to_string());
+        // Whoever had it before is among the definitions this statement read.
+        if l.manager.holds(l.pid,&entry,locks::EXCLUSIVE) { return Ok(false); }
+        // The name of an object claim starts with a NUL.
+        let shown = name.trim_start_matches('\0');
+        let waited = !l.acquire(entry.clone(),locks::EXCLUSIVE,locks::SKIP,shown)?;
+        if waited { l.acquire(entry,locks::EXCLUSIVE,locks::WAIT,shown)?; }
+        let base = match &self.private.base { Some(b) => b, None => self.view()? };
+        if !self.latest(l)?.newer_definitions(base).any(|(key,bytes)| takes(key,bytes)) { return Ok(false); }
+        if waited { return Ok(true); }
+        if l.repeatable { return Err(locks::stale()); }
+        Err(self.run_again())
+    }
+
+    fn run_again(&self) -> SqlError {
+        self.outdated.set(true);
+        self.deny();
+        locks::changed()
+    }
+
+    /// Whether the statement failed only because definitions have moved on.
+    pub fn outdated(&self) -> bool { self.outdated.get() }
+
+    /// Forget why the last run of the statement was denied.
+    pub fn again(&self) {
+        self.outdated.set(false);
+        self.allow();
+    }
+
+    /// The state of a sequence that only this transaction can see.
+    pub(crate) fn own_counter(&self,rel:u32) -> Result<Option<Counter>,SqlError> {
+        if !self.created(rel) { return Ok(None); }
+        if let Some(c) = self.private.counters.try_borrow().map_err(|_|corrupt())?.get(&rel) { return Ok(Some(*c)); }
+        let mut found = None;
+        self.view()?.visit(rel,|_,row| {
+            if let [Value::Int8(value),Value::Bool(called)] = row.as_slice() {
+                found = Some(Counter { value:*value,called:*called,log:0 });
+            }
+            Ok(true)
+        })?;
+        found.ok_or_else(corrupt).map(Some)
+    }
+
+    pub(crate) fn set_own_counter(&self,rel:u32,c:Counter) -> Result<(),SqlError> {
+        self.private.counters.try_borrow_mut().map_err(|_|corrupt())?.insert(rel,c);
+        Ok(())
+    }
+
+    /// Whether the private set holds new relations or definitions.
+    pub fn defined(&self) -> bool {
+        self.private.edits.iter().any(|(_,e)| matches!(e,Edit::Create(..) | Edit::Drop(_) | Edit::Define(..)))
+    }
+
+    /// Whether this transaction created the relation, unseen by others.
+    pub fn created(&self,rel:u32) -> bool {
+        self.private.base.as_ref().map_or(false,|b| !b.has_relation(rel))
+            && self.snapshot.as_ref().map_or(false,|v| v.has_relation(rel))
+    }
+
+    pub(crate) fn create_private(&mut self,spec:Option<btree::Spec>) -> Result<u32,SqlError> {
+        let rel = self.reserve_oid()?;
+        let spec = spec.map(Arc::new);
+        self.append_private(Edit::Create(rel,spec.clone()),Change::Create(rel,spec))?;
+        Ok(rel)
+    }
+
+    pub(crate) fn reserve_oid(&self) -> Result<u32,SqlError> {
+        let oid = self.sequencer()?.reserve_oid()?;
+        self.private.reserved.set(self.private.reserved.get().max(oid));
+        Ok(oid)
+    }
+
+    pub(crate) fn view(&self) -> Result<&SnapshotGuard,SqlError> {
         self.snapshot.as_ref().ok_or_else(corrupt)
     }
 
@@ -124,7 +282,7 @@ impl Txn {
         Ok(())
     }
 
-    fn append_private(&mut self,e:Edit,change:Change) -> Result<(),SqlError> {
+    pub(crate) fn append_private(&mut self,e:Edit,change:Change) -> Result<(),SqlError> {
         if let Some(s) = &self.ssi {
             let mut one = crate::ssi::WriteSet::default();
             match &e {
@@ -132,7 +290,7 @@ impl Txn {
                 Edit::Row(rel, Some(tid), _) => {
                     if synthetic(*tid) {
                         one.record_insert(*rel);
-                    } else if let Some(id) = self.private.base.as_ref().or(self.snapshot.as_ref()).and_then(|v| v.row_id(*rel, *tid)) {
+                    } else if let Some(id) = identity(self.private.base.as_ref().or(self.snapshot.as_ref()), *rel, *tid) {
                         one.record_tuple(*rel, id);
                     } else {
                         one.record_rel_all(*rel);
@@ -140,6 +298,7 @@ impl Txn {
                 }
                 Edit::Row(rel, None, None) => one.record_rel_all(*rel),
                 Edit::Pair(index, key, ..) => one.record_key(*index, key.clone()),
+                Edit::Create(..) | Edit::Drop(_) | Edit::Define(..) => {}
             }
             s.check_write(&one)?;
         }
@@ -175,10 +334,23 @@ impl Txn {
                 (self.private.next,u16::MAX)
             }
         };
-        let new = row.map(encode_row).transpose()?.map(|bytes|(tid,bytes));
+        let new = match row {
+            Some(row) => Some((tid,crate::codec::encode_stamped(row,self.row_xid()?)?)),
+            None => None,
+        };
         self.append_private(Edit::Row(rel,old,new),Change::Row(rel,tid,old.is_none(),row.map(|v|v.to_vec())))?;
         self.private.touched.insert((rel,tid));
         Ok(tid)
+    }
+
+    /// Refuse to show a row's address while it can still move: a private
+    /// write gets its place at commit, so the statement reruns serialized.
+    pub fn locator(&self,rel:u32,tid:Tid) -> Result<(),SqlError> {
+        if self.private.enabled && !self.temp.contains(rel)
+            && (synthetic(tid) || self.private.touched.contains(&(rel,tid))) {
+            return Err(self.fallback());
+        }
+        Ok(())
     }
 
     pub fn membership(&mut self,heap:u32,index:u32,key:&[Value],tid:Tid,add:bool) -> Result<bool,SqlError> {
@@ -192,6 +364,8 @@ impl Txn {
         if let Some(l) = &self.locks {
             if !self.temp.contains(oid) {
                 l.acquire(Resource::Table(oid),mode,how,name)?;
+            } else {
+                self.temp.touch();
             }
         }
         Ok(())
@@ -281,13 +455,15 @@ impl Txn {
         let Some(l) = &self.locks else { return Ok(same); };
         if self.temp.contains(rel) || synthetic(tid) { return Ok(same); }
         let Some(view) = &self.snapshot else { return Ok(same); };
-        let id = view.row_id(rel,tid).ok_or_else(corrupt)?;
+        let id = view.row_id(rel,tid)?.ok_or_else(corrupt)?;
         if let Some(s) = &self.ssi { s.read_tuple(rel, id)?; }
         if self.private.enabled || self.owner.is_some() { self.assign_xid()?; }
         if !l.acquire(Resource::Row(rel,id.generation,id.slot),mode,how,name)? { return Ok(None); }
         // Our own version is authoritative; nobody else could change it.
         if self.private.touched.contains(&(rel,tid)) { return Ok(same); }
         let latest = self.latest(l)?;
+        // The row can't be found by an identity that it no longer has.
+        if !latest.related(view) { return Err(if l.repeatable { locks::stale() } else { self.fallback() }); }
         match latest.follow(view,rel,tid)? {
             Some((_,false)) => Ok(same),
             None if l.repeatable => Err(locks::deleted()),
@@ -300,9 +476,9 @@ impl Txn {
     /// Whether this transaction's snapshot has a row at `tid`. A row an
     /// upsert found in a newer root may have moved after the snapshot was
     /// refreshed; the caller then refreshes and probes again.
-    pub fn knows_row(&self,rel:u32,tid:Tid) -> bool {
-        if self.locks.is_none() || self.temp.contains(rel) || synthetic(tid) { return true; }
-        self.snapshot.as_ref().map_or(true,|view| view.row_id(rel,tid).is_some())
+    pub fn knows_row(&self,rel:u32,tid:Tid) -> Result<bool,SqlError> {
+        if self.locks.is_none() || self.temp.contains(rel) || synthetic(tid) { return Ok(true); }
+        self.snapshot.as_ref().map_or(Ok(true),|view| Ok(view.row_id(rel,tid)?.is_some()))
     }
 
     /// Whether this transaction's snapshot sees the latest committed
@@ -316,7 +492,7 @@ impl Txn {
         let view = self.view()?;
         let latest = self.latest(l)?;
         if latest.changes().csn == view.changes().csn { return Ok(true); }
-        Ok(latest.same_version(view,rel,tid))
+        latest.same_version(view,rel,tid)
     }
 
     /// Release locks taken since `mark` (from Txn::lock_mark) while keeping
@@ -344,7 +520,7 @@ impl Txn {
                     Edit::Row(rel, Some(tid), _) => {
                         if synthetic(*tid) {
                             out.record_insert(*rel);
-                        } else if let Some(id) = view.and_then(|v| v.row_id(*rel, *tid)) {
+                        } else if let Some(id) = identity(view, *rel, *tid) {
                             out.record_tuple(*rel, id);
                         } else {
                             out.record_rel_all(*rel);
@@ -352,6 +528,8 @@ impl Txn {
                     }
                     Edit::Row(rel, None, None) => out.record_rel_all(*rel),
                     Edit::Pair(index, key, ..) => out.record_key(*index, key.clone()),
+                    // Which readers a new definition affects is unknown.
+                    Edit::Create(..) | Edit::Drop(_) | Edit::Define(..) => return crate::ssi::WriteSet::everything(),
                 }
             }
             return out;
@@ -364,7 +542,7 @@ impl Txn {
             match edit {
                 Edit::Row(rel, None, Some(_)) => out.record_insert(*rel),
                 Edit::Row(rel, Some(tid), _) => {
-                    if let Some(id) = prior.and_then(|v| v.row_id(*rel, *tid)) {
+                    if let Some(id) = identity(prior, *rel, *tid) {
                         out.record_tuple(*rel, id);
                     } else {
                         out.record_rel_all(*rel);
@@ -372,6 +550,7 @@ impl Txn {
                 }
                 Edit::Row(rel, None, None) => out.record_rel_all(*rel),
                 Edit::Pair(index, key, ..) => out.record_key(*index, key.clone()),
+                Edit::Create(..) | Edit::Drop(_) | Edit::Define(..) => return crate::ssi::WriteSet::everything(),
             }
         }
         out
@@ -381,6 +560,7 @@ impl Txn {
     /// No lock acquisition or user expression is allowed under installation.
     pub fn replay(&self,writer:&mut Txn,marks:&mut [Mark]) -> Result<(),SqlError> {
         writer.journal.limit = self.journal.limit;
+        if self.private.reserved.get() != 0 { writer.log_oids(self.private.reserved.get())?; }
         let mut moved = BTreeMap::new();
         let mut marks = marks.iter_mut().peekable();
         for n in 0..=self.private.log.len() {
@@ -393,22 +573,45 @@ impl Txn {
             }
             let Some(change) = self.private.log.get(n) else { break; };
             writer.journal.command = self.private.edits.get(n).ok_or_else(corrupt)?.0;
-            match change {
-                Change::Row(rel,t,insert,row) => {
-                    let tid = moved.get(&(*rel,*t)).copied().unwrap_or(*t);
-                    if let Some(values) = row {
-                        let physical = if *insert { writer.insert(*rel,values)? }
-                            else { writer.update(*rel,tid,values)? };
-                        moved.insert((*rel,*t),physical);
-                    } else { writer.delete(*rel,tid)?; }
-                }
-                Change::Pair(heap,index,t,key,add) => {
-                    let tid = moved.get(&(*heap,*t)).copied().unwrap_or(*t);
-                    if !writer.index_edit(*index,key,tid,*add)? { return Err(corrupt()); }
+            writer.apply_change(&mut moved,change)?;
+        }
+        if marks.next().is_some() { return Err(corrupt()); }
+        // A counter's heap has one row, the first.
+        for (&rel,c) in self.private.counters.try_borrow().map_err(|_|corrupt())?.iter() {
+            if self.created(rel) { writer.update(rel,(0,0),&[Value::Int8(c.value),Value::Bool(c.called)])?; }
+        }
+        Ok(())
+    }
+
+    /// Apply one logical edit to this physical writer. `moved` holds the
+    /// rows that are no longer at the address the log names them by.
+    pub(crate) fn apply_change(&mut self,moved:&mut BTreeMap<(u32,Tid),Tid>,change:&Change) -> Result<(),SqlError> {
+        match change {
+            Change::Row(rel,t,insert,row) => {
+                let tid = moved.get(&(*rel,*t)).copied().unwrap_or(*t);
+                if let Some(values) = row {
+                    let physical = if *insert { self.insert(*rel,values)? }
+                        else { self.update(*rel,tid,values)? };
+                    moved.insert((*rel,*t),physical);
+                } else { self.delete(*rel,tid)?; }
+            }
+            Change::Pair(heap,index,t,key,add) => {
+                let tid = moved.get(&(*heap,*t)).copied().unwrap_or(*t);
+                if !self.index_edit(*index,key,tid,*add)? { return Err(corrupt()); }
+            }
+            Change::Create(rel,spec) => {
+                self.create_reserved(*rel)?;
+                if let Some(spec) = spec { self.fill_index(*rel,(**spec).clone(),&[],||Ok(()))?; }
+            }
+            Change::Drop(rel) => self.drop_relation(*rel)?,
+            Change::Define(key,before,after) => {
+                if self.entry_bytes(*key)?.as_ref() != before.as_deref() { return Err(locks::changed()); }
+                match after {
+                    Some(value) => self.catalog_put(*key,value)?,
+                    None => self.catalog_delete(*key)?,
                 }
             }
         }
-        if marks.next().is_some() { return Err(corrupt()); }
         Ok(())
     }
 }

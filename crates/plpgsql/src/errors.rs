@@ -136,6 +136,11 @@ impl<S: Spi> Frame<'_, S> {
                     "errcode" => e.custom_code = Some(code(&s).to_string()),
                     "detail" => e.detail = Some(s),
                     "hint" => e.hint = Some(s),
+                    "schema" => e.constraint.get_or_insert_with(Default::default).0 = s,
+                    "table" => e.constraint.get_or_insert_with(Default::default).1 = s,
+                    "constraint" => e.constraint.get_or_insert_with(Default::default).2 = s,
+                    // An error carries no column or data type here.
+                    "column" | "datatype" => {}
                     _ => return Err(p.bad()),
                 }
                 if !p.eat(",") { break; }
@@ -147,7 +152,7 @@ impl<S: Spi> Frame<'_, S> {
         }
         if e.message.is_empty() { e.message = e.state().to_string(); }
         if exception { return Err(e); }
-        if !matches!(level, "DEBUG" | "LOG") { self.spi.notice(level, e); }
+        self.spi.notice(level, e);
         Ok(())
     }
 }

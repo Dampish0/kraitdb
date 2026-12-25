@@ -1,0 +1,29 @@
+-- What a leaf stores after a key's encoded columns: the row's block number (4 bytes), then its line number (2),
+-- both most significant byte first.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleOwnership.References use RefValue
+from Rattle.core.specs.Numbers.Bits use big_endian
+from native.List use length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub suffix : ℕ → ℕ → List ℕ
+suffix block line = big_endian 4 block ++ big_endian 2 line
+
+-- What splitting `bytes` may answer. It splits them into a nonempty prefix and the suffix of a place, and fails only
+-- if they are too short to hold both.
+abbrev pub Unpacked : {E : Type 0} → List ℕ → Result (RefValue (List ℕ) × (ℕ × ℕ)) E → Type 0
+Unpacked bytes (Ok found) =
+    (bytes ≡ found.0.now ++ suffix found.1.0 found.1.1)
+    × (0 < length found.0.now)
+    × (found.1.0 < 4294967296)
+    × (found.1.1 < 65536)
+Unpacked bytes (Err _) = length bytes < 7
+
+-- The answer for the key of `prefix` at (`block`, `line`): it must succeed and give all three back.
+abbrev pub RoundTrip : {E : Type 0} → List ℕ → ℕ → ℕ → Result (RefValue (List ℕ) × (ℕ × ℕ)) E → Type 0
+RoundTrip prefix block line (Ok found) =
+    (found.0.now ≡ prefix) × (found.1.0 ≡ block) × (found.1.1 ≡ line)
+RoundTrip _ _ _ (Err _) = ⊥

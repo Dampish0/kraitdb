@@ -1,0 +1,81 @@
+-- Facts about the bit-at-a-time definition: it is linear over exclusive or, so eight steps of a register are the
+-- eight steps of its low byte, combined with the register shifted down by eight.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.crc32c.specs use bit_step, bit_steps, polynomial
+from native.Bits use
+    bit_and-two-pow-sub-one, bit_xor-div-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_comm, bit_xor_left_comm,
+    bit_xor_step, mul-two-pow-bit_xor
+from native.Bool use eqb
+from std.Bool use cond
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- What a step subtracts when the bit that falls out is `p`.
+abbrev fed : ℕ → ℕ
+fed zero = 0
+fed (suc n) = polynomial
+
+chosen : (h p : ℕ) → p < 2 → cond (eqb p 1) (bit_xor h polynomial) h ≡ bit_xor h (fed p)
+chosen h zero small = sym (bit_xor-zero h)
+chosen h (suc zero) small = refl
+chosen h (suc (suc n)) small = absurd omega
+
+fed_xor : (p q : ℕ) → p < 2 → q < 2 → fed ((p + q) % 2) ≡ bit_xor (fed p) (fed q)
+fed_xor zero zero a b = refl
+fed_xor zero (suc zero) a b = refl
+fed_xor (suc zero) zero a b = refl
+fed_xor (suc zero) (suc zero) a b = refl
+fed_xor (suc (suc n)) q a b = absurd omega
+fed_xor zero (suc (suc n)) a b = absurd omega
+fed_xor (suc zero) (suc (suc n)) a b = absurd omega
+
+bit_step_fed : (r : ℕ) → bit_step r ≡ bit_xor (r / 2) (fed (r % 2))
+bit_step_fed r = chosen (r / 2) (r % 2) omega
+
+crossed : (a b c d : ℕ) → bit_xor (bit_xor a b) (bit_xor c d) ≡ bit_xor (bit_xor a c) (bit_xor b d)
+crossed a b c d =
+    bit_xor_assoc a b (bit_xor c d)
+    ∙ ap (bit_xor a) (bit_xor_left_comm b c d)
+    ∙ sym (bit_xor_assoc a c (bit_xor b d))
+
+bit_step_xor : (a b : ℕ) → bit_step (bit_xor a b) ≡ bit_xor (bit_step a) (bit_step b)
+bit_step_xor a b =
+    let half : bit_xor a b / 2 ≡ bit_xor (a / 2) (b / 2) = bit_xor-div-two-pow 1 a b in
+    let low : bit_xor a b % 2 ≡ (a % 2 + b % 2) % 2 = omega (bit_xor_step a b) in
+    bit_step_fed (bit_xor a b)
+    ∙ ap₂ bit_xor half (ap fed low ∙ fed_xor (a % 2) (b % 2) omega omega)
+    ∙ crossed (a / 2) (b / 2) (fed (a % 2)) (fed (b % 2))
+    ∙ sym (ap₂ bit_xor (bit_step_fed a) (bit_step_fed b))
+
+bit_steps_xor : (n a b : ℕ) → bit_steps n (bit_xor a b) ≡ bit_xor (bit_steps n a) (bit_steps n b)
+bit_steps_xor zero a b = refl
+bit_steps_xor (suc n) a b =
+    ap (bit_steps n) (bit_step_xor a b) ∙ bit_steps_xor n (bit_step a) (bit_step b)
+
+-- Bits that are all zero at the low end only move down.
+bit_steps_shifts : (n h : ℕ) → bit_steps n (h * 2 ^ n) ≡ h
+bit_steps_shifts zero h = omega
+bit_steps_shifts (suc n) h =
+    let even : (h * 2 ^ suc n) % 2 ≡ 0 = omega in
+    let halved : (h * 2 ^ suc n) / 2 ≡ h * 2 ^ n = omega in
+    let step : bit_step (h * 2 ^ suc n) ≡ h * 2 ^ n =
+      bit_step_fed (h * 2 ^ suc n) ∙ ap₂ bit_xor halved (ap fed even) ∙ bit_xor-zero (h * 2 ^ n) in
+    ap (bit_steps n) step ∙ bit_steps_shifts n h
+
+-- The table's part and the shifted part of one byte of input.
+pub eight_steps : (r byte : ℕ) → byte < 256
+    → bit_steps 8 (bit_xor r byte) ≡ bit_xor (bit_steps 8 (bit_and (bit_xor r byte) 255)) (r / 256)
+eight_steps r byte small =
+    let x = bit_xor r byte in
+    let high = x / 256 in
+    let low = x % 256 in
+    let parts : bit_xor (high * 256) low ≡ x = mul-two-pow-bit_xor 8 high low omega ∙ omega in
+    let none : byte / 256 ≡ 0 = omega in
+    let top : high ≡ r / 256 =
+      bit_xor-div-two-pow 8 r byte ∙ ap (bit_xor (r / 256)) none ∙ bit_xor-zero (r / 256) in
+    let masked : bit_and x 255 ≡ low = bit_and-two-pow-sub-one 8 x in
+    ap (bit_steps 8) (sym parts)
+    ∙ bit_steps_xor 8 (high * 256) low
+    ∙ ap (λ v. bit_xor v (bit_steps 8 low)) (bit_steps_shifts 8 high ∙ top)
+    ∙ bit_xor_comm (r / 256) (bit_steps 8 low)
+    ∙ ap (λ v. bit_xor (bit_steps 8 v) (r / 256)) (sym masked)

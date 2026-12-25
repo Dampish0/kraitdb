@@ -1,0 +1,316 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+SELECT json_value(jsonb '{"a":"x"}', '$.a'), json_value(jsonb '{"a":1}', '$.a' RETURNING int) + 1, json_value(jsonb '{}', '$.a');
+--
+columns: json_value (text 25) | ?column? (int4 23) | json_value (text 25)
+row: x | 2 | NULL
+tag: SELECT 1
+
+=== #2 (line 3)
+SELECT json_value(jsonb '{}', '$.a' DEFAULT 'd' ON EMPTY), json_value(jsonb '[1,2]', '$[*]'), json_value(jsonb '{"a":[1]}', '$.a');
+--
+columns: json_value (text 25) | json_value (text 25) | json_value (text 25)
+row: d | NULL | NULL
+tag: SELECT 1
+
+=== #3 (line 4)
+SELECT json_value(jsonb '{}', 'strict $.a');
+--
+columns: json_value (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #4 (line 5)
+SELECT json_value(jsonb '{}', 'strict $.a' ERROR ON ERROR);
+--
+ERROR 2203A JSON object does not contain key "a"
+
+=== #5 (line 6)
+SELECT json_value(jsonb '{}', '$.a' ERROR ON EMPTY);
+--
+ERROR 22035 no SQL/JSON item found for specified path
+
+=== #6 (line 7)
+SELECT json_value(jsonb '{}', '$.a' ERROR ON ERROR);
+--
+columns: json_value (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #7 (line 8)
+SELECT json_value(jsonb '[1,2]', '$[*]' ERROR ON ERROR);
+--
+ERROR 22034 JSON path expression in JSON_VALUE must return single scalar item
+
+=== #8 (line 9)
+SELECT json_value(jsonb '{"a":[1]}', '$.a' ERROR ON ERROR);
+--
+ERROR 2203F JSON path expression in JSON_VALUE must return single scalar item
+
+=== #9 (line 10)
+SELECT json_value(jsonb '"x"', '$' RETURNING int), json_value(jsonb '"x"', '$' RETURNING int DEFAULT 7 ON ERROR);
+--
+columns: json_value (int4 23) | json_value (int4 23)
+row: NULL | 7
+tag: SELECT 1
+
+=== #10 (line 11)
+SELECT json_value(jsonb '"x"', '$' RETURNING int ERROR ON ERROR);
+--
+ERROR 22P02 invalid input syntax for type integer: "x"
+
+=== #11 (line 12)
+SELECT json_value('x'::text, '$' DEFAULT 'd' ON ERROR);
+--
+ERROR 22P02 invalid input syntax for type json
+
+=== #12 (line 13)
+SELECT json_value(jsonb '1', '$' RETURNING jsonb), json_value(jsonb '"a"', '$' RETURNING json), json_value(jsonb '"2020-01-02"', '$' RETURNING date);
+--
+columns: json_value (? 3802) | json_value (? 114) | json_value (date 1082)
+row: 1 | "\"a\"" | 2020-01-02
+tag: SELECT 1
+
+=== #13 (line 14)
+SELECT json_value(jsonb 'true', '$'), json_value(jsonb 'true', '$' RETURNING bool);
+--
+columns: json_value (text 25) | json_value (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #14 (line 15)
+SELECT json_value(jsonb 'true', '$' RETURNING int);
+--
+columns: json_value (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #15 (line 16)
+SELECT json_value(jsonb 'null', '$' RETURNING int DEFAULT 1 ON EMPTY);
+--
+columns: json_value (int4 23)
+row: NULL
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT json_value(jsonb '{"a":5}', '$.a + $b' PASSING 3 AS b RETURNING int), json_value(jsonb '1', '$x' PASSING 'q'::text AS x);
+--
+columns: json_value (int4 23) | json_value (text 25)
+row: 8 | q
+tag: SELECT 1
+
+=== #17 (line 18)
+SELECT json_value(jsonb '1', '$nope' ERROR ON ERROR);
+--
+ERROR 42704 could not find jsonpath variable "nope"
+
+=== #18 (line 19)
+SELECT json_value(jsonb '"abc"', '$' RETURNING varchar(2)), json_value('1'::text, '$'), json_value(NULL::jsonb, '$'), json_value(jsonb '1', NULL);
+--
+columns: json_value (varchar 1043) | json_value (text 25) | json_value (text 25) | json_value (text 25)
+row: NULL | 1 | NULL | NULL
+tag: SELECT 1
+
+=== #19 (line 20)
+SELECT json_query(jsonb '{"a":[1,2]}', '$.a'), json_query(jsonb '[1,2]', '$[*]'), json_query(jsonb '[1,2]', '$[*]' WITH WRAPPER);
+--
+columns: json_query (? 3802) | json_query (? 3802) | json_query (? 3802)
+row: [1, 2] | NULL | [1, 2]
+tag: SELECT 1
+
+=== #20 (line 21)
+SELECT json_query(jsonb '1', '$' WITH CONDITIONAL WRAPPER), json_query(jsonb '1', '$' WITH UNCONDITIONAL ARRAY WRAPPER), json_query(jsonb '[1]', '$' WITH CONDITIONAL WRAPPER);
+--
+columns: json_query (? 3802) | json_query (? 3802) | json_query (? 3802)
+row: 1 | [1] | [1]
+tag: SELECT 1
+
+=== #21 (line 22)
+SELECT json_query(jsonb '"a"', '$' OMIT QUOTES), json_query(jsonb '"a"', '$' RETURNING text), json_query(jsonb '{}', '$.a'), json_query(jsonb 'null', '$');
+--
+columns: json_query (? 3802) | json_query (text 25) | json_query (? 3802) | json_query (? 3802)
+row: NULL | "\"a\"" | NULL | null
+tag: SELECT 1
+
+=== #22 (line 23)
+SELECT json_query(jsonb '[1,2]', '$[*]' ERROR ON ERROR);
+--
+ERROR 22034 JSON path expression in JSON_QUERY must return single item when no wrapper is requested
+
+=== #23 (line 24)
+SELECT json_query(jsonb '{}', '$.a' ERROR ON EMPTY);
+--
+ERROR 22035 no SQL/JSON item found for specified path
+
+=== #24 (line 25)
+SELECT json_query(jsonb '{}', '$.a' EMPTY ARRAY ON EMPTY), json_query(jsonb '{}', '$.a' EMPTY OBJECT ON EMPTY), json_query(jsonb '[1,2]', '$[*]' EMPTY ON ERROR);
+--
+columns: json_query (? 3802) | json_query (? 3802) | json_query (? 3802)
+row: [] | {} | []
+tag: SELECT 1
+
+=== #25 (line 26)
+SELECT json_query(jsonb '"a"', '$' WITH WRAPPER OMIT QUOTES);
+--
+ERROR 42601 SQL/JSON QUOTES behavior must not be specified when WITH WRAPPER is used [position 8]
+
+=== #26 (line 27)
+SELECT json_query(jsonb '"[1,2]"', '$' RETURNING int[] OMIT QUOTES), json_query(jsonb '[1,2]', '$' RETURNING int[]), json_query(jsonb '"x"', '$' RETURNING int);
+--
+columns: json_query (? 1007) | json_query (? 1007) | json_query (int4 23)
+row: NULL | {1,2} | NULL
+tag: SELECT 1
+
+=== #27 (line 28)
+SELECT json_query(jsonb '1', '$' RETURNING bytea), json_query(jsonb '1', '$' RETURNING json), json_query(jsonb '"a"', '$' RETURNING jsonb OMIT QUOTES), json_query(jsonb '"abc"', '$' RETURNING varchar(2));
+--
+columns: json_query (bytea 17) | json_query (? 114) | json_query (? 3802) | json_query (varchar 1043)
+row: "\\x31" | 1 | NULL | NULL
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT json_exists(jsonb '{"a":1}', '$.a'), json_exists(jsonb '{}', 'strict $.a'), json_exists(jsonb '{}', 'strict $.a' TRUE ON ERROR), json_exists(jsonb '{}', 'strict $.a' UNKNOWN ON ERROR), json_exists(NULL::jsonb, '$');
+--
+columns: json_exists (bool 16) | json_exists (bool 16) | json_exists (bool 16) | json_exists (bool 16) | json_exists (bool 16)
+row: t | f | t | NULL | NULL
+tag: SELECT 1
+
+=== #29 (line 30)
+SELECT json_exists(jsonb '{}', 'strict $.a' ERROR ON ERROR);
+--
+ERROR 2203A JSON object does not contain key "a"
+
+=== #30 (line 31)
+SELECT json_exists(jsonb '{"a":3}', '$ ? (@.a > $v)' PASSING 2 AS v);
+--
+columns: json_exists (bool 16)
+row: t
+tag: SELECT 1
+
+=== #31 (line 32)
+SELECT json_value(jsonb '1', '$' EMPTY ARRAY ON ERROR);
+--
+ERROR 42601 invalid ON ERROR behavior [position 34]
+
+=== #32 (line 33)
+SELECT json_exists(jsonb '1', '$' NULL ON ERROR);
+--
+ERROR 42601 invalid ON ERROR behavior [position 35]
+
+=== #33 (line 34)
+SELECT json_value(jsonb '{"a":1}', '$.a' RETURNING int DEFAULT 'x' ON EMPTY);
+--
+ERROR 22P02 invalid input syntax for type integer: "x" [position 64]
+
+=== #34 (line 35)
+SELECT json_value(jsonb '1', '$' RETURNING record);
+--
+ERROR 0A000 returning pseudo-types is not supported in SQL/JSON functions
+
+=== #35 (line 36)
+SELECT json_value(1, '$');
+--
+ERROR 42846 cannot cast type integer to jsonb [position 19]
+
+=== #36 (line 37)
+SELECT json_value(jsonb '1', 1);
+--
+ERROR 42804 JSON path expression must be of type jsonpath, not of type integer [position 30]
+
+=== #37 (line 38)
+SELECT json_value(jsonb '1', '$.a.');
+--
+ERROR 42601 syntax error at end of jsonpath input [position 30]
+
+=== #38 (line 39)
+SELECT json_value(jsonb '1');
+--
+ERROR 42601 syntax error at or near ")" [position 28]
+
+=== #39 (line 40)
+SELECT json_value(jsonb '1', '$' ON ERROR);
+--
+ERROR 42601 syntax error at or near "ON" [position 34]
+
+=== #40 (line 41)
+SELECT json_value(jsonb '1', '$' RETURNING nosuch);
+--
+ERROR 42704 type "nosuch" does not exist [position 44]
+
+=== #41 (line 42)
+SELECT json_value(jsonb '1', '$'), json_query(jsonb '1', '$'), json_exists(jsonb '1', '$');
+--
+columns: json_value (text 25) | json_query (? 3802) | json_exists (bool 16)
+row: 1 | 1 | t
+tag: SELECT 1
+
+=== #42 (line 44)
+CREATE TABLE jq_t (d jsonb, g int GENERATED ALWAYS AS (json_value(d, '$.a' RETURNING int)) STORED,
+    CHECK (json_exists(d, '$.a')));
+--
+tag: CREATE TABLE
+
+=== #43 (line 46)
+CREATE INDEX jq_i ON jq_t ((json_value(d, '$.a' RETURNING int)));
+--
+tag: CREATE INDEX
+
+=== #44 (line 47)
+INSERT INTO jq_t VALUES ('{"a":1}');
+--
+tag: INSERT 0 1
+
+=== #45 (line 48)
+INSERT INTO jq_t VALUES ('{"b":1}');
+--
+ERROR 23514 new row for relation "jq_t" violates check constraint "jq_t_d_check"
+
+=== #46 (line 49)
+CREATE VIEW jq_v AS SELECT json_value(d, '$.a' RETURNING int DEFAULT 0 ON EMPTY ERROR ON ERROR), json_query(d, '$.a' WITH WRAPPER), json_exists(d, '$.a') FROM jq_t;
+--
+tag: CREATE VIEW
+
+=== #47 (line 50)
+ALTER TABLE jq_t RENAME d TO doc;
+--
+tag: ALTER TABLE
+
+=== #48 (line 51)
+INSERT INTO jq_t VALUES ('{"a":2}');
+--
+tag: INSERT 0 1
+
+=== #49 (line 52)
+SELECT * FROM jq_t ORDER BY g;
+--
+columns: doc (? 3802) | g (int4 23)
+row: "{\"a\": 1}" | 1
+row: "{\"a\": 2}" | 2
+tag: SELECT 2
+
+=== #50 (line 53)
+SELECT * FROM jq_v ORDER BY 1;
+--
+columns: json_value (int4 23) | json_query (? 3802) | json_exists (bool 16)
+row: 1 | [1] | t
+row: 2 | [2] | t
+tag: SELECT 2
+
+=== #51 (line 54)
+SELECT g FROM jq_t WHERE json_value(doc, '$.a' RETURNING int) = 2;
+--
+columns: g (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #52 (line 55)
+DROP VIEW jq_v;
+--
+tag: DROP VIEW
+
+=== #53 (line 56)
+DROP TABLE jq_t;
+--
+tag: DROP TABLE

@@ -1,0 +1,612 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP TABLE IF EXISTS orm_u, orm_i, orm_r, orm_d, orm_ci, orm_d2 CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+-- setup
+DROP SCHEMA IF EXISTS orm_s CASCADE;
+--
+(setup: output not checked)
+
+=== #3 (line 5)
+CREATE TABLE orm_u (a int, b int, c text);
+--
+tag: CREATE TABLE
+
+=== #4 (line 6)
+ALTER TABLE orm_u ADD CONSTRAINT orm_u_uq UNIQUE (a) INCLUDE (b);
+--
+tag: ALTER TABLE
+
+=== #5 (line 7)
+ALTER TABLE orm_u ADD PRIMARY KEY (c) INCLUDE (b);
+--
+tag: ALTER TABLE
+
+=== #6 (line 8)
+ALTER TABLE orm_u ADD UNIQUE (b) INCLUDE (a, c);
+--
+tag: ALTER TABLE
+
+=== #7 (line 9)
+SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'orm_u' ORDER BY 1;
+--
+columns: indexname (name 19) | indexdef (text 25)
+row: orm_u_b_a_c_key | CREATE UNIQUE INDEX orm_u_b_a_c_key ON public.orm_u USING btree (b) INCLUDE (a, c)
+row: orm_u_pkey | CREATE UNIQUE INDEX orm_u_pkey ON public.orm_u USING btree (c) INCLUDE (b)
+row: orm_u_uq | CREATE UNIQUE INDEX orm_u_uq ON public.orm_u USING btree (a) INCLUDE (b)
+tag: SELECT 3
+
+=== #8 (line 10)
+SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'orm_u'::regclass ORDER BY 1;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: orm_u_b_a_c_key | UNIQUE (b) INCLUDE (a, c)
+row: orm_u_pkey | PRIMARY KEY (c) INCLUDE (b)
+row: orm_u_uq | UNIQUE (a) INCLUDE (b)
+tag: SELECT 3
+
+=== #9 (line 11)
+CREATE TABLE orm_i (a interval, b interval(2), c interval year to month, d interval day to second(3), e interval second(0), f time(2) with time zone, h interval hour, i interval year, j interval day to minute, k interval(3)[], m interval month, n interval minute to second);
+--
+tag: CREATE TABLE
+
+=== #10 (line 12)
+SELECT attname, atttypid::regtype, atttypmod, format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'orm_i'::regclass AND attnum > 0 AND attname <> 'f' ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (? 2206) | atttypmod (int4 23) | format_type (text 25)
+row: a | interval | -1 | interval
+row: b | interval | 2147418114 | interval(2)
+row: c | interval | 458751 | interval year to month
+row: d | interval | 470286339 | interval day to second(3)
+row: e | interval | 268435456 | interval second(0)
+row: h | interval | 67174399 | interval hour
+row: i | interval | 327679 | interval year
+row: j | interval | 201916415 | interval day to minute
+row: k | interval[] | 2147418115 | interval(3)[]
+row: m | interval | 196607 | interval month
+row: n | interval | 402718719 | interval minute to second
+tag: SELECT 11
+
+=== #11 (line 13)
+SELECT column_name, data_type, datetime_precision, interval_type FROM information_schema.columns WHERE table_name = 'orm_i' AND column_name NOT IN ('f', 'k') ORDER BY ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | datetime_precision (int4 23) | interval_type (varchar 1043)
+row: a | interval | 6 | NULL
+row: b | interval | 2 | NULL
+row: c | interval | 6 | YEAR TO MONTH
+row: d | interval | 3 | DAY TO SECOND(3)
+row: e | interval | 0 | SECOND(0)
+row: h | interval | 6 | HOUR
+row: i | interval | 6 | YEAR
+row: j | interval | 6 | DAY TO MINUTE
+row: m | interval | 6 | MONTH
+row: n | interval | 6 | MINUTE TO SECOND
+tag: SELECT 10
+
+=== #12 (line 14)
+INSERT INTO orm_i (a, b, c, d, e, h, i, j, k, m, n) VALUES ('1 year 2 mon 3 day 04:05:06.789012', '1 day 00:00:01.23456', '1 year 2 mon 3 day 04:05:06', '1 year 2 mon 3 day 04:05:06.789012', '1 day 00:00:01.6', '3 day 04:05:06', '1 year 11 mon', '1 year 3 day 04:05:06', '{"00:00:01.23456"}', '3', '12:30');
+--
+tag: INSERT 0 1
+
+=== #13 (line 15)
+INSERT INTO orm_i (b, m, n) SELECT a, a, a FROM orm_i;
+--
+tag: INSERT 0 1
+
+=== #14 (line 16)
+UPDATE orm_i SET c = a, h = b WHERE a IS NOT NULL;
+--
+tag: UPDATE 1
+
+=== #15 (line 17)
+SELECT a, b, c, d, e, h, i, j, k, m, n FROM orm_i ORDER BY 1, 2;
+--
+columns: a (? 1186) | b (? 1186) | c (? 1186) | d (? 1186) | e (? 1186) | h (? 1186) | i (? 1186) | j (? 1186) | k (? 1187) | m (? 1186) | n (? 1186)
+row: 1 year 2 mons 3 days 04:05:06.789012 | 1 day 00:00:01.23 | 1 year 2 mons | 1 year 2 mons 3 days 04:05:06.789 | 1 day 00:00:02 | 1 day | 1 year | 1 year 3 days 04:05:00 | {00:00:01.235} | 3 mons | 00:12:30
+row: NULL | 1 year 2 mons 3 days 04:05:06.79 | NULL | NULL | NULL | NULL | NULL | NULL | NULL | 1 year 2 mons | 1 year 2 mons 3 days 04:05:06.789012
+tag: SELECT 2
+
+=== #16 (line 18)
+SELECT '1 year 2 mon 3 day 04:05:06.789'::interval month, '25 hours 90 minutes'::interval day, '1-2'::interval year to month, '10'::interval second, '10'::interval minute, '10'::interval year, '10'::interval, '10'::interval hour to minute, '1 2'::interval day to hour, '12:30'::interval minute to second;
+--
+columns: interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186)
+row: 1 year 2 mons | 00:00:00 | 1 year 2 mons | 00:00:10 | 00:10:00 | 10 years | 00:00:10 | 00:10:00 | 1 day 02:00:00 | 00:12:30
+tag: SELECT 1
+
+=== #17 (line 19)
+SELECT cast('1.23456 seconds' AS interval(2)), interval '1' year, interval '1.5' day, interval '90' minute, interval '1 2:03' day to minute, interval '-1-2' year to month, interval(1) '1.26', interval '5' second(0), interval '1:30' hour to minute, interval '2' month, interval '100' hour to second(2);
+--
+columns: interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186) | interval (? 1186)
+row: 00:00:01.23 | 1 year | 1 day | 01:30:00 | 1 day 02:03:00 | -1 years -2 mons | 00:00:01.3 | 00:00:05 | 01:30:00 | 2 mons | 00:01:40
+tag: SELECT 1
+
+=== #18 (line 20)
+SELECT '{1.555 sec}'::interval(1)[], '-1.555 sec'::interval second(2), a::interval hour, a::interval day to second(0) FROM orm_i WHERE a IS NOT NULL;
+--
+columns: interval (? 1187) | interval (? 1186) | a (? 1186) | a (? 1186)
+row: {00:00:01.6} | -00:00:01.56 | 1 year 2 mons 3 days 04:00:00 | 1 year 2 mons 3 days 04:05:07
+tag: SELECT 1
+
+=== #19 (line 21)
+CREATE TABLE orm_d (w interval day to second(1) DEFAULT '1 day 0.25 sec', t time(3) with time zone, s timestamp(3) without time zone);
+--
+tag: CREATE TABLE
+
+=== #20 (line 22)
+INSERT INTO orm_d DEFAULT VALUES;
+--
+tag: INSERT 0 1
+
+=== #21 (line 23)
+SELECT w FROM orm_d;
+--
+columns: w (? 1186)
+row: 1 day 00:00:00.3
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT '1'::interval year to second;
+--
+ERROR 42601 syntax error at or near "second" [position 30]
+
+=== #23 (line 25)
+CREATE FUNCTION orm_one() RETURNS int LANGUAGE 'plpgsql' AS $$ BEGIN RETURN 1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #24 (line 26)
+CREATE FUNCTION orm_two() RETURNS int AS $$ SELECT 2 $$ IMMUTABLE LANGUAGE 'sql' STRICT;
+--
+tag: CREATE FUNCTION
+
+=== #25 (line 27)
+DO LANGUAGE 'plpgsql' $$ BEGIN NULL; END $$;
+--
+tag: DO
+
+=== #26 (line 28)
+SELECT orm_one(), orm_two();
+--
+columns: orm_one (int4 23) | orm_two (int4 23)
+row: 1 | 2
+tag: SELECT 1
+
+=== #27 (line 29)
+DROP FUNCTION orm_one(), orm_two();
+--
+tag: DROP FUNCTION
+
+=== #28 (line 30)
+CREATE SCHEMA orm_s;
+--
+tag: CREATE SCHEMA
+
+=== #29 (line 31)
+CREATE TYPE "Orm.With.Dot" AS ENUM ('a', 'b');
+--
+tag: CREATE TYPE
+
+=== #30 (line 32)
+CREATE TYPE orm_s."In.Schema" AS ENUM ('c');
+--
+tag: CREATE TYPE
+
+=== #31 (line 33)
+CREATE DOMAIN "orm.dom" AS int CHECK (value > 0);
+--
+tag: CREATE DOMAIN
+
+=== #32 (line 34)
+CREATE TABLE orm_r (x "Orm.With.Dot" DEFAULT 'b', y orm_s."In.Schema", z "orm.dom", w "Orm.With.Dot"[]);
+--
+tag: CREATE TABLE
+
+=== #33 (line 35)
+INSERT INTO orm_r (y, z, w) VALUES ('c', 1, '{a}');
+--
+tag: INSERT 0 1
+
+=== #34 (line 36)
+SELECT x::text, y::text, z, w::text, ('a'::"Orm.With.Dot")::text AS a, (CAST('c' AS orm_s."In.Schema"))::text AS c FROM orm_r;
+--
+columns: x (text 25) | y (text 25) | z (int4 23) | w (text 25) | a (text 25) | c (text 25)
+row: b | c | 1 | {a} | a | c
+tag: SELECT 1
+
+=== #35 (line 37)
+SELECT attname, format_type(atttypid, atttypmod), pg_type_is_visible(atttypid) FROM pg_attribute WHERE attrelid = 'orm_r'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | format_type (text 25) | pg_type_is_visible (bool 16)
+row: x | "\"Orm.With.Dot\"" | t
+row: y | "orm_s.\"In.Schema\"" | f
+row: z | "\"orm.dom\"" | t
+row: w | "\"Orm.With.Dot\"[]" | t
+tag: SELECT 4
+
+=== #36 (line 38)
+SELECT '"Orm.With.Dot"'::regtype, pg_typeof(x) FROM orm_r;
+--
+columns: regtype (? 2206) | pg_typeof (? 2206)
+row: "\"Orm.With.Dot\"" | "\"Orm.With.Dot\""
+tag: SELECT 1
+
+=== #37 (line 39)
+SELECT typname FROM pg_type WHERE typname IN ('Orm.With.Dot', 'In.Schema', 'orm.dom') ORDER BY 1;
+--
+columns: typname (name 19)
+row: In.Schema
+row: Orm.With.Dot
+row: orm.dom
+tag: SELECT 3
+
+=== #38 (line 40)
+DROP TABLE orm_r;
+--
+tag: DROP TABLE
+
+=== #39 (line 41)
+DROP TYPE "Orm.With.Dot", orm_s."In.Schema";
+--
+tag: DROP TYPE
+
+=== #40 (line 42)
+DROP DOMAIN "orm.dom";
+--
+tag: DROP DOMAIN
+
+=== #41 (line 43)
+SELECT current_date = now()::date FROM current_date;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #42 (line 44)
+SELECT count(*) FROM current_user;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #43 (line 45)
+SELECT y::text, x::text FROM current_catalog AS x(y), session_user x2(x);
+--
+columns: y (text 25) | x (text 25)
+row: rattledb | rattledb
+tag: SELECT 1
+
+=== #44 (line 46)
+SELECT count(*) FROM current_timestamp, localtime(0), current_schema, current_schema() s;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #45 (line 47)
+CREATE FUNCTION public.version() RETURNS text LANGUAGE sql AS $$ SELECT 'mine'::text $$;
+--
+tag: CREATE FUNCTION
+
+=== #46 (line 48)
+SET search_path = public, pg_catalog;
+--
+tag: SET
+
+=== #47 (line 49)
+SELECT pg_catalog.version() LIKE 'PostgreSQL%', version() = 'mine';
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #48 (line 50)
+SELECT pg_catalog.lower('A'), lower('B'), pg_catalog.now() IS NOT NULL, pg_catalog.current_database() IS NOT NULL, pg_catalog.pg_backend_pid() > 0, pg_catalog.current_setting('server_encoding'), pg_catalog.length('ab');
+--
+columns: lower (text 25) | lower (text 25) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | current_setting (text 25) | length (int4 23)
+row: a | b | t | t | t | UTF8 | 2
+tag: SELECT 1
+
+=== #49 (line 51)
+SET search_path = public;
+--
+tag: SET
+
+=== #50 (line 52)
+SELECT version() = 'mine', pg_catalog.version() = 'mine';
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: f | f
+tag: SELECT 1
+
+=== #51 (line 53)
+RESET search_path;
+--
+tag: RESET
+
+=== #52 (line 54)
+DROP FUNCTION public.version();
+--
+tag: DROP FUNCTION
+
+=== #53 (line 55)
+CREATE TABLE orm_ci (a int, b int);
+--
+tag: CREATE TABLE
+
+=== #54 (line 56)
+INSERT INTO orm_ci VALUES (1, 1), (1, 2), (2, 3);
+--
+tag: INSERT 0 3
+
+=== #55 (line 57)
+CREATE UNIQUE INDEX CONCURRENTLY orm_ci_a ON orm_ci (a);
+--
+ERROR 23505 could not create unique index "orm_ci_a" [DETAIL: Key (a)=(1) is duplicated.]
+
+=== #56 (line 58)
+SELECT indisvalid, indisready, indisunique, indislive, pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = 'orm_ci_a'::regclass;
+--
+columns: indisvalid (bool 16) | indisready (bool 16) | indisunique (bool 16) | indislive (bool 16) | pg_get_indexdef (text 25)
+row: f | f | t | t | CREATE UNIQUE INDEX orm_ci_a ON public.orm_ci USING btree (a)
+tag: SELECT 1
+
+=== #57 (line 59)
+INSERT INTO orm_ci VALUES (2, 4);
+--
+tag: INSERT 0 1
+
+=== #58 (line 60)
+UPDATE orm_ci SET a = 1 WHERE b = 3;
+--
+tag: UPDATE 1
+
+=== #59 (line 61)
+SELECT a, b FROM orm_ci WHERE a = 1 ORDER BY b;
+--
+columns: a (int4 23) | b (int4 23)
+row: 1 | 1
+row: 1 | 2
+row: 1 | 3
+tag: SELECT 3
+
+=== #60 (line 62)
+CREATE INDEX CONCURRENTLY orm_ci_a ON orm_ci (a);
+--
+ERROR 42P07 relation "orm_ci_a" already exists
+
+=== #61 (line 63)
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS orm_ci_a ON orm_ci (a);
+--
+notice: NOTICE 42P07 relation "orm_ci_a" already exists, skipping
+tag: CREATE INDEX
+
+=== #62 (line 64)
+ALTER TABLE orm_ci ADD CONSTRAINT orm_u UNIQUE USING INDEX orm_ci_a;
+--
+ERROR 55000 index "orm_ci_a" is not valid [position 24]
+
+=== #63 (line 65)
+INSERT INTO orm_ci VALUES (1, 5) ON CONFLICT (a) DO NOTHING;
+--
+ERROR 42P10 there is no unique or exclusion constraint matching the ON CONFLICT specification
+
+=== #64 (line 66)
+REINDEX INDEX orm_ci_a;
+--
+ERROR 23505 could not create unique index "orm_ci_a" [DETAIL: Key (a)=(1) is duplicated.]
+
+=== #65 (line 67)
+REINDEX TABLE orm_ci;
+--
+ERROR 23505 could not create unique index "orm_ci_a" [DETAIL: Key (a)=(1) is duplicated.]
+
+=== #66 (line 68)
+REINDEX TABLE CONCURRENTLY orm_ci;
+--
+notice: WARNING 55000 skipping reindex of invalid index "public.orm_ci_a"
+notice: NOTICE 00000 table "orm_ci" has no indexes that can be reindexed concurrently
+tag: REINDEX
+
+=== #67 (line 69)
+SELECT indisvalid, indisready FROM pg_index WHERE indexrelid = 'orm_ci_a'::regclass;
+--
+columns: indisvalid (bool 16) | indisready (bool 16)
+row: f | f
+tag: SELECT 1
+
+=== #68 (line 70)
+DELETE FROM orm_ci WHERE b <> 1;
+--
+tag: DELETE 3
+
+=== #69 (line 71)
+REINDEX INDEX orm_ci_a;
+--
+tag: REINDEX
+
+=== #70 (line 72)
+SELECT indisvalid, indisready, indisunique FROM pg_index WHERE indexrelid = 'orm_ci_a'::regclass;
+--
+columns: indisvalid (bool 16) | indisready (bool 16) | indisunique (bool 16)
+row: t | t | t
+tag: SELECT 1
+
+=== #71 (line 73)
+INSERT INTO orm_ci VALUES (1, 6);
+--
+ERROR 23505 duplicate key value violates unique constraint "orm_ci_a" [DETAIL: Key (a)=(1) already exists.]
+
+=== #72 (line 74)
+DROP INDEX orm_ci_a;
+--
+tag: DROP INDEX
+
+=== #73 (line 75)
+CREATE UNIQUE INDEX CONCURRENTLY orm_ci_a ON orm_ci (a);
+--
+tag: CREATE INDEX
+
+=== #74 (line 76)
+SELECT random() >= 0 AND random() < 1, random_normal(5, 0), random(3, 3), random(1, 6) BETWEEN 1 AND 6;
+--
+columns: ?column? (bool 16) | random_normal (float8 701) | random (int4 23) | ?column? (bool 16)
+row: t | 5 | 3 | t
+tag: SELECT 1
+
+=== #75 (line 77)
+SELECT setseed(0.5);
+--
+columns: setseed (? 2278)
+row: ""
+tag: SELECT 1
+
+=== #76 (line 78)
+SELECT random(), random(), random(1, 1000000), random(-9000000000, 9000000000), random_normal();
+--
+columns: random (float8 701) | random (float8 701) | random (int4 23) | random (int8 20) | random_normal (float8 701)
+row: 0.9851677175347999 | 0.825301858027981 | 136049 | -3380020877 | 0.9735451174009585
+tag: SELECT 1
+
+=== #77 (line 79)
+SELECT random(2, 1);
+--
+ERROR 22023 lower bound must be less than or equal to upper bound
+
+=== #78 (line 80)
+CREATE TABLE orm_d2 (id int);
+--
+tag: CREATE TABLE
+
+=== #79 (line 81)
+INSERT INTO orm_d2 SELECT generate_series(1, 20);
+--
+tag: INSERT 0 20
+
+=== #80 (line 82)
+ALTER TABLE orm_d2 ADD COLUMN r float8 DEFAULT random() NOT NULL;
+--
+tag: ALTER TABLE
+
+=== #81 (line 83)
+ALTER TABLE orm_d2 ADD COLUMN u uuid DEFAULT gen_random_uuid(), ADD COLUMN n float8 DEFAULT random() * 10, ADD COLUMN ts timestamptz DEFAULT clock_timestamp();
+--
+tag: ALTER TABLE
+
+=== #82 (line 84)
+SELECT count(DISTINCT r), count(DISTINCT u), count(DISTINCT n), count(ts) FROM orm_d2;
+--
+columns: count (int8 20) | count (int8 20) | count (int8 20) | count (int8 20)
+row: 20 | 20 | 20 | 20
+tag: SELECT 1
+
+=== #83 (line 85)
+INSERT INTO orm_d2 (id) VALUES (21);
+--
+tag: INSERT 0 1
+
+=== #84 (line 86)
+SELECT count(DISTINCT r) FROM orm_d2;
+--
+columns: count (int8 20)
+row: 21
+tag: SELECT 1
+
+=== #85 (line 87)
+CREATE MATERIALIZED VIEW orm_mv AS SELECT 1 AS a, 'x'::text AS b;
+--
+tag: SELECT 1
+
+=== #86 (line 88)
+CREATE VIEW orm_v AS SELECT 1 AS a;
+--
+tag: CREATE VIEW
+
+=== #87 (line 89)
+SELECT t.typname, t.typtype, t.typcategory, t.typrelid = c.oid, t.typlen, t.typalign, t.typstorage, t.typarray <> 0, c.reltype = t.oid FROM pg_type t JOIN pg_class c ON c.relname = t.typname AND c.relkind IN ('m', 'v') WHERE t.typname IN ('orm_mv', 'orm_v') ORDER BY 1;
+--
+columns: typname (name 19) | typtype (char 18) | typcategory (char 18) | ?column? (bool 16) | typlen (int2 21) | typalign (char 18) | typstorage (char 18) | ?column? (bool 16) | ?column? (bool 16)
+row: orm_mv | c | C | t | -1 | d | x | t | t
+row: orm_v | c | C | t | -1 | d | x | t | t
+tag: SELECT 2
+
+=== #88 (line 90)
+SELECT a.typname, a.typtype, a.typcategory, a.typelem = t.oid, a.typrelid FROM pg_type t JOIN pg_type a ON a.oid = t.typarray WHERE t.typname IN ('orm_mv', 'orm_v') ORDER BY 1;
+--
+columns: typname (name 19) | typtype (char 18) | typcategory (char 18) | ?column? (bool 16) | typrelid (oid 26)
+row: _orm_mv | b | A | t | 0
+row: _orm_v | b | A | t | 0
+tag: SELECT 2
+
+=== #89 (line 91)
+SELECT (ROW(2, 'y')::orm_mv)::text, (m.*)::text, pg_typeof(m)::text FROM orm_mv m;
+--
+columns: row (text 25) | m (text 25) | pg_typeof (text 25)
+row: "(2,y)" | "(1,x)" | orm_mv
+tag: SELECT 1
+
+=== #90 (line 92)
+SELECT (jsonb_each(j)).key, (jsonb_each(j)).value FROM (VALUES ('{"a":1,"b":[2]}'::jsonb)) v(j);
+--
+columns: key (text 25) | value (? 3802)
+row: a | 1
+row: b | [2]
+tag: SELECT 2
+
+=== #91 (line 93)
+SELECT (jsonb_each(j)).* FROM (VALUES ('{"a":1,"b":[2]}'::jsonb)) v(j);
+--
+columns: key (text 25) | value (? 3802)
+row: a | 1
+row: b | [2]
+tag: SELECT 2
+
+=== #92 (line 94)
+SELECT jsonb_each(j), (jsonb_each_text(j)).value FROM (VALUES ('{"a":1,"b":"c"}'::jsonb)) v(j);
+--
+columns: jsonb_each (? 2249) | value (text 25)
+row: "(a,1)" | 1
+row: "(b,\"\"\"c\"\"\")" | c
+tag: SELECT 2
+
+=== #93 (line 95)
+SELECT (json_each_text(j)).key k FROM (VALUES ('{"q":1}'::json), ('{}'), ('{"r":2,"s":3}')) v(j) ORDER BY k DESC;
+--
+columns: k (text 25)
+row: s
+row: r
+row: q
+tag: SELECT 3
+
+=== #94 (line 96)
+SELECT (pg_options_to_table(ARRAY['a=1', 'b=2'])).option_value;
+--
+columns: option_value (text 25)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #95 (line 97)
+DROP MATERIALIZED VIEW orm_mv;
+--
+tag: DROP MATERIALIZED VIEW
+
+=== #96 (line 98)
+DROP VIEW orm_v;
+--
+tag: DROP VIEW
+
+=== #97 (line 99)
+DROP TABLE orm_u, orm_i, orm_d, orm_d2, orm_ci;
+--
+tag: DROP TABLE
+
+=== #98 (line 100)
+DROP SCHEMA orm_s;
+--
+tag: DROP SCHEMA

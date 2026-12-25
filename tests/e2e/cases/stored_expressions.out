@@ -1,0 +1,727 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+create schema se;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 2)
+set search_path = se, public;
+--
+tag: SET
+
+=== #3 (line 3)
+create type mood as enum ('sad', 'ok');
+--
+tag: CREATE TYPE
+
+=== #4 (line 4)
+create domain pos as int default 5 check (value > 0) check (value <> 13 and value < 1000);
+--
+tag: CREATE DOMAIN
+
+=== #5 (line 5)
+create domain word as text default 'x' check (length(value) > 1 or value = 'x') check (value ~ '^[a-z]+$');
+--
+tag: CREATE DOMAIN
+
+=== #6 (line 6)
+create function twice(i int) returns int language sql immutable as 'select i * 2';
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 7)
+create table e(id serial primary key, a int default 1, b bigint default 0, c text default 'it''s', d varchar(10) default 'abc', e char(3) default 'a', f numeric(10,2) default 1.5, g double precision default 0, h boolean default false, i date default '2020-01-01', j timestamp default now(), k timestamptz default current_timestamp, l int default -1, m int default 1 + 2, n text default lower('ABC'), o mood default 'ok', p jsonb default '{"a":1}', q int[] default '{1,2}', r int[] default array[1,2], s interval default '1 day', t uuid default gen_random_uuid(), u text default null, v text default current_user, w int default twice(4), x text default ('a' || 'b'), y date default current_date, z numeric default '1.50', aa text default 'x'::text, bb bigint default '7', cc smallint default 3, dd time default '10:00', ee real default 1.5, ff text default 5, gg date default now(), hh int generated always as (a * 2) stored, ii text generated always as (c || '-' || d) stored, jj bool generated always as (a > 1 and c is not null) stored);
+--
+tag: CREATE TABLE
+
+=== #8 (line 8)
+select column_name, column_default, generation_expression from information_schema.columns where table_schema = 'se' and table_name = 'e' order by ordinal_position;
+--
+columns: column_name (name 19) | column_default (varchar 1043) | generation_expression (varchar 1043)
+row: id | nextval('e_id_seq'::regclass) | NULL
+row: a | 1 | NULL
+row: b | 0 | NULL
+row: c | 'it''s'::text | NULL
+row: d | 'abc'::character varying | NULL
+row: e | 'a'::bpchar | NULL
+row: f | 1.5 | NULL
+row: g | 0 | NULL
+row: h | false | NULL
+row: i | '2020-01-01'::date | NULL
+row: j | now() | NULL
+row: k | CURRENT_TIMESTAMP | NULL
+row: l | '-1'::integer | NULL
+row: m | "(1 + 2)" | NULL
+row: n | lower('ABC'::text) | NULL
+row: o | 'ok'::mood | NULL
+row: p | "'{\"a\": 1}'::jsonb" | NULL
+row: q | '{1,2}'::integer[] | NULL
+row: r | ARRAY[1, 2] | NULL
+row: s | '1 day'::interval | NULL
+row: t | gen_random_uuid() | NULL
+row: u | NULL | NULL
+row: v | CURRENT_USER | NULL
+row: w | twice(4) | NULL
+row: x | "('a'::text || 'b'::text)" | NULL
+row: y | CURRENT_DATE | NULL
+row: z | 1.50 | NULL
+row: aa | 'x'::text | NULL
+row: bb | '7'::bigint | NULL
+row: cc | 3 | NULL
+row: dd | '10:00:00'::time without time zone | NULL
+row: ee | 1.5 | NULL
+row: ff | 5 | NULL
+row: gg | now() | NULL
+row: hh | NULL | "(a * 2)"
+row: ii | NULL | "((c || '-'::text) || (d)::text)"
+row: jj | NULL | "((a > 1) AND (c IS NOT NULL))"
+tag: SELECT 37
+
+=== #9 (line 9)
+select a.attname, pg_get_expr(d.adbin, d.adrelid), pg_get_expr(d.adbin, d.adrelid, true) from pg_attrdef d join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum where d.adrelid = 'e'::regclass order by a.attnum;
+--
+columns: attname (name 19) | pg_get_expr (text 25) | pg_get_expr (text 25)
+row: id | nextval('e_id_seq'::regclass) | nextval('e_id_seq'::regclass)
+row: a | 1 | 1
+row: b | 0 | 0
+row: c | 'it''s'::text | 'it''s'::text
+row: d | 'abc'::character varying | 'abc'::character varying
+row: e | 'a'::bpchar | 'a'::bpchar
+row: f | 1.5 | 1.5
+row: g | 0 | 0
+row: h | false | false
+row: i | '2020-01-01'::date | '2020-01-01'::date
+row: j | now() | now()
+row: k | CURRENT_TIMESTAMP | CURRENT_TIMESTAMP
+row: l | '-1'::integer | '-1'::integer
+row: m | "(1 + 2)" | 1 + 2
+row: n | lower('ABC'::text) | lower('ABC'::text)
+row: o | 'ok'::mood | 'ok'::mood
+row: p | "'{\"a\": 1}'::jsonb" | "'{\"a\": 1}'::jsonb"
+row: q | '{1,2}'::integer[] | '{1,2}'::integer[]
+row: r | ARRAY[1, 2] | ARRAY[1, 2]
+row: s | '1 day'::interval | '1 day'::interval
+row: t | gen_random_uuid() | gen_random_uuid()
+row: v | CURRENT_USER | CURRENT_USER
+row: w | twice(4) | twice(4)
+row: x | "('a'::text || 'b'::text)" | "'a'::text || 'b'::text"
+row: y | CURRENT_DATE | CURRENT_DATE
+row: z | 1.50 | 1.50
+row: aa | 'x'::text | 'x'::text
+row: bb | '7'::bigint | '7'::bigint
+row: cc | 3 | 3
+row: dd | '10:00:00'::time without time zone | '10:00:00'::time without time zone
+row: ee | 1.5 | 1.5
+row: ff | 5 | 5
+row: gg | now() | now()
+row: hh | "(a * 2)" | a * 2
+row: ii | "((c || '-'::text) || (d)::text)" | "(c || '-'::text) || d::text"
+row: jj | "((a > 1) AND (c IS NOT NULL))" | a > 1 AND c IS NOT NULL
+tag: SELECT 36
+
+=== #10 (line 10)
+select conname, pg_get_constraintdef(oid), pg_get_constraintdef(oid, true) from pg_constraint where contypid in ('pos'::regtype, 'word'::regtype) order by conname;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25) | pg_get_constraintdef (text 25)
+row: pos_check | CHECK ((VALUE > 0)) | CHECK (VALUE > 0)
+row: pos_check1 | CHECK (((VALUE <> 13) AND (VALUE < 1000))) | CHECK (VALUE <> 13 AND VALUE < 1000)
+row: word_check | CHECK (((length(VALUE) > 1) OR (VALUE = 'x'::text))) | CHECK (length(VALUE) > 1 OR VALUE = 'x'::text)
+row: word_check1 | CHECK ((VALUE ~ '^[a-z]+$'::text)) | CHECK (VALUE ~ '^[a-z]+$'::text)
+tag: SELECT 4
+
+=== #11 (line 11)
+select domain_name, domain_default from information_schema.domains where domain_schema = 'se' order by 1;
+--
+columns: domain_name (name 19) | domain_default (varchar 1043)
+row: pos | 5
+row: word | 'x'::text
+tag: SELECT 2
+
+=== #12 (line 12)
+alter table e add constraint c01 check (a > 0);
+--
+tag: ALTER TABLE
+
+=== #13 (line 13)
+alter table e add constraint c02 check (a > 0 and b < 5 or c = 'x');
+--
+tag: ALTER TABLE
+
+=== #14 (line 14)
+alter table e add constraint c03 check (c in ('a', 'b'));
+--
+tag: ALTER TABLE
+
+=== #15 (line 15)
+alter table e add constraint c04 check (d in ('a', 'b'));
+--
+tag: ALTER TABLE
+
+=== #16 (line 16)
+alter table e add constraint c05 check (d = 'a');
+--
+tag: ALTER TABLE
+
+=== #17 (line 17)
+alter table e add constraint c06 check (a in (1, 2, 3));
+--
+tag: ALTER TABLE
+
+=== #18 (line 18)
+alter table e add constraint c07 check (a between 1 and 10);
+--
+tag: ALTER TABLE
+
+=== #19 (line 19)
+alter table e add constraint c08 check (c is not null);
+--
+tag: ALTER TABLE
+
+=== #20 (line 20)
+alter table e add constraint c09 check (not h);
+--
+tag: ALTER TABLE
+
+=== #21 (line 21)
+alter table e add constraint c10 check (h);
+--
+tag: ALTER TABLE
+
+=== #22 (line 22)
+alter table e add constraint c11 check (starts_with(c, 'a'));
+--
+tag: ALTER TABLE
+
+=== #23 (line 23)
+alter table e add constraint c12 check (c like 'a%');
+--
+tag: ALTER TABLE
+
+=== #24 (line 24)
+alter table e add constraint c13 check (length(c) > 3);
+--
+tag: ALTER TABLE
+
+=== #25 (line 25)
+alter table e add constraint c14 check (twice(a) > 3);
+--
+tag: ALTER TABLE
+
+=== #26 (line 26)
+alter table e add constraint c15 check (o <> 'sad');
+--
+tag: ALTER TABLE
+
+=== #27 (line 27)
+alter table e add constraint c16 check (coalesce(a, 0) >= 0);
+--
+tag: ALTER TABLE
+
+=== #28 (line 28)
+alter table e add constraint c17 check (case when a > 1 then b > 1 else true end);
+--
+tag: ALTER TABLE
+
+=== #29 (line 29)
+alter table e add constraint c18 check (f > 0 and f < 100.5);
+--
+tag: ALTER TABLE
+
+=== #30 (line 30)
+alter table e add constraint c19 check (i > '2000-01-01');
+--
+tag: ALTER TABLE
+
+=== #31 (line 31)
+alter table e add constraint c20 check (b > a);
+--
+tag: ALTER TABLE
+
+=== #32 (line 32)
+alter table e add constraint c21 check (e.a <> e.l);
+--
+tag: ALTER TABLE
+
+=== #33 (line 33)
+alter table e add constraint c22 check (c = any (array['a', 'b']));
+--
+tag: ALTER TABLE
+
+=== #34 (line 34)
+alter table e add constraint c23 check (p ? 'a');
+--
+tag: ALTER TABLE
+
+=== #35 (line 35)
+alter table e add constraint c24 check (p ->> 'a' = '1');
+--
+tag: ALTER TABLE
+
+=== #36 (line 36)
+alter table e add constraint c25 check (a is distinct from 3);
+--
+tag: ALTER TABLE
+
+=== #37 (line 37)
+alter table e add constraint c26 check (h is true);
+--
+tag: ALTER TABLE
+
+=== #38 (line 38)
+alter table e add constraint c27 check (c ~ '^x' and c !~~ 'y%');
+--
+tag: ALTER TABLE
+
+=== #39 (line 39)
+alter table e add constraint c28 check (a % 2 = 0) not valid;
+--
+tag: ALTER TABLE
+
+=== #40 (line 40)
+alter table e add constraint c29 check (q[1] > 0);
+--
+tag: ALTER TABLE
+
+=== #41 (line 41)
+alter table e add constraint c30 check (a::text = '1');
+--
+tag: ALTER TABLE
+
+=== #42 (line 42)
+alter table e add constraint c31 check (extract(year from j) > 2000);
+--
+tag: ALTER TABLE
+
+=== #43 (line 43)
+select conname, pg_get_constraintdef(oid) from pg_constraint where conrelid = 'e'::regclass and contype = 'c' order by conname;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: c01 | CHECK ((a > 0))
+row: c02 | CHECK ((((a > 0) AND (b < 5)) OR (c = 'x'::text)))
+row: c03 | CHECK ((c = ANY (ARRAY['a'::text, 'b'::text])))
+row: c04 | CHECK (((d)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])))
+row: c05 | CHECK (((d)::text = 'a'::text))
+row: c06 | CHECK ((a = ANY (ARRAY[1, 2, 3])))
+row: c07 | CHECK (((a >= 1) AND (a <= 10)))
+row: c08 | CHECK ((c IS NOT NULL))
+row: c09 | CHECK ((NOT h))
+row: c10 | CHECK (h)
+row: c11 | CHECK (starts_with(c, 'a'::text))
+row: c12 | CHECK ((c ~~ 'a%'::text))
+row: c13 | CHECK ((length(c) > 3))
+row: c14 | CHECK ((twice(a) > 3))
+row: c15 | CHECK ((o <> 'sad'::mood))
+row: c16 | CHECK ((COALESCE(a, 0) >= 0))
+row: c17 | "CHECK (\nCASE\n    WHEN (a > 1) THEN (b > 1)\n    ELSE true\nEND)"
+row: c18 | CHECK (((f > (0)::numeric) AND (f < 100.5)))
+row: c19 | CHECK ((i > '2000-01-01'::date))
+row: c20 | CHECK ((b > a))
+row: c21 | CHECK ((a <> l))
+row: c22 | CHECK ((c = ANY (ARRAY['a'::text, 'b'::text])))
+row: c23 | CHECK ((p ? 'a'::text))
+row: c24 | CHECK (((p ->> 'a'::text) = '1'::text))
+row: c25 | CHECK ((a IS DISTINCT FROM 3))
+row: c26 | CHECK ((h IS TRUE))
+row: c27 | CHECK (((c ~ '^x'::text) AND (c !~~ 'y%'::text)))
+row: c28 | CHECK (((a % 2) = 0)) NOT VALID
+row: c29 | CHECK ((q[1] > 0))
+row: c30 | CHECK (((a)::text = '1'::text))
+row: c31 | CHECK ((EXTRACT(year FROM j) > (2000)::numeric))
+tag: SELECT 31
+
+=== #44 (line 44)
+select conname, pg_get_constraintdef(oid, true) from pg_constraint where conrelid = 'e'::regclass and contype = 'c' order by conname;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: c01 | CHECK (a > 0)
+row: c02 | CHECK (a > 0 AND b < 5 OR c = 'x'::text)
+row: c03 | CHECK (c = ANY (ARRAY['a'::text, 'b'::text]))
+row: c04 | CHECK (d::text = ANY (ARRAY['a'::character varying, 'b'::character varying]::text[]))
+row: c05 | CHECK (d::text = 'a'::text)
+row: c06 | CHECK (a = ANY (ARRAY[1, 2, 3]))
+row: c07 | CHECK (a >= 1 AND a <= 10)
+row: c08 | CHECK (c IS NOT NULL)
+row: c09 | CHECK (NOT h)
+row: c10 | CHECK (h)
+row: c11 | CHECK (starts_with(c, 'a'::text))
+row: c12 | CHECK (c ~~ 'a%'::text)
+row: c13 | CHECK (length(c) > 3)
+row: c14 | CHECK (twice(a) > 3)
+row: c15 | CHECK (o <> 'sad'::mood)
+row: c16 | CHECK (COALESCE(a, 0) >= 0)
+row: c17 | "CHECK (\nCASE\n    WHEN a > 1 THEN b > 1\n    ELSE true\nEND)"
+row: c18 | CHECK (f > 0::numeric AND f < 100.5)
+row: c19 | CHECK (i > '2000-01-01'::date)
+row: c20 | CHECK (b > a)
+row: c21 | CHECK (a <> l)
+row: c22 | CHECK (c = ANY (ARRAY['a'::text, 'b'::text]))
+row: c23 | CHECK (p ? 'a'::text)
+row: c24 | CHECK ((p ->> 'a'::text) = '1'::text)
+row: c25 | CHECK (a IS DISTINCT FROM 3)
+row: c26 | CHECK (h IS TRUE)
+row: c27 | CHECK (c ~ '^x'::text AND c !~~ 'y%'::text)
+row: c28 | CHECK ((a % 2) = 0) NOT VALID
+row: c29 | CHECK (q[1] > 0)
+row: c30 | CHECK (a::text = '1'::text)
+row: c31 | CHECK (EXTRACT(year FROM j) > 2000::numeric)
+tag: SELECT 31
+
+=== #45 (line 45)
+select constraint_name, check_clause from information_schema.check_constraints where constraint_schema = 'se' and constraint_name like 'c__' order by 1;
+--
+columns: constraint_name (name 19) | check_clause (varchar 1043)
+row: c01 | "(a > 0)"
+row: c02 | "(((a > 0) AND (b < 5)) OR (c = 'x'::text))"
+row: c03 | "(c = ANY (ARRAY['a'::text, 'b'::text]))"
+row: c04 | "((d)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[]))"
+row: c05 | "((d)::text = 'a'::text)"
+row: c06 | "(a = ANY (ARRAY[1, 2, 3]))"
+row: c07 | "((a >= 1) AND (a <= 10))"
+row: c08 | "(c IS NOT NULL)"
+row: c09 | "(NOT h)"
+row: c10 | h
+row: c11 | starts_with(c, 'a'::text)
+row: c12 | "(c ~~ 'a%'::text)"
+row: c13 | "(length(c) > 3)"
+row: c14 | "(twice(a) > 3)"
+row: c15 | "(o <> 'sad'::mood)"
+row: c16 | "(COALESCE(a, 0) >= 0)"
+row: c17 | "\nCASE\n    WHEN (a > 1) THEN (b > 1)\n    ELSE true\nEND"
+row: c18 | "((f > (0)::numeric) AND (f < 100.5))"
+row: c19 | "(i > '2000-01-01'::date)"
+row: c20 | "(b > a)"
+row: c21 | "(a <> l)"
+row: c22 | "(c = ANY (ARRAY['a'::text, 'b'::text]))"
+row: c23 | "(p ? 'a'::text)"
+row: c24 | "((p ->> 'a'::text) = '1'::text)"
+row: c25 | "(a IS DISTINCT FROM 3)"
+row: c26 | "(h IS TRUE)"
+row: c27 | "((c ~ '^x'::text) AND (c !~~ 'y%'::text))"
+row: c28 | "((a % 2) = 0)"
+row: c29 | "(q[1] > 0)"
+row: c30 | "((a)::text = '1'::text)"
+row: c31 | "(EXTRACT(year FROM j) > (2000)::numeric)"
+tag: SELECT 31
+
+=== #46 (line 46)
+create index i01 on e(lower(c));
+--
+tag: CREATE INDEX
+
+=== #47 (line 47)
+create index i02 on e((a + b));
+--
+tag: CREATE INDEX
+
+=== #48 (line 48)
+create index i03 on e((c || d));
+--
+tag: CREATE INDEX
+
+=== #49 (line 49)
+create index i04 on e((p ->> 'a'));
+--
+tag: CREATE INDEX
+
+=== #50 (line 50)
+create index i05 on e((a::text));
+--
+tag: CREATE INDEX
+
+=== #51 (line 51)
+create index i06 on e(coalesce(a, 0));
+--
+tag: CREATE INDEX
+
+=== #52 (line 52)
+create index i07 on e((coalesce(c, 'x') || 'y') desc, a);
+--
+tag: CREATE INDEX
+
+=== #53 (line 53)
+create index i08 on e(a) where c = 'x';
+--
+tag: CREATE INDEX
+
+=== #54 (line 54)
+create index i09 on e(a) where d = 'x';
+--
+tag: CREATE INDEX
+
+=== #55 (line 55)
+create index i10 on e(a) where a > 5 and b < 3;
+--
+tag: CREATE INDEX
+
+=== #56 (line 56)
+create index i11 on e(a) where h;
+--
+tag: CREATE INDEX
+
+=== #57 (line 57)
+create index i12 on e(a) where c is not null;
+--
+tag: CREATE INDEX
+
+=== #58 (line 58)
+create index i13 on e(a) where o = 'ok';
+--
+tag: CREATE INDEX
+
+=== #59 (line 59)
+create unique index i14 on e(lower(d), (a * 2)) where d is not null;
+--
+tag: CREATE INDEX
+
+=== #60 (line 60)
+create index i15 on e((a is null));
+--
+tag: CREATE INDEX
+
+=== #61 (line 61)
+create index i16 on e(twice(a));
+--
+tag: CREATE INDEX
+
+=== #62 (line 62)
+create index i17 on e((d::varchar(5)));
+--
+tag: CREATE INDEX
+
+=== #63 (line 63)
+create index i18 on e(a) where c in ('a', 'b') and not h;
+--
+tag: CREATE INDEX
+
+=== #64 (line 64)
+create index i19 on e(a) where p @> '{"a": 1}';
+--
+tag: CREATE INDEX
+
+=== #65 (line 65)
+select indexrelid::regclass, pg_get_indexdef(indexrelid), pg_get_indexdef(indexrelid, 0, true) from pg_index where indrelid = 'e'::regclass order by indexrelid::regclass::text collate "C";
+--
+columns: indexrelid (? 2205) | pg_get_indexdef (text 25) | pg_get_indexdef (text 25)
+row: e_pkey | CREATE UNIQUE INDEX e_pkey ON se.e USING btree (id) | CREATE UNIQUE INDEX e_pkey ON e USING btree (id)
+row: i01 | CREATE INDEX i01 ON se.e USING btree (lower(c)) | CREATE INDEX i01 ON e USING btree (lower(c))
+row: i02 | CREATE INDEX i02 ON se.e USING btree (((a + b))) | CREATE INDEX i02 ON e USING btree ((a + b))
+row: i03 | "CREATE INDEX i03 ON se.e USING btree (((c || (d)::text)))" | "CREATE INDEX i03 ON e USING btree ((c || d::text))"
+row: i04 | CREATE INDEX i04 ON se.e USING btree (((p ->> 'a'::text))) | CREATE INDEX i04 ON e USING btree ((p ->> 'a'::text))
+row: i05 | CREATE INDEX i05 ON se.e USING btree (((a)::text)) | CREATE INDEX i05 ON e USING btree ((a::text))
+row: i06 | CREATE INDEX i06 ON se.e USING btree (COALESCE(a, 0)) | CREATE INDEX i06 ON e USING btree (COALESCE(a, 0))
+row: i07 | "CREATE INDEX i07 ON se.e USING btree (((COALESCE(c, 'x'::text) || 'y'::text)) DESC, a)" | "CREATE INDEX i07 ON e USING btree ((COALESCE(c, 'x'::text) || 'y'::text) DESC, a)"
+row: i08 | CREATE INDEX i08 ON se.e USING btree (a) WHERE (c = 'x'::text) | CREATE INDEX i08 ON e USING btree (a) WHERE c = 'x'::text
+row: i09 | CREATE INDEX i09 ON se.e USING btree (a) WHERE ((d)::text = 'x'::text) | CREATE INDEX i09 ON e USING btree (a) WHERE d::text = 'x'::text
+row: i10 | CREATE INDEX i10 ON se.e USING btree (a) WHERE ((a > 5) AND (b < 3)) | CREATE INDEX i10 ON e USING btree (a) WHERE a > 5 AND b < 3
+row: i11 | CREATE INDEX i11 ON se.e USING btree (a) WHERE h | CREATE INDEX i11 ON e USING btree (a) WHERE h
+row: i12 | CREATE INDEX i12 ON se.e USING btree (a) WHERE (c IS NOT NULL) | CREATE INDEX i12 ON e USING btree (a) WHERE c IS NOT NULL
+row: i13 | CREATE INDEX i13 ON se.e USING btree (a) WHERE (o = 'ok'::mood) | CREATE INDEX i13 ON e USING btree (a) WHERE o = 'ok'::mood
+row: i14 | CREATE UNIQUE INDEX i14 ON se.e USING btree (lower((d)::text), ((a * 2))) WHERE (d IS NOT NULL) | CREATE UNIQUE INDEX i14 ON e USING btree (lower(d::text), (a * 2)) WHERE d IS NOT NULL
+row: i15 | CREATE INDEX i15 ON se.e USING btree (((a IS NULL))) | CREATE INDEX i15 ON e USING btree ((a IS NULL))
+row: i16 | CREATE INDEX i16 ON se.e USING btree (twice(a)) | CREATE INDEX i16 ON e USING btree (twice(a))
+row: i17 | CREATE INDEX i17 ON se.e USING btree (((d)::character varying(5))) | CREATE INDEX i17 ON e USING btree ((d::character varying(5)))
+row: i18 | CREATE INDEX i18 ON se.e USING btree (a) WHERE ((c = ANY (ARRAY['a'::text, 'b'::text])) AND (NOT h)) | CREATE INDEX i18 ON e USING btree (a) WHERE (c = ANY (ARRAY['a'::text, 'b'::text])) AND NOT h
+row: i19 | "CREATE INDEX i19 ON se.e USING btree (a) WHERE (p @> '{\"a\": 1}'::jsonb)" | "CREATE INDEX i19 ON e USING btree (a) WHERE p @> '{\"a\": 1}'::jsonb"
+tag: SELECT 20
+
+=== #66 (line 66)
+select indexrelid::regclass, pg_get_expr(indpred, indrelid), pg_get_expr(indpred, indrelid, true) from pg_index where indrelid = 'e'::regclass and indpred is not null order by indexrelid::regclass::text collate "C";
+--
+columns: indexrelid (? 2205) | pg_get_expr (text 25) | pg_get_expr (text 25)
+row: i08 | "(c = 'x'::text)" | c = 'x'::text
+row: i09 | "((d)::text = 'x'::text)" | d::text = 'x'::text
+row: i10 | "((a > 5) AND (b < 3))" | a > 5 AND b < 3
+row: i11 | h | h
+row: i12 | "(c IS NOT NULL)" | c IS NOT NULL
+row: i13 | "(o = 'ok'::mood)" | o = 'ok'::mood
+row: i14 | "(d IS NOT NULL)" | d IS NOT NULL
+row: i18 | "((c = ANY (ARRAY['a'::text, 'b'::text])) AND (NOT h))" | "(c = ANY (ARRAY['a'::text, 'b'::text])) AND NOT h"
+row: i19 | "(p @> '{\"a\": 1}'::jsonb)" | "p @> '{\"a\": 1}'::jsonb"
+tag: SELECT 9
+
+=== #67 (line 67)
+select indexrelid::regclass, pg_get_expr(indexprs, indrelid), pg_get_indexdef(indexrelid, 1, true), pg_get_indexdef(indexrelid, 1, false) from pg_index where indrelid = 'e'::regclass and indexprs is not null order by indexrelid::regclass::text collate "C";
+--
+columns: indexrelid (? 2205) | pg_get_expr (text 25) | pg_get_indexdef (text 25) | pg_get_indexdef (text 25)
+row: i01 | lower(c) | lower(c) | lower(c)
+row: i02 | "(a + b)" | "(a + b)" | "((a + b))"
+row: i03 | "(c || (d)::text)" | "(c || d::text)" | "((c || (d)::text))"
+row: i04 | "(p ->> 'a'::text)" | "(p ->> 'a'::text)" | "((p ->> 'a'::text))"
+row: i05 | "(a)::text" | "(a::text)" | "((a)::text)"
+row: i06 | COALESCE(a, 0) | COALESCE(a, 0) | COALESCE(a, 0)
+row: i07 | "(COALESCE(c, 'x'::text) || 'y'::text)" | "(COALESCE(c, 'x'::text) || 'y'::text)" | "((COALESCE(c, 'x'::text) || 'y'::text))"
+row: i14 | lower((d)::text), (a * 2) | lower(d::text) | lower((d)::text)
+row: i15 | "(a IS NULL)" | "(a IS NULL)" | "((a IS NULL))"
+row: i16 | twice(a) | twice(a) | twice(a)
+row: i17 | "(d)::character varying(5)" | "(d::character varying(5))" | "((d)::character varying(5))"
+tag: SELECT 11
+
+=== #68 (line 68)
+create table u(a int, c text);
+--
+tag: CREATE TABLE
+
+=== #69 (line 69)
+insert into u values (1, 'A');
+--
+tag: INSERT 0 1
+
+=== #70 (line 70)
+create unique index uu on u(lower(c), (a + 1));
+--
+tag: CREATE INDEX
+
+=== #71 (line 71)
+insert into u values (1, 'a');
+--
+ERROR 23505 duplicate key value violates unique constraint "uu" [DETAIL: Key (lower(c), (a + 1))=(a, 2) already exists.]
+
+=== #72 (line 72)
+create function tf() returns trigger language plpgsql as 'begin return new; end';
+--
+tag: CREATE FUNCTION
+
+=== #73 (line 73)
+create trigger t1 before update on e for each row when (old.a is distinct from new.a) execute function tf();
+--
+tag: CREATE TRIGGER
+
+=== #74 (line 74)
+create trigger t2 before update on e for each row when (new.c = 'x' and old.a > 1) execute function tf();
+--
+tag: CREATE TRIGGER
+
+=== #75 (line 75)
+create trigger t3 before update on e for each row when (old.* is distinct from new.*) execute function tf();
+--
+ERROR 42P17 BEFORE trigger's WHEN condition cannot reference NEW generated columns [position 80]
+
+=== #76 (line 76)
+create trigger t4 before insert on e for each row when (new.h) execute function tf();
+--
+tag: CREATE TRIGGER
+
+=== #77 (line 77)
+select tgname, pg_get_triggerdef(oid), pg_get_triggerdef(oid, true) from pg_trigger where tgrelid = 'e'::regclass and not tgisinternal order by 1;
+--
+columns: tgname (name 19) | pg_get_triggerdef (text 25) | pg_get_triggerdef (text 25)
+row: t1 | CREATE TRIGGER t1 BEFORE UPDATE ON se.e FOR EACH ROW WHEN ((old.a IS DISTINCT FROM new.a)) EXECUTE FUNCTION tf() | CREATE TRIGGER t1 BEFORE UPDATE ON e FOR EACH ROW WHEN (old.a IS DISTINCT FROM new.a) EXECUTE FUNCTION tf()
+row: t2 | CREATE TRIGGER t2 BEFORE UPDATE ON se.e FOR EACH ROW WHEN (((new.c = 'x'::text) AND (old.a > 1))) EXECUTE FUNCTION tf() | CREATE TRIGGER t2 BEFORE UPDATE ON e FOR EACH ROW WHEN (new.c = 'x'::text AND old.a > 1) EXECUTE FUNCTION tf()
+row: t4 | CREATE TRIGGER t4 BEFORE INSERT ON se.e FOR EACH ROW WHEN (new.h) EXECUTE FUNCTION tf() | CREATE TRIGGER t4 BEFORE INSERT ON e FOR EACH ROW WHEN (new.h) EXECUTE FUNCTION tf()
+tag: SELECT 3
+
+=== #78 (line 78)
+alter table e enable row level security;
+--
+tag: ALTER TABLE
+
+=== #79 (line 79)
+create policy p1 on e using (c = current_user);
+--
+tag: CREATE POLICY
+
+=== #80 (line 80)
+create policy p2 on e using (a > 1) with check (a in (select u.a from u where u.c = e.c));
+--
+tag: CREATE POLICY
+
+=== #81 (line 81)
+create policy p3 on e using (true);
+--
+tag: CREATE POLICY
+
+=== #82 (line 82)
+create policy p4 on e using (exists (select 1 from u where u.a = e.a));
+--
+tag: CREATE POLICY
+
+=== #83 (line 83)
+create policy p5 on e for insert with check (c = current_setting('app.user') or h);
+--
+tag: CREATE POLICY
+
+=== #84 (line 84)
+select policyname, qual, with_check from pg_policies where schemaname = 'se' order by 1;
+--
+columns: policyname (name 19) | qual (text 25) | with_check (text 25)
+row: p1 | "(c = CURRENT_USER)" | NULL
+row: p2 | "(a > 1)" | "(a IN ( SELECT u.a\n   FROM u\n  WHERE (u.c = e.c)))"
+row: p3 | true | NULL
+row: p4 | "(EXISTS ( SELECT 1\n   FROM u\n  WHERE (u.a = e.a)))" | NULL
+row: p5 | NULL | "((c = current_setting('app.user'::text)) OR h)"
+tag: SELECT 5
+
+=== #85 (line 85)
+select polname, pg_get_expr(polqual, polrelid, true), pg_get_expr(polwithcheck, polrelid, true) from pg_policy where polrelid = 'e'::regclass order by 1;
+--
+columns: polname (name 19) | pg_get_expr (text 25) | pg_get_expr (text 25)
+row: p1 | c = CURRENT_USER | NULL
+row: p2 | a > 1 | "(a IN ( SELECT u.a\n   FROM u\n  WHERE u.c = e.c))"
+row: p3 | true | NULL
+row: p4 | "(EXISTS ( SELECT 1\n   FROM u\n  WHERE u.a = e.a))" | NULL
+row: p5 | NULL | c = current_setting('app.user'::text) OR h
+tag: SELECT 5
+
+=== #86 (line 86)
+create table pt(a int, b text) partition by range (lower(b), (a + 1), a);
+--
+tag: CREATE TABLE
+
+=== #87 (line 87)
+select pg_get_partkeydef('pt'::regclass);
+--
+columns: pg_get_partkeydef (text 25)
+row: RANGE (lower(b), ((a + 1)), a)
+tag: SELECT 1
+
+=== #88 (line 88)
+alter table e rename column a to alpha;
+--
+tag: ALTER TABLE
+
+=== #89 (line 89)
+alter table e rename to renamed;
+--
+tag: ALTER TABLE
+
+=== #90 (line 90)
+select conname, pg_get_constraintdef(oid) from pg_constraint where conrelid = 'renamed'::regclass and conname in ('c01', 'c20', 'c21') order by 1;
+--
+columns: conname (name 19) | pg_get_constraintdef (text 25)
+row: c01 | CHECK ((alpha > 0))
+row: c20 | CHECK ((b > alpha))
+row: c21 | CHECK ((alpha <> l))
+tag: SELECT 3
+
+=== #91 (line 91)
+select policyname, qual, with_check from pg_policies where schemaname = 'se' order by 1;
+--
+columns: policyname (name 19) | qual (text 25) | with_check (text 25)
+row: p1 | "(c = CURRENT_USER)" | NULL
+row: p2 | "(alpha > 1)" | "(alpha IN ( SELECT u.a\n   FROM u\n  WHERE (u.c = renamed.c)))"
+row: p3 | true | NULL
+row: p4 | "(EXISTS ( SELECT 1\n   FROM u\n  WHERE (u.a = renamed.alpha)))" | NULL
+row: p5 | NULL | "((c = current_setting('app.user'::text)) OR h)"
+tag: SELECT 5
+
+=== #92 (line 92)
+select tgname, pg_get_triggerdef(oid) from pg_trigger where tgrelid = 'renamed'::regclass and not tgisinternal order by 1;
+--
+columns: tgname (name 19) | pg_get_triggerdef (text 25)
+row: t1 | CREATE TRIGGER t1 BEFORE UPDATE ON se.renamed FOR EACH ROW WHEN ((old.alpha IS DISTINCT FROM new.alpha)) EXECUTE FUNCTION tf()
+row: t2 | CREATE TRIGGER t2 BEFORE UPDATE ON se.renamed FOR EACH ROW WHEN (((new.c = 'x'::text) AND (old.alpha > 1))) EXECUTE FUNCTION tf()
+row: t4 | CREATE TRIGGER t4 BEFORE INSERT ON se.renamed FOR EACH ROW WHEN (new.h) EXECUTE FUNCTION tf()
+tag: SELECT 3
+
+=== #93 (line 93)
+drop schema se cascade;
+--
+notice: NOTICE 00000 drop cascades to 8 other objects
+tag: DROP SCHEMA
+
+=== #94 (line 94)
+reset search_path;
+--
+tag: RESET

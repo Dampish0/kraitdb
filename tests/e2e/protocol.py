@@ -69,6 +69,8 @@ def cases():
     yield 'infer', parse('select b, $2::int8, $3 from proto_data where a=$1'), describe, \
         bind([b'1', b'42', None]), portal, execute(), sync
     yield 'describe only', parse('select 1/0'), describe, sync
+    yield 'catalog function arguments', parse("select set_config('search_path',$1,true), format_type($2,$3), quote_ident($4)"), \
+        (b'D', b'S\0'), bind([b'public', b'23', b'-1', b'aB']), portal, execute(), sync
     yield 'ambiguous', parse('select $1 is null'), describe, sync
     yield 'pipeline rollback', bind([b'2', b'lose'], 'ins'), execute(), parse('select 1/(a-1) from proto_data'), bind(), \
         execute(), parse('select 4'), execute(), sync
@@ -278,7 +280,127 @@ def cases():
     yield 'startup timezone reset', 'startup timezone'
     # Settings in the startup packet, directly or in options (PGOPTIONS).
     yield 'startup settings', 'startup settings'
+    # MERGE infers $n from the columns they are assigned to. RETURNING uses
+    # expressions, as table OIDs in a row description depend on the cluster.
+    yield 'merge setup', simple('create table proto_merge(k int primary key, v bigint, w text); '
+                                "insert into proto_merge values(1,10,'a')")
+    merge = ('merge into proto_merge t using (select $1::int as k) s on t.k=s.k '
+             'when matched and t.v<$2 then update set v=$3, w=$4 '
+             'when not matched then insert values(s.k,$3,$4) '
+             'returning merge_action() as action, t.k+0 as k, t.v+0 as v, upper(t.w) as w')
+    yield 'merge parameters', parse(merge, 'mp'), (b'D', b'Smp\0'), bind([b'1', b'100', b'11', b'b'], 'mp'), portal, execute(), sync
+    yield 'merge inserts in binary', bind([b'2', b'100', b'22', b'c'], 'mp', results=[1]), execute(), sync
+    yield 'merge in pipeline', bind([b'3', b'0', b'3', b'd'], 'mp'), execute(), bind([b'3', b'5', b'33', b'e'], 'mp'), execute(), sync
+    yield 'merge second time', parse('merge into proto_merge t using (values($1::int),($1)) s(k) on t.k=s.k '
+                                     'when matched then delete'), bind([b'1']), execute(), sync
+    yield 'merge without returning', parse('merge into proto_merge t using (select $1::int as k) s on t.k=s.k '
+                                           'when matched then delete'), (b'D', b'S\0'), bind([b'3']), portal, execute(), sync
+    yield 'merge cleanup', simple('select * from proto_merge order by k; drop table proto_merge')
     yield 'atomic', simple('select count(*) from proto_data; drop table proto_data')
+
+    yield from cursors()
+    yield from latin1()
+
+
+def latin1():
+    """A LATIN1 session: every byte below is sent and compared as it is."""
+    def query(sql):
+        return b'Q', sql + b'\0'
+
+    def statement(sql, types=()):
+        return b'P', b'\0' + sql + b'\0' + vector('I', types)
+
+    yield 'latin1 session', query(b"set client_encoding = 'latin1'")
+    yield 'latin1 table', query(b'create table proto_latin(t text); insert into proto_latin values (\'\xe9t\xe9\')')
+    yield 'latin1 rows', query(b'select t as "\xe9", length(t), octet_length(t), convert_to(t, \'utf8\') from proto_latin')
+    yield 'latin1 notice and error', query(b'drop table if exists "\xe9"; ' +
+        b"do $$begin raise exception '\xfc' using detail = '\xf6', hint = '\xe4'; end$$")
+    yield 'latin1 untranslatable row', query(
+        b"insert into proto_latin values (chr(8364)); select t from proto_latin")
+    yield 'latin1 untranslatable rows after a row', query(b"select chr(n) from (values (233), (8364)) v(n)")
+    yield 'latin1 untranslatable name', query(b'select 1 as U&"\\20AC"')
+    yield 'latin1 untranslatable notice', query(b"do $$begin raise notice '%', chr(8364); end$$")
+    yield 'latin1 untranslatable error', query(b"do $$begin raise exception '%', chr(8364); end$$")
+    yield 'latin1 zero byte', statement(b'select $1::text', [25]), bind([b'a\0']), execute(), sync
+    yield 'latin1 text parameter', statement(b'select $1::text, length($1), \'\xe9\'', [25]), \
+        bind([b'\xe9\xff']), portal, execute(), sync
+    array = pack('!iiiiii', 1, 0, 25, 1, 1, 1) + b'\xe9'
+    yield 'latin1 binary parameters', statement(b'select $1::text, $2::text[], $3::jsonb, $4::bytea', [25, 1009, 3802, 17]), \
+        bind([b'\xe9', array, b'\x01"\xe9"', b'\xe9'], formats=[1], results=[1]), execute(), sync
+    yield 'latin1 untranslatable binary', statement(b'select chr(8364)'), bind(results=[1]), execute(), sync
+    yield 'latin1 described', statement(b'select t as "\xe9" from proto_latin'), describe, sync
+    yield 'latin1 notification', query(b"listen proto_ch; select pg_notify('proto_ch', '\xe9'); ")
+    yield 'latin1 copy out', query(b'copy proto_latin to stdout with (header)')
+    yield 'latin1 copy delete', query(b"delete from proto_latin where t = U&'\\20AC'")
+    yield 'latin1 copy in', query(b'copy proto_latin from stdin'), (b'd', b'\xfc\xfe\n'), done
+    yield 'latin1 copy back', query(b'copy proto_latin to stdout')
+    yield 'latin1 cleanup', query(b"drop table proto_latin; unlisten *; reset client_encoding")
+
+
+def cursors():
+    """SQL cursors: one namespace with portals, binary FETCH and HOLD."""
+    def named(kind, name):
+        return b'D' if kind != 'close' else b'C', (b'S' if kind == 'statement' else b'P') + z(name)
+    yield 'cursor table', simple("create table proto_cur(a int primary key, b text); "
+                                 "insert into proto_cur values (1,'a'),(2,'b'),(3,'c'),(4,null)")
+    yield 'cursor begin', simple('begin')
+    yield 'declare with a parameter', parse('declare d cursor for select a, b from proto_cur where a >= $1 order by a', types=(23,)), \
+        describe, bind([b'2']), portal, execute(), sync
+    yield 'execute a cursor', named('portal', 'd'), execute('d', 1), execute('d', 1), execute('d'), execute('d'), sync
+    yield 'fetch binary', parse('fetch backward all from d'), describe, bind(results=[1]), portal, execute(), sync
+    yield 'fetch in parts', parse('fetch all from d', 'f'), named('statement', 'f'), bind(stmt='f', portal='fp', results=[1]), \
+        execute('fp', 1), execute('fp'), sync
+    yield 'move', parse('move backward all in d'), describe, bind(), execute(), sync
+    yield 'close portal', named('close', 'd'), execute('d'), sync
+    yield 'closed', simple('rollback')
+    yield 'portal over cursor', simple('begin; declare d cursor for select 1')
+    yield 'duplicate portal', parse('select 2'), bind(portal='d'), sync
+    yield 'rollback duplicate', simple('rollback')
+    yield 'cursor over portal', simple('begin')
+    yield 'open portal', parse('select a from proto_cur'), bind(portal='p'), sync
+    yield 'duplicate cursor', simple('declare p cursor for select 1')
+    yield 'rollback cursor', simple('rollback')
+    yield 'binary cursor', simple("begin; declare bc binary cursor for select a, b, a::numeric / 4, a > 1 from proto_cur order by a")
+    yield 'binary simple fetch', simple('fetch 2 in bc')
+    yield 'binary describe', named('portal', 'bc'), execute('bc', 1), sync
+    yield 'binary extended fetch', parse('fetch bc'), describe, bind(), portal, execute(), sync
+    yield 'binary done', simple('move bc; close bc; rollback')
+    yield 'hold', parse('declare h cursor with hold for select a from proto_cur order by a'), bind(), execute(), sync
+    yield 'held execute', named('portal', 'h'), execute('h', 1), sync
+    yield 'held fetch', simple('fetch h')
+    yield 'held close', parse('close h'), describe, bind(), execute(), sync
+    yield 'gone', named('portal', 'h'), sync
+    yield 'unknown fetch', parse('fetch nope'), describe, bind(), execute(), sync
+    yield 'unknown execute', execute('nope'), sync
+    yield 'declare outside', parse('declare o cursor for select 1'), bind(), execute(), sync
+    yield 'aborted', simple('begin; declare e cursor for select 1')
+    yield 'abort it', simple('select 1/0')
+    yield 'aborted execute', execute('e'), sync
+    yield 'aborted end', simple('rollback')
+    yield 'no scroll', simple('begin; declare n no scroll cursor for select a from proto_cur order by a; move 3 n')
+    yield 'backward', parse('fetch prior n'), bind(), execute(), sync
+    yield 'backward end', simple('rollback')
+    yield 'close all', simple('begin; declare x cursor for select 1; declare y cursor with hold for select 2; fetch x; close all; commit')
+    yield 'cursor cleanup', simple('drop table proto_cur')
+    # NotificationResponse comes after the commit, before ReadyForQuery.
+    yield 'listen', parse('listen proto_channel'), describe, bind(), execute(), sync
+    yield 'notify simple', simple("notify proto_channel, 'simple'")
+    yield 'notify extended', parse("notify proto_channel, 'extended'"), describe, bind(), execute(), sync
+    yield 'notify pipeline', parse('select pg_notify($1,$2)'), bind([b'proto_channel', b'one']), execute(), \
+        bind([b'proto_channel', b'two']), execute(), (b'H', b''), sync
+    yield 'listening', parse('select pg_listening_channels()'), describe, bind(), execute(), sync
+    yield 'notify block', simple("begin; notify proto_channel, 'block'")
+    yield 'notify block end', simple('commit')
+    yield 'advisory void', parse('select pg_advisory_lock($1), pg_try_advisory_lock($2,$3)'), describe, \
+        bind([b'5', b'6', b'7']), portal, execute(), sync
+    yield 'advisory unlock', parse('select pg_advisory_unlock($1), pg_advisory_unlock($2)'), \
+        bind([b'5', b'5'], results=[1]), execute(), sync
+    yield 'record function', simple("create function proto_rec(int) returns setof record language sql "
+                                    "as 'select $1, ''x''::text'")
+    yield 'record call columns', parse('select * from proto_rec($1) as t(a int, b text)', 'rec'), (b'D', b'Srec\0'), \
+        bind([b'5'], 'rec'), portal, execute(), sync
+    yield 'record function cleanup', simple('drop function proto_rec(int)')
+    yield 'unlisten', simple('unlisten *; select pg_advisory_unlock_all()')
 
 
 def transcript(conn, messages):
@@ -292,6 +414,9 @@ def transcript(conn, messages):
             if fields.get('C') == '42883' and fields.get('M', '').startswith('function ') or fields.get('C') == '42P01':
                 keys += 'H'
             yield kind + ' ' + repr({k: fields[k] for k in keys if k in fields})
+        elif kind == 'A':
+            sender = 'self' if r.int32() == conn.backend_pid else 'other'
+            yield 'A %s %r %r' % (sender, r.cstring(), r.cstring())
         elif kind == 'T':
             cols = []
             for _ in range(r.int16()):

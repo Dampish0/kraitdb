@@ -6,20 +6,37 @@
 //! builds, since long operator chains like `1+1+...` are parsed by loops but evaluated and
 //! dropped recursively.
 
+mod cursor;
+mod notify;
+mod partition;
 mod ddl;
 mod define;
 mod dml;
+mod explain;
 mod expr;
+mod json;
 mod query;
+mod rule;
+pub use rule::{rule_command, RuleCommand, RuleDef, RuleEvent};
+mod interval;
+mod statistics;
 
 use crate::ast::*;
-use crate::lexer::{tokenize, Token, TokenKind};
+use crate::lexer::{check_reserved, tokenize, Token, TokenKind};
 use types::{codes, SqlError};
 
 /// How deeply parentheses, function calls, `CASE`, `NOT` and unary operators may nest.
 pub const MAX_NESTING: usize = 200;
 /// The tallest expression tree the parser builds.
 pub const MAX_HEIGHT: usize = 1000;
+/// How deeply queries nest in each other.
+pub const MAX_QUERIES: usize = 128;
+/// The longest chain of set operations.
+pub const MAX_CHAIN: usize = 500;
+/// The tallest expressions of a query and those of the queries inside it,
+/// added up. A subquery is a leaf to `MAX_HEIGHT`, but not to the code that
+/// walks the tree.
+pub const MAX_TOTAL: usize = 5000;
 
 /// PostgreSQL's reserved keywords, which can't be column, table or function names unquoted.
 fn is_reserved(w: &str) -> bool {
@@ -58,11 +75,11 @@ fn is_bare_label_excluded(w: &str) -> bool {
 fn is_unsupported_statement(w: &str) -> bool {
     matches!(
         w,
-        "alter" | "analyze" | "analyse" | "call" | "checkpoint" | "close" | "cluster" | "comment" | "copy"
-            | "deallocate" | "declare" | "discard" | "do" | "execute" | "explain" | "fetch" | "grant" | "import"
-            | "listen" | "load" | "lock" | "merge" | "move" | "notify" | "prepare" | "reassign" | "refresh"
+        "alter" | "analyze" | "analyse" | "call" | "cluster" | "comment" | "copy"
+            | "deallocate" | "discard" | "do" | "execute" | "explain" | "grant" | "import"
+            | "load" | "lock" | "prepare" | "reassign" | "refresh"
             | "reindex" | "release" | "reset" | "revoke" | "savepoint" | "security" | "set" | "show" | "truncate"
-            | "unlisten" | "vacuum"
+            | "vacuum"
     )
 }
 
@@ -80,17 +97,55 @@ struct Parser<'a> {
     pos: usize,
     depth: usize,
     query_depth: usize,
+    /// The tallest expression of the current query so far.
+    tallest: std::cell::Cell<usize>,
+    /// The largest total height among the queries inside the current one.
+    below: usize,
     cte_count: usize,
     eof: Token,
     /// The session's database: `db.schema.name` naming it is accepted.
     catalog: Option<&'a str>,
+    /// A `SELECT .. INTO` not yet turned into `CREATE TABLE AS`.
+    into: Option<IntoTarget>,
+    /// `SELECT`s of the statement's own query so far.
+    branches: usize,
+    /// [`TableRef::system_columns`] of the statement being parsed.
+    system_columns: u8,
+    /// The columns of `PARTITION OF` are written without types.
+    untyped: bool,
+}
+
+struct IntoTarget {
+    name: QualifiedName,
+    temporary: bool,
+    unlogged: bool,
+}
+
+fn into_refused(position: usize) -> SqlError {
+    SqlError::at(codes::SYNTAX_ERROR, String::from("SELECT ... INTO is not allowed here"), position)
 }
 
 impl<'a> Parser<'a> {
+    /// `AND [NO] CHAIN` after COMMIT or ROLLBACK; true to chain.
+    fn chain(&mut self) -> Result<bool, SqlError> {
+        if !self.eat_kw("and") { return Ok(false); }
+        let no = self.eat_kw("no");
+        self.expect_kw("chain")?;
+        Ok(!no)
+    }
+
     // ---- Token helpers ----
 
     fn peek(&self) -> &Token {
         self.tokens.get(self.pos).unwrap_or(&self.eof)
+    }
+
+    /// The global transaction identifier that ends a two-phase statement.
+    fn two_phase(&mut self, what: TwoPhase) -> Result<Statement, SqlError> {
+        let TokenKind::String(gid) = &self.peek().kind else { return Err(self.unexpected()); };
+        let gid = gid.clone();
+        self.bump();
+        Ok(Statement::TwoPhase(what, gid))
     }
 
     fn peek_n(&self, n: usize) -> &Token {
@@ -197,6 +252,7 @@ impl<'a> Parser<'a> {
         if height > MAX_HEIGHT {
             return Err(too_deep(position));
         }
+        self.tallest.set(self.tallest.get().max(height));
         Ok(Expr { kind, position, height })
     }
 
@@ -234,6 +290,15 @@ impl<'a> Parser<'a> {
         if self.eat(&TokenKind::Dot) {
             // Only the current database may be named.
             let third = self.label()?;
+            if self.is(&TokenKind::Dot) {
+                let mut all = format!("{}.{}.{}", first.name, second, third);
+                while self.eat(&TokenKind::Dot) {
+                    all.push('.');
+                    all.push_str(&self.label()?);
+                }
+                return Err(SqlError::at(codes::SYNTAX_ERROR,
+                    format!("improper qualified name (too many dotted names): {}", all), first.position));
+            }
             if self.catalog == Some(first.name.as_str()) {
                 return Ok(QualifiedName { schema: Some(second), name: third, position: first.position });
             }
@@ -244,6 +309,15 @@ impl<'a> Parser<'a> {
             ));
         }
         Ok(QualifiedName { schema: Some(first.name), name: second, position: first.position })
+    }
+
+    /// `(p)` after the name of a time type: a number without a sign.
+    fn time_precision(&mut self) -> Result<Vec<i64>, SqlError> {
+        if self.peek().kind == TokenKind::LParen && !matches!(self.peek_n(1).kind, TokenKind::Number(_)) {
+            self.bump();
+            return Err(self.unexpected());
+        }
+        self.type_modifiers()
     }
 
     fn type_modifiers(&mut self) -> Result<Vec<i64>, SqlError> {
@@ -306,10 +380,13 @@ impl<'a> Parser<'a> {
                 "national" => return Err(unsupported("type national character", position)),
                 "bit" => {
                     let name = if self.eat_kw("varying") { "bit varying" } else { "bit" };
-                    (String::from(name), self.type_modifiers()?)
+                    let mut modifiers = self.type_modifiers()?;
+                    // `bit` alone is `bit(1)`; a quoted "bit" has no length.
+                    if name == "bit" && modifiers.is_empty() { modifiers.push(1); }
+                    (String::from(name), modifiers)
                 }
                 "timestamp" | "time" => {
-                    let modifiers = self.type_modifiers()?;
+                    let modifiers = self.time_precision()?;
                     let mut name = text.clone();
                     if self.eat_kw("with") {
                         self.expect_kw("time")?;
@@ -345,6 +422,12 @@ impl<'a> Parser<'a> {
                     (String::from(name), Vec::new())
                 }
                 "dec" => (String::from("decimal"), self.type_modifiers()?),
+                "interval" => {
+                    let mut modifiers = self.type_modifiers()?;
+                    if modifiers.len() > 1 { return Err(self.unexpected()); }
+                    if modifiers.is_empty() { modifiers = self.interval_fields()?; }
+                    (text, modifiers)
+                }
                 _ => (text, self.type_modifiers()?),
             }
         };
@@ -379,12 +462,136 @@ impl<'a> Parser<'a> {
     // ---- Statements ----
 
     fn setting_value(&mut self, name: &str) -> Result<String,SqlError> {
-        let quoted = matches!(self.peek().kind, TokenKind::Word { quoted: true, .. });
+        let sign = if self.is_op("-") { self.bump(); "-" } else if self.is_op("+") { self.bump(); "+" } else { "" };
         let value = self.copy_value()?;
-        if name == "search_path" && (quoted || value == "$user") {
-            return Ok(format!("\"{}\"", value.replace('"', "\"\"")));
+        // Each item of a list of names is one name, whatever it contains.
+        let listed = matches!(name,"search_path"|"temp_tablespaces"|"local_preload_libraries"|"session_preload_libraries");
+        let plain = value.bytes().enumerate().all(|(i,b)| b.is_ascii_lowercase() || b == b'_' || i > 0 && b.is_ascii_digit());
+        if listed && (value.is_empty() || !plain) { return Ok(format!("\"{}\"", value.replace('"', "\"\""))); }
+        Ok(format!("{}{}",sign,value))
+    }
+
+    /// The modes of SET TRANSACTION, as assignments separated by `;`.
+    fn transaction_modes(&mut self, prefix: &str) -> Result<String,SqlError> {
+        let mut out = Vec::new();
+        loop {
+            let (name,value) = if self.eat_kw("isolation") {
+                self.expect_kw("level")?;
+                ("isolation",if self.eat_kw("serializable") { "serializable" }
+                    else if self.eat_kw("repeatable") { self.expect_kw("read")?; "repeatable read" }
+                    else {
+                        self.expect_kw("read")?;
+                        if self.eat_kw("uncommitted") { "read uncommitted" } else { self.expect_kw("committed")?; "read committed" }
+                    })
+            } else if self.eat_kw("read") {
+                ("read_only",if self.eat_kw("write") { "off" } else { self.expect_kw("only")?; "on" })
+            } else if self.eat_kw("not") { self.expect_kw("deferrable")?; ("deferrable","off") }
+            else { self.expect_kw("deferrable")?; ("deferrable","on") };
+            out.push(format!("{}transaction_{}={}",prefix,name,value));
+            // The commas are optional.
+            if !self.eat(&TokenKind::Comma) && (self.at_eof() || self.is(&TokenKind::Semicolon)) { return Ok(out.join(";")); }
         }
-        Ok(value)
+    }
+
+    fn setting(&mut self) -> Result<Statement,SqlError> {
+        let mut command = self.label()?;
+        let dotted = matches!(self.peek_n(1).kind,TokenKind::Dot);
+        if command == "set" {
+            if self.is_kw("session") && self.is_kw_n(1,"characteristics") {
+                self.bump(); self.bump();
+                self.expect_kw("as")?;
+                self.expect_kw("transaction")?;
+                let modes = self.transaction_modes("default_")?;
+                return Ok(Statement::Setting { command, name: "characteristics".to_string(), value: Some(modes) });
+            }
+            if !dotted && self.eat_kw("local") { command = "set local".to_string(); }
+            else if !dotted && !self.is_kw_n(1,"authorization") { self.eat_kw("session"); }
+            if self.is_kw("transaction") && !dotted {
+                self.bump();
+                if self.is_kw("snapshot") { return Err(unsupported("SET TRANSACTION SNAPSHOT",self.start())); }
+                let modes = self.transaction_modes("")?;
+                return Ok(Statement::Setting { command, name: "transaction".to_string(), value: Some(modes) });
+            }
+        }
+        let set = command != "show" && command != "reset";
+        let mut spaced = true;
+        let name = if self.is_kw("time") && self.is_kw_n(1,"zone") { self.bump(); self.bump(); "timezone".to_string() }
+            else if self.is_kw("session") && self.is_kw_n(1,"authorization") { self.bump(); self.bump(); "session_authorization".to_string() }
+            else if self.is_kw("role") && !self.is_kw_n(1,"to") && !matches!(&self.peek_n(1).kind,TokenKind::Op(o) if o == "=") { self.bump(); "role".to_string() }
+            else if set && self.is_kw("names") {
+                // `SET NAMES` alone is the default.
+                self.bump();
+                if self.is(&TokenKind::Semicolon) || self.is(&TokenKind::Eof) {
+                    return Ok(Statement::Setting { command, name: "client_encoding".to_string(), value: None });
+                }
+                "client_encoding".to_string()
+            } else if !set && self.is_kw("transaction") {
+                self.bump();
+                self.expect_kw("isolation")?;
+                self.expect_kw("level")?;
+                "transaction_isolation".to_string()
+            } else {
+                spaced = false;
+                let mut n = self.label()?.to_ascii_lowercase();
+                // Custom settings such as app.user_id.
+                while self.eat(&TokenKind::Dot) { n.push('.'); n.push_str(&self.label()?.to_ascii_lowercase()); }
+                n
+            };
+        if !set { return Ok(Statement::Setting { command, name, value: None }); }
+        if !spaced {
+            if self.is_op("=") { self.bump(); } else { self.expect_kw("to")?; }
+        }
+        if self.eat_kw("default") || spaced && name == "timezone" && self.eat_kw("local") {
+            return Ok(Statement::Setting { command, name, value: None });
+        }
+        let mut value = self.setting_value(&name)?;
+        while self.eat(&TokenKind::Comma) {
+            if !matches!(name.as_str(),"search_path"|"datestyle"|"temp_tablespaces"|"createrole_self_grant"|"log_destination"
+                |"local_preload_libraries"|"session_preload_libraries"|"wal_consistency_checking") {
+                return Err(SqlError::new("22023",format!("SET {} takes only one argument",name)));
+            }
+            value.push_str(", ");
+            value.push_str(&self.setting_value(&name)?);
+        }
+        Ok(Statement::Setting { command, name, value: Some(value) })
+    }
+
+    /// `SELECT .. INTO t` is `CREATE TABLE t AS SELECT ..`; anywhere but at
+    /// the top of a query statement PostgreSQL refuses it.
+    fn apply_into(&mut self, statement: Statement) -> Result<Statement, SqlError> {
+        if let Statement::Prepare(name, types, inner) = statement {
+            return Ok(Statement::Prepare(name, types, Box::new(self.apply_into(*inner)?)));
+        }
+        if let Statement::Explain(e) = statement {
+            let Explain { analyze, timing, summary, generic, format, statement } = *e;
+            let statement = self.apply_into(statement)?;
+            return Ok(Statement::Explain(Box::new(Explain { analyze, timing, summary, generic, format, statement })));
+        }
+        let Some(target) = self.into.take() else { return Ok(statement) };
+        let Statement::Select(query) = statement else { return Err(into_refused(target.name.position)) };
+        let table = CreateTable { unlogged: target.unlogged, name: target.name, into: true, ..CreateTable::default() };
+        let action = if target.temporary { Some(OnCommit::Preserve) } else { None };
+        Ok(Statement::TableAs(table, action, Vec::new(), Box::new(query), true))
+    }
+
+    /// Whether the statement ahead has a word that names a system column.
+    fn names_system_columns(&self) -> u8 {
+        let mut found = 0;
+        let mut open = 0usize;
+        for token in self.tokens.iter().skip(self.pos) {
+            match &token.kind {
+                TokenKind::LParen => open = open.saturating_add(1),
+                TokenKind::RParen => open = open.saturating_sub(1),
+                TokenKind::Semicolon if open == 0 => break,
+                TokenKind::Word { text, .. } => match text.as_str() {
+                    "ctid" => return 2,
+                    "xmin" | "xmax" | "cmin" | "cmax" | "tableoid" => found = 1,
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        found
     }
 
     fn statement(&mut self) -> Result<Statement, SqlError> {
@@ -399,17 +606,19 @@ impl<'a> Parser<'a> {
             }
         };
         match word.as_str() {
-            "reindex" => {
-                self.bump();
-                self.expect_kw("index")?;
-                Ok(Statement::Alter(self.qualified_name()?,Alter::Reindex))
-            }
+            "create" | "alter" | "drop" | "comment" if self.starts_rule() => self.rule_statement(),
+            "reindex" => self.reindex(),
+            "cluster" => self.cluster(),
             "set" if self.is_kw_n(1,"constraints") => {
                 self.bump(); self.bump();
                 let mut ids = Vec::new();
                 if !self.eat_kw("all") {
                     loop {
-                        ids.push(self.col_id()?);
+                        // PostgreSQL finds another database's name later, without its place.
+                        ids.push(self.qualified_name().map_err(|mut e| {
+                            if e.code == codes::FEATURE_NOT_SUPPORTED { e.position = None; }
+                            e
+                        })?);
                         if !self.eat(&TokenKind::Comma) { break; }
                     }
                 }
@@ -418,52 +627,10 @@ impl<'a> Parser<'a> {
                 Ok(Statement::SetConstraints(ids,deferred))
             }
             "grant" | "revoke" | "reassign" => self.utility(),
-            "set" | "reset" | "show" if self.is_kw_n(1,"role") ||
-                self.is_kw_n(1,"session") && matches!(self.keyword_n(2),Some("authorization"|"role")) => self.utility(),
             "create" | "alter" | "drop" if matches!(self.keyword_n(1),Some("role"|"user"|"group"|"policy"|"owned"|"default"|"database")) => self.utility(),
+            "alter" if self.keyword_n(1) == Some("large") => self.utility(),
             "alter" if self.is_kw_n(1,"table") && (2..9).any(|n| self.is_kw_n(n,"row") && self.is_kw_n(n+1,"level")) => self.utility(),
-            "set" | "show" | "reset" => {
-                self.bump();
-                if word == "set" && self.is_kw("transaction") && self.is_kw_n(1,"isolation") {
-                    self.bump();
-                    self.bump();
-                    self.expect_kw("level")?;
-                    self.expect_kw("repeatable")?;
-                    self.expect_kw("read")?;
-                    self.expect(&TokenKind::Comma)?;
-                    self.expect_kw("read")?;
-                    self.expect_kw("only")?;
-                    return Ok(Statement::Setting { command: word, name: "transaction_read_only".to_string(), value: Some("on".to_string()) });
-                }
-                if word == "set" { self.eat_kw("session"); }
-                let zone = self.is_kw("time") && self.is_kw_n(1, "zone");
-                let name = if word == "show" && self.eat_kw("transaction") {
-                    self.expect_kw("isolation")?;
-                    self.expect_kw("level")?;
-                    "transaction_isolation".to_string()
-                } else if zone { self.bump(); self.bump(); String::from("timezone") }
-                    else {
-                        let mut n = self.label()?.to_ascii_lowercase();
-                        // Extension settings such as pg_stat_statements.max.
-                        while self.eat(&TokenKind::Dot) { n.push('.'); n.push_str(&self.label()?.to_ascii_lowercase()); }
-                        n
-                    };
-                let value = if word != "set" { None } else {
-                    if self.is_op("=") { self.bump(); }
-                    else if !zone { self.expect_kw("to")?; }
-                    if self.eat_kw("default") { None } else {
-                        let sign = if self.is_op("-") { self.bump(); "-" }
-                            else if self.is_op("+") { self.bump(); "+" } else { "" };
-                        let mut v = format!("{}{}", sign, self.setting_value(&name)?);
-                        while self.eat(&TokenKind::Comma) {
-                            v.push_str(", ");
-                            v.push_str(&self.setting_value(&name)?);
-                        }
-                        Some(v)
-                    }
-                };
-                Ok(Statement::Setting { command: word, name, value })
-            }
+            "set" | "show" | "reset" => self.setting(),
             "call" => { self.bump(); self.expr().map(Statement::Call) }
             "refresh" => {
                 self.bump();
@@ -473,13 +640,24 @@ impl<'a> Parser<'a> {
                 let name = self.qualified_name()?;
                 Ok(Statement::Refresh(name,concurrent,self.with_data()?))
             }
+            "create" | "alter" | "drop" if self.is_kw_n(1,"text") && self.is_kw_n(2,"search") =>
+                Err(unsupported("changing text search parsers, templates, dictionaries or configurations", position)),
             "create" | "alter" if matches!(self.keyword_n(1),Some("domain"|"type")) => self.type_ddl(),
             "do" => self.utility(),
+            "create" if (self.is_kw_n(1,"constraint") && self.is_kw_n(2,"trigger")) ||
+                (self.is_kw_n(1,"or") && self.is_kw_n(3,"constraint") && self.is_kw_n(4,"trigger")) => self.utility(),
             "create" | "drop" if matches!(self.keyword_n(if self.is_kw_n(1, "or") { 3 } else { 1 }),
-                Some("function" | "procedure" | "trigger")) => self.utility(),
-            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure")) => self.utility(),
+                Some("function" | "procedure" | "routine" | "trigger" | "aggregate" | "operator" | "cast" | "collation")) => self.utility(),
+            "create" | "alter" | "drop" if self.is_kw_n(1,"event") && self.is_kw_n(2,"trigger") => self.utility(),
+            "create" | "drop" if self.is_kw_n(1,"access") && self.is_kw_n(2,"method") => self.utility(),
+            "alter" if matches!(self.keyword_n(1),Some("function"|"procedure"|"routine"|"trigger"|"aggregate"|"operator"|"collation")) => self.utility(),
             "alter" if self.is_kw_n(1, "table") && (2..7).any(|n| matches!(self.keyword_n(n), Some("enable" | "disable"))) => self.utility(),
             "copy" => self.copy_statement(),
+            "prepare" if self.keyword_n(1) == Some("transaction") && matches!(self.peek_n(2).kind, TokenKind::String(_)) => {
+                self.bump();
+                self.bump();
+                self.two_phase(TwoPhase::Prepare)
+            }
             "prepare" => {
                 self.bump();
                 let name = self.col_id()?.name;
@@ -490,7 +668,7 @@ impl<'a> Parser<'a> {
                     self.expect(&TokenKind::RParen)?;
                 }
                 self.expect_kw("as")?;
-                if !matches!(self.keyword(), Some("select" | "with" | "insert" | "delete" | "update" | "table")) {
+                if !matches!(self.keyword(), Some("select" | "with" | "insert" | "delete" | "update" | "merge" | "table")) {
                     return Err(self.unexpected());
                 }
                 Ok(Statement::Prepare(name, types, Box::new(self.statement()?)))
@@ -524,34 +702,29 @@ impl<'a> Parser<'a> {
                 Ok(Statement::Discard(what))
             }
             "select" => self.select().map(Statement::Select),
-            "table" => {
-                self.bump();
-                let name = self.qualified_name()?;
-                Ok(Statement::Select(Select {
-                    locks:Vec::new(), with_ties:false, ctes: Vec::new(),
-                    set: None,
-                    distinct: None,
-                    items: vec![SelectItem::Wildcard { position }],
-                    from: vec![FromItem {
-                        first: TableRef { lateral: false, rows_from: Vec::new(), function: None, name, derived: None, alias: None, columns: Vec::new() },
-                        joins: Vec::new(),
-                    }],
-                    filter: None,
-                    group_by: Vec::new(), sets: Vec::new(), group_distinct: false, windows: Vec::new(),
-                    having: None,
-                    order_by: Vec::new(),
-                    limit: None,
-                    offset: None,
-                }))
-            }
+            "declare" => self.declare_cursor(),
+            "listen" => self.listen_statement(),
+            "unlisten" => self.unlisten_statement(),
+            "notify" => self.notify_statement(),
+            "fetch" | "move" => self.fetch_cursor(word == "move"),
+            "close" => self.close_cursor(),
+            "table" => self.select().map(Statement::Select),
             "insert" => self.insert().map(Statement::Insert),
             "update" => self.update().map(Statement::Update),
             "delete" => self.delete().map(Statement::Delete),
+            "merge" => self.merge().map(Statement::Merge),
             "lock" => {
                 self.bump();
                 self.eat_kw("table");
-                let mut names = vec![self.qualified_name()?];
-                while self.eat(&TokenKind::Comma) { names.push(self.qualified_name()?); }
+                let mut names = Vec::new();
+                loop {
+                    let only = self.eat_kw("only");
+                    let paren = only && self.eat(&TokenKind::LParen);
+                    names.push((self.qualified_name()?, only));
+                    if paren { self.expect(&TokenKind::RParen)?; }
+                    if !only && self.is_op("*") { self.bump(); }
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
                 let mode = if self.eat_kw("in") {
                     let m = if self.eat_kw("access") {
                         if self.eat_kw("share") { 0 } else { self.expect_kw("exclusive")?; 7 }
@@ -567,60 +740,35 @@ impl<'a> Parser<'a> {
                 } else { 7 };
                 Ok(Statement::LockTable(names,mode,self.eat_kw("nowait")))
             }
-            "comment" => {
-                self.bump();
-                self.expect_kw("on")?;
-                let kind = self.label()?;
-                let mut name = QualifiedName { schema: None, name: self.col_id()?.name, position };
-                let mut column = None;
-                if self.eat(&TokenKind::Dot) {
-                    let second = self.label()?;
-                    if kind == "column" && !self.is(&TokenKind::Dot) {
-                        column = Some(second);
-                    } else {
-                        name.schema = Some(name.name);
-                        name.name = second;
-                        if kind == "column" { self.expect(&TokenKind::Dot)?; column = Some(self.label()?); }
-                    }
-                }
-                if kind == "column" && column.is_none() { return Err(self.unexpected()); }
-                self.expect_kw("is")?;
-                let value = if self.eat_kw("null") { None }
-                    else if let TokenKind::String(s) = self.peek().kind.clone() { self.bump(); Some(s) }
-                    else { return Err(self.unexpected()); };
-                Ok(Statement::Comment(kind,name,column,value))
-            }
+            "comment" => Ok(match self.utility()? {
+                Statement::Routine(text) => Statement::Comment(text),
+                other => other,
+            }),
             "create" => self.create(),
             "alter" => self.alter(),
             "truncate" => {
                 self.bump();
                 self.eat_kw("table");
-                let mut names = vec![self.qualified_name()?];
-                while self.eat(&TokenKind::Comma) { names.push(self.qualified_name()?); }
+                let mut names = Vec::new();
+                let mut only = Vec::new();
+                loop {
+                    let alone = self.eat_kw("only");
+                    let paren = alone && self.eat(&TokenKind::LParen);
+                    names.push(self.qualified_name()?);
+                    if paren { self.expect(&TokenKind::RParen)?; }
+                    if !alone && self.is_op("*") { self.bump(); }
+                    only.push(alone);
+                    if !self.eat(&TokenKind::Comma) { break; }
+                }
                 let restart = self.eat_kw("restart");
                 if restart || self.eat_kw("continue") { self.expect_kw("identity")?; }
                 let cascade = self.eat_kw("cascade");
                 if !cascade { self.eat_kw("restrict"); }
-                Ok(Statement::Truncate(names, restart, cascade))
+                Ok(Statement::Truncate(names, restart, cascade, only))
             }
             "vacuum" | "analyze" | "analyse" => self.maintenance(word == "vacuum"),
             "drop" => self.drop(),
-            "explain" => {
-                self.bump();
-                if self.eat(&TokenKind::LParen) {
-                    self.expect_kw("costs")?;
-                    if !self.eat_kw("off") { self.expect_kw("false")?; }
-                    self.expect(&TokenKind::RParen)?;
-                }
-                let inner = match self.keyword() {
-                    Some("select" | "with") => Statement::Select(self.select()?),
-                    Some("update") => Statement::Update(self.update()?),
-                    Some("delete") => Statement::Delete(self.delete()?),
-                    Some("discard") => return Err(self.unexpected()),
-                    _ => return Err(unsupported("EXPLAIN statement", self.start())),
-                };
-                Ok(Statement::Explain(Box::new(inner)))
-            }
+            "explain" => self.explain(),
             "begin" | "start" => {
                 self.bump();
                 if word == "start" {
@@ -646,15 +794,26 @@ impl<'a> Parser<'a> {
                 }
                 Ok(begin)
             }
+            "commit" if self.keyword_n(1) == Some("prepared") => {
+                self.bump();
+                self.bump();
+                self.two_phase(TwoPhase::Commit)
+            }
+            "rollback" if self.keyword_n(1) == Some("prepared") => {
+                self.bump();
+                self.bump();
+                self.two_phase(TwoPhase::Rollback)
+            }
             "commit" | "end" => {
                 self.bump();
                 if !self.eat_kw("work") {
                     self.eat_kw("transaction");
                 }
-                if self.is_kw("and") {
-                    return Err(unsupported("COMMIT AND CHAIN", self.start()));
-                }
-                Ok(Statement::Commit)
+                Ok(if self.chain()? { Statement::Chain(true) } else { Statement::Commit })
+            }
+            "checkpoint" => {
+                self.bump();
+                Ok(Statement::Checkpoint)
             }
             "savepoint" => {
                 self.bump();
@@ -674,16 +833,13 @@ impl<'a> Parser<'a> {
                     self.eat_kw("savepoint");
                     return Ok(Statement::RollbackTo(self.col_id()?.name));
                 }
-                if self.is_kw("and") {
-                    return Err(unsupported("ROLLBACK AND CHAIN", self.start()));
-                }
-                Ok(Statement::Rollback)
+                Ok(if self.chain()? { Statement::Chain(false) } else { Statement::Rollback })
             }
             "values" => self.select().map(Statement::Select),
             "with" => {
                 let ctes = self.with_list(true)?;
                 let body = match self.keyword() {
-                    Some("insert"|"update"|"delete") => self.statement()?,
+                    Some("insert"|"update"|"delete"|"merge") => self.statement()?,
                     _ if ctes.iter().all(|c|c.change.is_none()) => return self.select_tail(ctes).map(Statement::Select),
                     _ => Statement::Select(self.select_tail(Vec::new())?),
                 };
@@ -701,12 +857,41 @@ pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
     parse_in(src, None)
 }
 
+/// Like `parse`, for the source of a stored definition: it may name objects
+/// by OID, which `parse` refuses. Never for text that a user can write.
+pub fn parse_stored(src: &str) -> Result<Vec<Statement>, SqlError> {
+    statements(src, tokenize(src)?, None)
+}
+
+/// A query for the value of the variable `name`, or of the field `name` of
+/// `row`, with the part at `path` replaced by the expression `value`.
+pub fn parse_place(row: Option<&str>, name: &str, path: &str, value: &str) -> Result<Select, SqlError> {
+    let wrong = || SqlError::new("42601", "syntax error in assignment".to_string());
+    let text = format!("UPDATE a SET \"{}\"{} = {}", row.unwrap_or(name).replace('"', "\"\""), path, value);
+    let mut statements = parse(&text)?.into_iter();
+    let (Some(Statement::Update(mut update)), None) = (statements.next(), statements.next()) else { return Err(wrong()); };
+    if !update.from.is_empty() || update.filter.is_some() || update.assignments.len() != 1 { return Err(wrong()); }
+    let mut expr = update.assignments.pop().ok_or_else(wrong)?.value;
+    if let ExprKind::Function { args, .. } = &mut expr.kind {
+        if let Some(ExprKind::Column { table, name: column }) = args.first_mut().map(|a| &mut a.kind) {
+            *table = row.map(str::to_string);
+            *column = name.to_string();
+        }
+    }
+    Ok(Select { items: vec![SelectItem::Expr { expr, alias: None }], ..Select::default() })
+}
+
 /// Like `parse`, for a session connected to `catalog`: a three-part name
 /// whose first part is that database resolves as `schema.name`.
 pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let tokens = tokenize(src)?;
+    check_reserved(&tokens)?;
+    statements(src, tokens, catalog)
+}
+
+fn statements<'a>(src: &'a str, tokens: Vec<Token>, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0, untyped: false };
     let mut statements = Vec::new();
     loop {
         while parser.eat(&TokenKind::Semicolon) {}
@@ -714,7 +899,12 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
             return Ok(statements);
         }
         parser.cte_count = 0;
-        statements.push(parser.statement()?);
+        parser.branches = 0;
+        parser.system_columns = parser.names_system_columns();
+        let statement = parser.statement()?;
+        let mut statement = parser.apply_into(statement)?;
+        if let Statement::DeclareCursor(c) = &mut statement { c.source = src.to_string(); }
+        statements.push(statement);
         if !parser.eat(&TokenKind::Semicolon) && !parser.at_eof() {
             return Err(parser.unexpected());
         }
@@ -724,8 +914,9 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
 /// PL declarations use the same modifiers, array syntax and temporal names as SQL.
 pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
     let tokens = tokenize(src)?;
+    check_reserved(&tokens)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
-    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, cte_count: 0, eof, catalog: None };
+    let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0, untyped: false };
     let ty = parser.type_name()?;
     if !parser.at_eof() { return Err(parser.unexpected()); }
     Ok(ty)
@@ -993,8 +1184,16 @@ mod tests {
     #[test]
     fn nested_queries() {
         assert!(parse("SELECT (SELECT 1) FROM (SELECT 2) s WHERE EXISTS(SELECT 1) AND 1=ANY(SELECT 1)").is_ok());
-        let deep = format!("{}1{}", "SELECT (".repeat(18), ")".repeat(18));
-        assert!(err(&deep).code == "54001");
+        let nested = |n: usize| format!("{}1{}", "SELECT (".repeat(n), ")".repeat(n));
+        assert!(parse(&nested(100)).is_ok());
+        assert!(err(&nested(MAX_QUERIES + 2)).code == "54001");
+        // Each level is short enough, but not all of them together.
+        let tall = |n: usize| format!("SELECT {}1{}", "(SELECT ".repeat(n), format!("{})", "+1".repeat(900)).repeat(n));
+        assert!(parse(&tall(5)).is_ok());
+        assert!(err(&tall(6)).code == "54001");
+        // Neighbours don't add up.
+        let wide = format!("SELECT {}1", format!("(SELECT 1{}), ", "+1".repeat(900)).repeat(20));
+        assert!(parse(&wide).is_ok());
     }
 
     #[test]

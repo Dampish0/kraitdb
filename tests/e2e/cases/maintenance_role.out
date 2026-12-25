@@ -1,0 +1,165 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+CREATE ROLE mr_owner;
+--
+tag: CREATE ROLE
+
+=== #2 (line 4)
+CREATE SCHEMA mr AUTHORIZATION mr_owner;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET ROLE mr_owner;
+--
+tag: SET
+
+=== #4 (line 6)
+CREATE TABLE mr.t (a int);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+INSERT INTO mr.t VALUES (1);
+--
+tag: INSERT 0 1
+
+=== #6 (line 8)
+CREATE FUNCTION mr.f(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE 'user %, path %', current_user, current_setting('search_path'); RETURN $1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 9)
+CREATE FUNCTION mr.g(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'user %, path %', current_user, current_setting('search_path'); END $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 10)
+CREATE FUNCTION mr.up(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN PERFORM set_config('role', 'none', false); RETURN $1; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 11)
+CREATE INDEX t_f ON mr.t (mr.f(a));
+--
+notice: NOTICE 00000 user mr_owner, path pg_catalog, pg_temp
+tag: CREATE INDEX
+
+=== #10 (line 12)
+RESET ROLE;
+--
+tag: RESET
+
+=== #11 (line 13)
+SELECT current_user = session_user AS same;
+--
+columns: same (bool 16)
+row: t
+tag: SELECT 1
+
+=== #12 (line 14)
+REINDEX TABLE mr.t;
+--
+notice: NOTICE 00000 user mr_owner, path pg_catalog, pg_temp
+tag: REINDEX
+
+=== #13 (line 15)
+REINDEX INDEX mr.t_f;
+--
+notice: NOTICE 00000 user mr_owner, path pg_catalog, pg_temp
+tag: REINDEX
+
+=== #14 (line 16)
+CREATE INDEX t_f1 ON mr.t (mr.f(a + 1));
+--
+notice: NOTICE 00000 user mr_owner, path pg_catalog, pg_temp
+tag: CREATE INDEX
+
+=== #15 (line 17)
+DROP INDEX mr.t_f1;
+--
+tag: DROP INDEX
+
+=== #16 (line 18)
+INSERT INTO mr.t VALUES (2);
+--
+notice: NOTICE 00000 user rattledb, path "$user", public
+tag: INSERT 0 1
+
+=== #17 (line 19)
+DROP INDEX mr.t_f;
+--
+tag: DROP INDEX
+
+=== #18 (line 20)
+CREATE STATISTICS mr.s ON (mr.g(a)), a FROM mr.t;
+--
+tag: CREATE STATISTICS
+
+=== #19 (line 21)
+ANALYZE mr.t;
+--
+ERROR P0001 user mr_owner, path pg_catalog, pg_temp
+
+=== #20 (line 22)
+SHOW search_path;
+--
+columns: search_path (text 25)
+row: "\"$user\", public"
+tag: SHOW
+
+=== #21 (line 23)
+SELECT current_user = session_user AS same;
+--
+columns: same (bool 16)
+row: t
+tag: SELECT 1
+
+=== #22 (line 24)
+DROP STATISTICS mr.s;
+--
+tag: DROP STATISTICS
+
+=== #23 (line 25)
+CREATE INDEX t_up ON mr.t (mr.up(a));
+--
+ERROR 42501 cannot set parameter "role" within security-restricted operation
+
+=== #24 (line 26)
+SELECT current_user = session_user AS same;
+--
+columns: same (bool 16)
+row: t
+tag: SELECT 1
+
+=== #25 (line 27)
+DROP TABLE mr.t;
+--
+tag: DROP TABLE
+
+=== #26 (line 28)
+DROP FUNCTION mr.f(int);
+--
+tag: DROP FUNCTION
+
+=== #27 (line 29)
+DROP FUNCTION mr.g(int);
+--
+tag: DROP FUNCTION
+
+=== #28 (line 30)
+DROP FUNCTION mr.up(int);
+--
+tag: DROP FUNCTION
+
+=== #29 (line 31)
+DROP SCHEMA mr;
+--
+tag: DROP SCHEMA
+
+=== #30 (line 32)
+DROP ROLE mr_owner;
+--
+tag: DROP ROLE

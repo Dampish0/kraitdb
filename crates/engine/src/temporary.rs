@@ -18,11 +18,34 @@ pub struct Temporary {
     pub(super) stats: statistics::Statistics,
     pub(super) stat_ids: u32,
     pub(super) counts: counters::Book,
+    /// A stored definition was given the OID of a temporary relation.
+    pub(super) referenced: std::cell::Cell<bool>,
+    /// Open cursors, which travel with the session like temporary objects.
+    pub(super) cursors: cursors::Cursors,
+    /// Listened channels, pending notifications and advisory locks.
+    pub(super) signals: signals::Signals,
+    /// Open large object descriptors.
+    pub(super) large: large_objects::Descriptors,
 }
 
 impl Temporary {
     /// Whether the session never created a temporary object.
     pub fn is_empty(&self) -> bool { self.space.is_none() }
+    /// Whether the session's end may have permanent definitions to drop, so
+    /// that it has to run `DISCARD TEMP`.
+    pub fn referenced(&self) -> bool { self.referenced.get() }
+    pub fn cursors(&self) -> cursors::Cursors { self.cursors.clone() }
+    pub fn signals(&self) -> signals::Signals { self.signals.clone() }
+}
+
+/// What a routine did to the temporary objects outside of the transaction.
+/// The caller takes it over once it may change its own state.
+pub(super) struct Returned {
+    counters: BTreeMap<u32,sequence::Counter>,
+    actions: BTreeMap<u32,sql::OnCommit>,
+    stats: statistics::Statistics,
+    stat_ids: u32,
+    referenced: bool,
 }
 
 /// The first session-private allocation is always the namespace.
@@ -33,6 +56,44 @@ impl Engine {
         for seq in self.objects.sequences.values_mut().filter(|s|s.schema==TEMP) {
             seq.local = self.temporary.counters.get(&seq.heap).cloned();
         }
+    }
+
+    /// Start a called routine with the state of the temporary objects.
+    pub(super) fn hand_over(&self, child: &mut Engine) {
+        if !self.has_temporary() && self.returned.borrow().is_none() { return; }
+        let (to,from) = (&mut child.temporary,&self.temporary);
+        match self.returned.borrow().as_ref() {
+            Some(r) => {
+                to.counters = r.counters.clone();
+                to.actions = r.actions.clone();
+                to.stats = r.stats.clone();
+                to.stat_ids = r.stat_ids;
+            }
+            None => {
+                to.counters = from.counters.clone();
+                to.actions = from.actions.clone();
+                to.stats = from.stats.clone();
+                to.stat_ids = from.stat_ids;
+            }
+        }
+    }
+
+    /// Keep what the routine that ran in `child` left behind.
+    pub(super) fn take_back(&self, child: &Engine) {
+        let (to,from) = (&self.returned,&child.temporary);
+        let referenced = from.referenced.get();
+        if !child.has_temporary() && !referenced { return; }
+        *to.borrow_mut() = Some(Returned { counters: from.counters.clone(),actions: from.actions.clone(),
+            stats: from.stats.clone(),stat_ids: from.stat_ids,referenced });
+    }
+
+    pub(super) fn absorb(&mut self) {
+        let Some(r) = self.returned.get_mut().take() else { return; };
+        self.temporary.counters = r.counters;
+        self.temporary.actions = r.actions;
+        self.temporary.stats = r.stats;
+        self.temporary.stat_ids = r.stat_ids;
+        if r.referenced { self.temporary.referenced.set(true); }
     }
 
     pub(super) fn mount(&mut self, local: &Temporary) {
@@ -115,11 +176,13 @@ impl Engine {
 
     /// `DISCARD`. There are no cached generic plans to drop, so `PLANS`
     /// has nothing to do. `ALL` also needs the session's prepared
-    /// statements and cursors gone, which the server does.
+    /// statements and portals gone, which the server does.
     pub(super) fn discard(&mut self,what: sql::Discard) -> Result<QueryResult,SqlError> {
         let tag = match what {
             sql::Discard::All => {
                 self.standalone("DISCARD ALL")?;
+                self.temporary.cursors.close_all();
+                self.discard_signals()?;
                 self.reset_authorization();
                 self.settings.run("reset","all",None)?;
                 self.discard_sequences()?;
@@ -135,11 +198,15 @@ impl Engine {
 
     /// Drop every temporary relation, keeping the namespace. No ownership
     /// check applies: PostgreSQL drops them whatever the current role is.
-    /// As when a session ends, a permanent column default that uses a
-    /// temporary sequence stays behind; such dependencies aren't tracked.
+    /// What depends on a temporary sequence goes with it, silently, as with
+    /// CASCADE: a permanent column loses its default.
     fn discard_temporary(&mut self) -> Result<(),SqlError> {
         if !self.has_temporary() { return Ok(()); }
         self.invalidate();
+        let gone = sequence::Gone { objects: self.tables.values().filter(|t| t.schema == TEMP).map(|t| t.oid).collect(),column: None };
+        let ids: Vec<u32> = self.objects.sequences.values().filter(|s| s.schema == TEMP).map(|s| s.id).collect();
+        let dependents = self.dependents_of(&ids,&gone)?;
+        self.remove_dependents(dependents)?;
         let tables: Vec<Table> = self.tables.values().filter(|t| t.schema == TEMP).cloned().collect();
         for table in tables {
             self.tables.remove(&table.key());
@@ -152,6 +219,7 @@ impl Engine {
             tx.catalog_delete(table.oid)?;
             tx.drop_relation(table.oid)?;
             self.forget_statistics(table.oid,&indexes)?;
+            self.forget_access_method(table.oid)?;
         }
         let sequences: Vec<sequence::Sequence> = self.objects.sequences.values().filter(|s| s.schema == TEMP).cloned().collect();
         for sequence in sequences { sequence.remove(self)?; }
@@ -194,7 +262,7 @@ impl Engine {
         if let Some(a)=action { self.temporary.actions.insert(t.oid,a); }
         if let Some(plan) = plan {
             t.columns = views::columns(&plan,cols)?;
-            for c in &t.columns { self.type_usage(c.ty,c.domain)?; }
+            for c in &t.columns { crate::system_columns::reserved(&c.name)?; self.type_usage(c.ty,c.domain)?; }
             t.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?)?;
             if data { result.tag = format!("SELECT {}",self.populate(&t,&plan)?); }
             self.tables.insert(key,t);

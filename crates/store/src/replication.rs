@@ -151,6 +151,7 @@ impl Store {
         let (heaps, names) = registry(&db.pool, &mut present, s.next_rel)?;
         s.heaps = heaps;
         s.names = names;
+        s.entries = None;
         s.horizon = end;
         db.pool.set_redo_lsn(end);
         if let Some(at) = checkpoint {

@@ -49,6 +49,7 @@ fn mismatch(op: &str, a: &Value, b: &Value) -> SqlError {
 pub fn type_of(value: &Value) -> Type {
     match value {
         Value::Bpchar(_) => Type::Bpchar,
+        Value::Citext(_) => Type::Citext,
         Value::Null | Value::Text(_) | Value::SearchRecord(_) => Type::Text,
         Value::Bool(_) => Type::Bool,
         Value::Int4(_) => Type::Int4,
@@ -57,8 +58,12 @@ pub fn type_of(value: &Value) -> Type {
         Value::Number(_) => Type::Numeric,
         Value::Json(_) => Type::Json,
         Value::Jsonb(_) => Type::Jsonb,
+        Value::TsVector(_) => Type::TsVector,
+        Value::TsQuery(_) => Type::TsQuery,
+        Value::Enum(3734, ..) => Type::Regconfig,
+        Value::Enum(3769, ..) => Type::Regdictionary,
         Value::JsonPath(_) => Type::JsonPath,
-        Value::Enum(id,..) | Value::Record(id,_) => Type::Named(*id),
+        Value::Enum(id,..) | Value::Record(id,..) => Type::Named(*id),
         Value::Array(t,_) => t.array(),
         Value::Range(t,_) => *t,
         Value::Int2(_) => Type::Int2,
@@ -69,6 +74,13 @@ pub fn type_of(value: &Value) -> Type {
         Value::Cidr(_) => Type::Cidr,
         Value::Macaddr(_) => Type::Macaddr,
         Value::Macaddr8(_) => Type::Macaddr8,
+        Value::Bit(_) => Type::Bit,
+        Value::Varbit(_) => Type::Varbit,
+        Value::Hstore(_) => Type::Hstore,
+        Value::Money(_) => Type::Money,
+        Value::Geo(g) => Type::of_geo(g.kind()),
+        Value::Xid(_) => Type::Xid,
+        Value::Tid(..) => Type::Tid,
 
         Value::Timetz(..) => Type::Timetz,
         Value::Temporal(t) => match t.kind() {
@@ -140,6 +152,7 @@ fn float_op(op: ArithmeticOp, a: f64, b: f64) -> Result<f64, SqlError> {
 pub fn arithmetic(op: ArithmeticOp, a: &Value, b: &Value) -> Result<Value, SqlError> {
     match (a, b) {
         (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+        (Value::Money(_), _) | (_, Value::Money(_)) => crate::money::arithmetic(op, a, b),
         (Value::Int2(x),Value::Int2(y)) => builtins::numbers::int2(op.symbol(),*x,*y).map(Value::Int2),
         (Value::Float4(x),Value::Float4(y)) => builtins::numbers::real(op.symbol(),*x,*y).map(Value::Float4),
         (Value::Int4(x), Value::Int4(y)) => {
@@ -239,8 +252,11 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
         (Value::Timetz(x,z),Value::Timetz(y,w)) => timetz_key(x,z).cmp(&timetz_key(y,w)),
         (Value::Temporal(x), Value::Temporal(y)) => x.cmp(y),
         (Value::Jsonb(x), Value::Jsonb(y)) => x.cmp(y),
+        (Value::TsVector(x), Value::TsVector(y)) => x.compare(y),
+        (Value::TsQuery(x), Value::TsQuery(y)) => x.compare(y),
         (Value::Enum(a,x,_),Value::Enum(b,y,_)) if a == b => x.cmp(y),
-        (Value::Record(a,x),Value::Record(b,y)) if a == b => {
+        // An anonymous row compares with a row of any type.
+        (Value::Record(a,x,_),Value::Record(b,y,_)) if a == b || *a == 2249 || *b == 2249 => {
             for ((_,l),(_,r)) in x.iter().zip(y) {
                 let ord = compare(l,r)?.unwrap_or_else(|| l.is_null().cmp(&r.is_null()));
                 if ord != Ordering::Equal { return Ok(Some(ord)); }
@@ -260,15 +276,29 @@ pub fn compare(a: &Value, b: &Value) -> Result<Option<Ordering>, SqlError> {
             }
             x.len().cmp(&y.len())
         }
-        (Value::Range(t,x),Value::Range(_,y)) => x.key(t.multi()).cmp(&y.key(t.multi())),
+        (Value::Range(t,x),Value::Range(_,y)) => match (x.as_ref(),y.as_ref()) {
+            (crate::spans::Span::User(_,_,a),crate::spans::Span::User(_,_,b)) => a.cmp(b),
+            _ => x.key(t.multi()).cmp(&y.key(t.multi())),
+        },
         (Value::Uuid(x),Value::Uuid(y)) => x.compare(y),
         (Value::Bytea(x),Value::Bytea(y)) => builtins::bytea::compare(x,y),
         (Value::Inet(x) | Value::Cidr(x),Value::Inet(y) | Value::Cidr(y)) => x.cmp(y),
         (Value::Macaddr(x),Value::Macaddr(y)) => x.cmp(y),
         (Value::Macaddr8(x),Value::Macaddr8(y)) => x.cmp(y),
+        (Value::Hstore(x),Value::Hstore(y)) => if x == y { Ordering::Equal } else { x.sort_key().cmp(&y.sort_key()) },
+        (Value::Bit(x) | Value::Varbit(x),Value::Bit(y) | Value::Varbit(y)) => x.compare(y),
+        (Value::Money(x),Value::Money(y)) => x.cmp(y),
+        (Value::Xid(x),Value::Xid(y)) => x.cmp(y),
+        // `xid = integer` compares the integer's 32 bits, as PostgreSQL does.
+        (Value::Xid(x),Value::Int4(y)) => x.cmp(&(*y as u32)),
+        (Value::Int4(x),Value::Xid(y)) => (*x as u32).cmp(y),
+        (Value::Tid(a,b),Value::Tid(c,d)) => (a,b).cmp(&(c,d)),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Bpchar(x), Value::Bpchar(y)) => x.trim_end_matches(' ').cmp(y.trim_end_matches(' ')),
         (Value::Text(x), Value::Text(y)) => x.as_bytes().cmp(y.as_bytes()),
+        // The same folding as SQL's lower().
+        (Value::Citext(x), Value::Citext(y)) =>
+            x.bytes().map(|b| b.to_ascii_lowercase()).cmp(y.bytes().map(|b| b.to_ascii_lowercase())),
         (Value::Float8(_) | Value::Float4(_), _) | (_, Value::Float8(_) | Value::Float4(_)) => match (as_f64(a), as_f64(b)) {
             (Some(x), Some(y)) => compare_floats(x, y),
             _ => return Err(mismatch("=", a, b)),
@@ -320,10 +350,21 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
         }
     }
     if from == to || (from.is_text() && to.is_text()) {
-        return Ok(value.clone());
+        return Ok(match value {
+            Value::Citext(s) if to != Type::Citext => Value::Text(s.clone()),
+            Value::Text(s) if to == Type::Citext => Value::Citext(s.clone()),
+            other => other.clone(),
+        });
     }
-    if let Value::Text(s) = value {
+    if let Value::Text(s) | Value::Citext(s) = value {
         return crate::parse_in(to, s, clock);
+    }
+    if to == Type::Citext {
+        return Ok(Value::Citext(match value {
+            Value::Bool(b) => String::from(if *b { "true" } else { "false" }),
+            Value::Inet(x) | Value::Cidr(x) => x.text(),
+            other => crate::format_in(other, clock.zone).unwrap_or_default(),
+        }));
     }
     if to.is_text() {
         return Ok(Value::Text(match value {
@@ -337,6 +378,11 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
             let target = Type::scalar(oid).ok_or_else(|| cannot_cast(from,to))?;
             crate::arrays::map(a,target,|v| cast_in(v,*t,target,clock))
         }
+        (Value::Money(c),Type::Numeric) => crate::money::to_numeric(*c).map(Value::Number),
+        (Value::Number(n),Type::Money) => crate::money::from_numeric(n).map(Value::Money),
+        (Value::Int4(n),Type::Money) => crate::money::from_integer(i64::from(*n)).map(Value::Money),
+        (Value::Int8(n),Type::Money) => crate::money::from_integer(*n).map(Value::Money),
+        (Value::Geo(g),_) if to.geo().is_some() => crate::geometry::cast(g,to.geo().ok_or_else(|| cannot_cast(from,to))?),
         (Value::Cidr(x),Type::Inet) => Ok(Value::Inet(*x)),
         (Value::Inet(x),Type::Cidr) => Ok(Value::Cidr(x.cidr())),
         (Value::Macaddr8(x),Type::Macaddr) => match x.send().as_slice() {
@@ -344,7 +390,20 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
             _ => Err(SqlError::new("22003","macaddr8 data out of range to convert to macaddr".to_string())),
         },
         (Value::Macaddr(x),Type::Macaddr8) => Ok(Value::Macaddr8(x.expand())),
+        (Value::Hstore(h),Type::Json) => json::Json::parse(&h.json(false)).map(Value::Json),
+        (Value::Hstore(h),Type::Jsonb) => json::Jsonb::parse(&h.json(false)).map(Value::Jsonb),
+        (Value::Array(Type::Text,a),Type::Hstore) => crate::hstore_from_array(a).map(Value::Hstore),
+        (Value::Bit(x),Type::Varbit) => Ok(Value::Varbit(x.clone())),
+        (Value::Varbit(x),Type::Bit) => Ok(Value::Bit(x.clone())),
+        (Value::Bit(x),Type::Int4) => x.to_i32().map(Value::Int4),
+        (Value::Bit(x),Type::Int8) => x.to_i64().map(Value::Int8),
+        (Value::Int4(n),Type::Bit) => crate::Bits::from_int(i64::from(*n),32).map(Value::Bit),
+        (Value::Int8(n),Type::Bit) => crate::Bits::from_int(*n,64).map(Value::Bit),
         (Value::Range(t,v),_) if t.family().map(|f| f.1) == Some(to) => Ok(Value::Range(to,v.clone())),
+        (Value::Range(_,v),_) if matches!(v.as_ref(),crate::spans::Span::User(f,false,_) if f.1 == to) => match v.as_ref() {
+            crate::spans::Span::User(f,_,m) => Ok(Value::Range(to,Box::new(crate::spans::Span::User(*f,true,m.clone())))),
+            _ => Err(cannot_cast(from,to)),
+        },
         (_,Type::Int2) if from.is_numeric() => {
             let bad = || SqlError::new("22003","smallint out of range".to_string());
             let i = match value {
@@ -380,6 +439,13 @@ pub fn cast_in(value: &Value, from: Type, to: Type, clock: crate::Clock) -> Resu
             .map(|v| Value::Timetz(v,t.timetz_zone(clock))).unwrap_or(Value::Null)),
         (Value::Temporal(t), _) => Ok(t.cast(to.temporal().ok_or_else(|| cannot_cast(from, to))?, clock.zone)?
             .map(Value::Temporal).unwrap_or(Value::Null)),
+        // An OID names a configuration or dictionary whether or not one has it.
+        (Value::Int2(_) | Value::Int4(_) | Value::Int8(_), Type::Regconfig | Type::Regdictionary) => {
+            let oid = as_i64(value).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| cannot_cast(from, to))?;
+            Ok(crate::search::reg_value(to, oid))
+        }
+        (Value::Enum(_, oid, _), Type::Int4) => Ok(Value::Int4(*oid as i32)),
+        (Value::Enum(_, oid, _), Type::Int8) => Ok(Value::Int8(i64::from(*oid))),
         (Value::Json(j), Type::Jsonb) => json::Jsonb::parse(j.as_str()).map(Value::Jsonb),
         (Value::Jsonb(j), Type::Json) => json::Json::parse(&j.to_string()).map(Value::Json),
         (Value::Jsonb(j), _) => match j.kind() {

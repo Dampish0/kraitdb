@@ -1,0 +1,239 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 1)
+CREATE SCHEMA index_reuse; SET search_path = index_reuse;
+--
+tag: CREATE SCHEMA
+tag: SET
+
+=== #2 (line 3)
+CREATE TABLE q(id text PRIMARY KEY, n int);
+--
+tag: CREATE TABLE
+
+=== #3 (line 4)
+INSERT INTO q SELECT lpad(n::text, 9, '0') || repeat('k', 600), n FROM generate_series(1, 1000) n;
+--
+tag: INSERT 0 1000
+
+=== #4 (line 5)
+CREATE TABLE sizes AS SELECT 0 AS turn, pg_relation_size('q_pkey') AS bytes;
+--
+tag: SELECT 1
+
+=== #5 (line 6)
+DELETE FROM q WHERE n <= 1000;
+--
+tag: DELETE 1000
+
+=== #6 (line 7)
+VACUUM q;
+--
+tag: VACUUM
+
+=== #7 (line 8)
+INSERT INTO q SELECT lpad(n::text, 9, '0') || repeat('k', 600), n FROM generate_series(1001, 2000) n;
+--
+tag: INSERT 0 1000
+
+=== #8 (line 9)
+INSERT INTO sizes SELECT 1, pg_relation_size('q_pkey');
+--
+tag: INSERT 0 1
+
+=== #9 (line 10)
+DELETE FROM q WHERE n <= 1950;
+--
+tag: DELETE 950
+
+=== #10 (line 11)
+VACUUM q;
+--
+tag: VACUUM
+
+=== #11 (line 12)
+INSERT INTO q SELECT lpad(n::text, 9, '0') || repeat('k', 600), n FROM generate_series(2001, 3000) n;
+--
+tag: INSERT 0 1000
+
+=== #12 (line 13)
+INSERT INTO sizes SELECT 2, pg_relation_size('q_pkey');
+--
+tag: INSERT 0 1
+
+=== #13 (line 14)
+DELETE FROM q WHERE n <= 2950;
+--
+tag: DELETE 1000
+
+=== #14 (line 15)
+VACUUM q;
+--
+tag: VACUUM
+
+=== #15 (line 16)
+INSERT INTO q SELECT lpad(n::text, 9, '0') || repeat('k', 600), n FROM generate_series(3001, 4000) n;
+--
+tag: INSERT 0 1000
+
+=== #16 (line 17)
+INSERT INTO sizes SELECT 3, pg_relation_size('q_pkey');
+--
+tag: INSERT 0 1
+
+=== #17 (line 18)
+DELETE FROM q WHERE n <= 3950;
+--
+tag: DELETE 1000
+
+=== #18 (line 19)
+VACUUM q;
+--
+tag: VACUUM
+
+=== #19 (line 20)
+INSERT INTO q SELECT lpad(n::text, 9, '0') || repeat('k', 600), n FROM generate_series(4001, 5000) n;
+--
+tag: INSERT 0 1000
+
+=== #20 (line 21)
+INSERT INTO sizes SELECT 4, pg_relation_size('q_pkey');
+--
+tag: INSERT 0 1
+
+=== #21 (line 22)
+DELETE FROM q WHERE n <= 4950;
+--
+tag: DELETE 1000
+
+=== #22 (line 23)
+VACUUM q;
+--
+tag: VACUUM
+
+=== #23 (line 24)
+INSERT INTO q SELECT lpad(n::text, 9, '0') || repeat('k', 600), n FROM generate_series(5001, 6000) n;
+--
+tag: INSERT 0 1000
+
+=== #24 (line 25)
+INSERT INTO sizes SELECT 5, pg_relation_size('q_pkey');
+--
+tag: INSERT 0 1
+
+=== #25 (line 26)
+DELETE FROM q WHERE n <= 5950;
+--
+tag: DELETE 1000
+
+=== #26 (line 27)
+VACUUM q;
+--
+tag: VACUUM
+
+=== #27 (line 28)
+INSERT INTO q SELECT lpad(n::text, 9, '0') || repeat('k', 600), n FROM generate_series(6001, 7000) n;
+--
+tag: INSERT 0 1000
+
+=== #28 (line 29)
+INSERT INTO sizes SELECT 6, pg_relation_size('q_pkey');
+--
+tag: INSERT 0 1
+
+=== #29 (line 30)
+DELETE FROM q WHERE n <= 6950;
+--
+tag: DELETE 1000
+
+=== #30 (line 31)
+VACUUM q;
+--
+tag: VACUUM
+
+=== #31 (line 32)
+INSERT INTO q SELECT lpad(n::text, 9, '0') || repeat('k', 600), n FROM generate_series(7001, 8000) n;
+--
+tag: INSERT 0 1000
+
+=== #32 (line 33)
+INSERT INTO sizes SELECT 7, pg_relation_size('q_pkey');
+--
+tag: INSERT 0 1
+
+=== #33 (line 34)
+DELETE FROM q WHERE n <= 7950;
+--
+tag: DELETE 1000
+
+=== #34 (line 35)
+VACUUM q;
+--
+tag: VACUUM
+
+=== #35 (line 36)
+SELECT max(bytes) < 3 * min(bytes) AS bounded, count(*) FROM sizes;
+--
+columns: bounded (bool 16) | count (int8 20)
+row: t | 8
+tag: SELECT 1
+
+=== #36 (line 37)
+SET enable_seqscan = off;
+--
+tag: SET
+
+=== #37 (line 38)
+SELECT count(*), min(left(id, 9)), max(left(id, 9)) FROM q WHERE id >= '';
+--
+columns: count (int8 20) | min (text 25) | max (text 25)
+row: 50 | 000007951 | 000008000
+tag: SELECT 1
+
+=== #38 (line 39)
+SELECT n FROM q WHERE id >= '000007' ORDER BY id LIMIT 3;
+--
+columns: n (int4 23)
+row: 7951
+row: 7952
+row: 7953
+tag: SELECT 3
+
+=== #39 (line 40)
+SELECT n FROM q WHERE id >= '000007' ORDER BY id DESC LIMIT 3;
+--
+columns: n (int4 23)
+row: 8000
+row: 7999
+row: 7998
+tag: SELECT 3
+
+=== #40 (line 42)
+INSERT INTO q VALUES ('000000005', 5), ('000004321', 4321);
+--
+tag: INSERT 0 2
+
+=== #41 (line 43)
+SELECT n FROM q WHERE id < '000005' ORDER BY id;
+--
+columns: n (int4 23)
+row: 5
+row: 4321
+tag: SELECT 2
+
+=== #42 (line 44)
+INSERT INTO q VALUES ('000004321', 1);
+--
+ERROR 23505 duplicate key value violates unique constraint "q_pkey" [DETAIL: Key (id)=(000004321) already exists.]
+
+=== #43 (line 45)
+VACUUM (INDEX_CLEANUP off) q;
+--
+tag: VACUUM
+
+=== #44 (line 46)
+DROP SCHEMA index_reuse CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA

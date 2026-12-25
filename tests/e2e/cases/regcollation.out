@@ -1,0 +1,174 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+DROP SCHEMA IF EXISTS w20_rc CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+CREATE SCHEMA w20_rc;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+SET search_path = w20_rc;
+--
+tag: SET
+
+=== #4 (line 6)
+SELECT '"C"'::regcollation, 'pg_catalog."C"'::regcollation, 'pg_catalog.default'::regcollation, '"POSIX"'::regcollation, 'default'::regcollation, '950'::regcollation, 'ucs_basic'::regcollation;
+--
+columns: regcollation (? 4191) | regcollation (? 4191) | regcollation (? 4191) | regcollation (? 4191) | regcollation (? 4191) | regcollation (? 4191) | regcollation (? 4191)
+row: "\"C\"" | "\"C\"" | "\"default\"" | "\"POSIX\"" | "\"default\"" | "\"C\"" | ucs_basic
+tag: SELECT 1
+
+=== #5 (line 7)
+SELECT 950::regcollation, 0::regcollation, 123456::regcollation, '-'::regcollation, 100::oid::regcollation, 951::bigint::regcollation;
+--
+columns: regcollation (? 4191) | regcollation (? 4191) | regcollation (? 4191) | regcollation (? 4191) | regcollation (? 4191) | regcollation (? 4191)
+row: "\"C\"" | - | 123456 | - | "\"default\"" | "\"POSIX\""
+tag: SELECT 1
+
+=== #6 (line 8)
+SELECT ' "C" '::regcollation, 'PG_CATALOG."C"'::regcollation;
+--
+columns: regcollation (? 4191) | regcollation (? 4191)
+row: "\"C\"" | "\"C\""
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT '"C"'::regcollation::oid, '"C"'::regcollation::text, '"default"'::regcollation::int, '"C"'::regcollation::bigint, pg_typeof('"C"'::regcollation);
+--
+columns: oid (oid 26) | text (text 25) | int4 (int4 23) | int8 (int8 20) | pg_typeof (? 2206)
+row: 950 | "\"C\"" | 100 | 950 | regcollation
+tag: SELECT 1
+
+=== #8 (line 10)
+SELECT '"C"'::text::regcollation, pg_typeof(to_regcollation('"C"'));
+--
+columns: regcollation (? 4191) | pg_typeof (? 2206)
+row: "\"C\"" | regcollation
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT 'nope'::regcollation;
+--
+ERROR 42704 collation "nope" for encoding "UTF8" does not exist [position 8]
+
+=== #10 (line 12)
+SELECT 'C'::regcollation;
+--
+ERROR 42704 collation "c" for encoding "UTF8" does not exist [position 8]
+
+=== #11 (line 13)
+SELECT 'x.y'::regcollation;
+--
+ERROR 42704 collation "x.y" for encoding "UTF8" does not exist [position 8]
+
+=== #12 (line 14)
+SELECT 'public."C"'::regcollation;
+--
+ERROR 42704 collation "public.C" for encoding "UTF8" does not exist [position 8]
+
+=== #13 (line 15)
+SELECT '"C'::regcollation;
+--
+ERROR 42602 invalid name syntax [position 8]
+
+=== #14 (line 16)
+SELECT '99999999999'::regcollation;
+--
+ERROR 22003 value "99999999999" is out of range for type oid [position 8]
+
+=== #15 (line 17)
+SELECT to_regcollation('"C"'), to_regcollation('nope'), to_regcollation('123'), to_regcollation('x.y'), to_regcollation('-'), to_regcollation('public."C"'), to_regcollation('"C'), to_regcollation(NULL);
+--
+columns: to_regcollation (? 4191) | to_regcollation (? 4191) | to_regcollation (? 4191) | to_regcollation (? 4191) | to_regcollation (? 4191) | to_regcollation (? 4191) | to_regcollation (? 4191) | to_regcollation (? 4191)
+row: "\"C\"" | NULL | 123 | NULL | - | NULL | NULL | NULL
+tag: SELECT 1
+
+=== #16 (line 18)
+SELECT '{"\"C\"",950}'::regcollation[], ARRAY['"C"'::regcollation]::oid[];
+--
+columns: regcollation (? 4192) | array (? 1028)
+row: "{\"\\\"C\\\"\",\"\\\"C\\\"\"}" | {950}
+tag: SELECT 1
+
+=== #17 (line 19)
+CREATE TABLE rc(c regcollation PRIMARY KEY, a regcollation[]);
+--
+tag: CREATE TABLE
+
+=== #18 (line 20)
+INSERT INTO rc VALUES ('"C"', '{"\"POSIX\""}'), ('0', '{}'), (962, NULL);
+--
+tag: INSERT 0 3
+
+=== #19 (line 21)
+SELECT * FROM rc ORDER BY c;
+--
+columns: c (? 4191) | a (? 4192)
+row: - | {}
+row: "\"C\"" | "{\"\\\"POSIX\\\"\"}"
+row: ucs_basic | NULL
+tag: SELECT 3
+
+=== #20 (line 22)
+SELECT c FROM rc WHERE c = '"C"'::regcollation;
+--
+columns: c (? 4191)
+row: "\"C\""
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT coalesce(c, 0), array[c, 950] FROM rc ORDER BY 1;
+--
+columns: coalesce (? 4191) | array (? 4192)
+row: - | "{-,\"\\\"C\\\"\"}"
+row: "\"C\"" | "{\"\\\"C\\\"\",\"\\\"C\\\"\"}"
+row: ucs_basic | "{ucs_basic,\"\\\"C\\\"\"}"
+tag: SELECT 3
+
+=== #22 (line 24)
+SELECT format_type(atttypid, atttypmod), atttypid, attlen, attbyval, attalign FROM pg_attribute WHERE attrelid = 'rc'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: format_type (text 25) | atttypid (oid 26) | attlen (int2 21) | attbyval (bool 16) | attalign (char 18)
+row: regcollation | 4191 | 4 | t | i
+row: regcollation[] | 4192 | -1 | f | i
+tag: SELECT 2
+
+=== #23 (line 25)
+SELECT to_regtype('regcollation'), '4191'::regtype, 'regcollation[]'::regtype;
+--
+columns: to_regtype (? 2206) | regtype (? 2206) | regtype (? 2206)
+row: regcollation | regcollation | regcollation[]
+tag: SELECT 1
+
+=== #24 (line 26)
+CREATE VIEW rv AS SELECT '"C"'::regcollation AS x, c FROM rc;
+--
+tag: CREATE VIEW
+
+=== #25 (line 27)
+SELECT * FROM rv ORDER BY c;
+--
+columns: x (? 4191) | c (? 4191)
+row: "\"C\"" | -
+row: "\"C\"" | "\"C\""
+row: "\"C\"" | ucs_basic
+tag: SELECT 3
+
+=== #26 (line 28)
+SELECT pg_get_viewdef('rv');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT '\"C\"'::regcollation AS x,\n    c\n   FROM rc;"
+tag: SELECT 1
+
+=== #27 (line 29)
+DROP SCHEMA w20_rc CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP SCHEMA

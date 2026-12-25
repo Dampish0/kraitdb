@@ -1,0 +1,491 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+DROP SCHEMA IF EXISTS trt CASCADE;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+CREATE SCHEMA trt;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 4)
+SET search_path = trt;
+--
+tag: SET
+
+=== #4 (line 5)
+CREATE TABLE t (id int PRIMARY KEY, v text, n numeric(8,2));
+--
+tag: CREATE TABLE
+
+=== #5 (line 6)
+CREATE TABLE log (seq serial, line text);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+CREATE FUNCTION show() RETURNS trigger LANGUAGE plpgsql AS $$ DECLARE o text; n text; BEGIN IF TG_OP <> 'INSERT' THEN SELECT count(*) || ':' || coalesce(string_agg(x::text, ';' ORDER BY x.id), '') INTO o FROM old_rows x; END IF; IF TG_OP <> 'DELETE' THEN SELECT count(*) || ':' || coalesce(string_agg(x::text, ';' ORDER BY x.id), '') INTO n FROM new_rows x; END IF; INSERT INTO log (line) VALUES (concat_ws(' ', TG_NAME, TG_OP, TG_LEVEL, TG_TABLE_NAME, 'old=' || o, 'new=' || n)); RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #7 (line 8)
+CREATE TRIGGER ins AFTER INSERT ON t REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+tag: CREATE TRIGGER
+
+=== #8 (line 9)
+CREATE TRIGGER upd AFTER UPDATE ON t REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+tag: CREATE TRIGGER
+
+=== #9 (line 10)
+CREATE TRIGGER del AFTER DELETE ON t REFERENCING OLD TABLE old_rows FOR EACH STATEMENT EXECUTE PROCEDURE show();
+--
+tag: CREATE TRIGGER
+
+=== #10 (line 11)
+INSERT INTO t VALUES (1,'a',1),(2,'b',2.345);
+--
+tag: INSERT 0 2
+
+=== #11 (line 12)
+INSERT INTO t SELECT i, 'c', i FROM generate_series(3,4) i;
+--
+tag: INSERT 0 2
+
+=== #12 (line 13)
+UPDATE t SET v = upper(v) WHERE id < 3;
+--
+tag: UPDATE 2
+
+=== #13 (line 14)
+UPDATE t SET v = v WHERE false;
+--
+tag: UPDATE 0
+
+=== #14 (line 15)
+DELETE FROM t WHERE id = 4;
+--
+tag: DELETE 1
+
+=== #15 (line 16)
+DELETE FROM t WHERE false;
+--
+tag: DELETE 0
+
+=== #16 (line 17)
+SELECT line FROM log ORDER BY seq;
+--
+columns: line (text 25)
+row: ins INSERT STATEMENT t new=2:(1,a,1.00);(2,b,2.35)
+row: ins INSERT STATEMENT t new=2:(3,c,3.00);(4,c,4.00)
+row: upd UPDATE STATEMENT t old=2:(1,a,1.00);(2,b,2.35) new=2:(1,A,1.00);(2,B,2.35)
+row: upd UPDATE STATEMENT t old=0: new=0:
+row: del DELETE STATEMENT t old=1:(4,c,4.00)
+row: del DELETE STATEMENT t old=0:
+tag: SELECT 6
+
+=== #17 (line 18)
+TRUNCATE log;
+--
+tag: TRUNCATE TABLE
+
+=== #18 (line 19)
+INSERT INTO t VALUES (1,'x',9),(5,'e',5) ON CONFLICT (id) DO UPDATE SET v = excluded.v;
+--
+tag: INSERT 0 2
+
+=== #19 (line 20)
+INSERT INTO t VALUES (1,'x',9) ON CONFLICT DO NOTHING;
+--
+tag: INSERT 0 0
+
+=== #20 (line 21)
+UPDATE t SET n = t.n + s.d FROM (VALUES (1,10),(2,20)) s(id,d) WHERE t.id = s.id;
+--
+tag: UPDATE 2
+
+=== #21 (line 22)
+MERGE INTO t USING (VALUES (1,'m'),(2,'del'),(6,'ins')) s(id,v) ON t.id = s.id WHEN MATCHED AND s.v = 'del' THEN DELETE WHEN MATCHED THEN UPDATE SET v = s.v WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.v, 0);
+--
+tag: MERGE 3
+
+=== #22 (line 23)
+WITH d AS (DELETE FROM t WHERE id = 6 RETURNING *) INSERT INTO t SELECT id + 1, v, n FROM d;
+--
+tag: INSERT 0 1
+
+=== #23 (line 24)
+INSERT INTO t VALUES (8,'eight',8),(9,'nine',9);
+--
+tag: INSERT 0 2
+
+=== #24 (line 25)
+SELECT line FROM log ORDER BY seq;
+--
+columns: line (text 25)
+row: upd UPDATE STATEMENT t old=1:(1,A,1.00) new=1:(1,x,1.00)
+row: ins INSERT STATEMENT t new=1:(5,e,5.00)
+row: ins INSERT STATEMENT t new=0:
+row: upd UPDATE STATEMENT t old=2:(1,x,1.00);(2,B,2.35) new=2:(1,x,11.00);(2,B,22.35)
+row: del DELETE STATEMENT t old=1:(2,B,22.35)
+row: upd UPDATE STATEMENT t old=1:(1,x,11.00) new=1:(1,m,11.00)
+row: ins INSERT STATEMENT t new=1:(6,ins,0.00)
+row: del DELETE STATEMENT t old=1:(6,ins,0.00)
+row: ins INSERT STATEMENT t new=1:(7,ins,0.00)
+row: ins INSERT STATEMENT t new=2:(8,eight,8.00);(9,nine,9.00)
+tag: SELECT 10
+
+=== #25 (line 26)
+TRUNCATE log;
+--
+tag: TRUNCATE TABLE
+
+=== #26 (line 28)
+CREATE TABLE audit (id int, was text, now text);
+--
+tag: CREATE TABLE
+
+=== #27 (line 29)
+CREATE FUNCTION diff() RETURNS trigger LANGUAGE plpgsql AS $$ DECLARE c bigint; r record; BEGIN INSERT INTO audit SELECT o.id, o.v, n.v FROM old_rows o JOIN new_rows n USING (id); EXECUTE 'SELECT count(*) FROM new_rows WHERE id > $1' INTO c USING 0; RAISE NOTICE 'dynamic %', c; FOR r IN SELECT * FROM new_rows ORDER BY id LOOP RAISE NOTICE 'row % %', r.id, r.v; END LOOP; IF EXISTS (SELECT 1 FROM new_rows WHERE v = 'bad') THEN RAISE EXCEPTION 'bad value'; END IF; RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #28 (line 30)
+CREATE TRIGGER zdiff AFTER UPDATE ON t REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION diff();
+--
+tag: CREATE TRIGGER
+
+=== #29 (line 31)
+UPDATE t SET v = v || '!' WHERE id IN (1,5);
+--
+notice: NOTICE 00000 dynamic 2
+notice: NOTICE 00000 row 1 m!
+notice: NOTICE 00000 row 5 e!
+tag: UPDATE 2
+
+=== #30 (line 32)
+SELECT * FROM audit ORDER BY id;
+--
+columns: id (int4 23) | was (text 25) | now (text 25)
+row: 1 | m | m!
+row: 5 | e | e!
+tag: SELECT 2
+
+=== #31 (line 33)
+UPDATE t SET v = 'bad' WHERE id = 1;
+--
+notice: NOTICE 00000 dynamic 1
+notice: NOTICE 00000 row 1 bad
+ERROR P0001 bad value
+
+=== #32 (line 34)
+SELECT v FROM t WHERE id = 1;
+--
+columns: v (text 25)
+row: m!
+tag: SELECT 1
+
+=== #33 (line 35)
+DROP TRIGGER zdiff ON t;
+--
+tag: DROP TRIGGER
+
+=== #34 (line 36)
+CREATE FUNCTION each_row() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '% sees %', NEW.id, (SELECT sum(id) FROM new_rows); RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #35 (line 37)
+CREATE TRIGGER r AFTER INSERT ON t REFERENCING NEW TABLE AS new_rows FOR EACH ROW EXECUTE FUNCTION each_row();
+--
+tag: CREATE TRIGGER
+
+=== #36 (line 38)
+INSERT INTO t VALUES (20,'r',0),(21,'r',0);
+--
+notice: NOTICE 00000 20 sees 41
+notice: NOTICE 00000 21 sees 41
+tag: INSERT 0 2
+
+=== #37 (line 39)
+DROP TRIGGER r ON t;
+--
+tag: DROP TRIGGER
+
+=== #38 (line 41)
+CREATE TABLE child (id int, p int REFERENCES t ON DELETE CASCADE ON UPDATE CASCADE);
+--
+tag: CREATE TABLE
+
+=== #39 (line 42)
+INSERT INTO child VALUES (100,1),(101,1),(102,5);
+--
+tag: INSERT 0 3
+
+=== #40 (line 43)
+CREATE TRIGGER cupd AFTER UPDATE ON child REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+tag: CREATE TRIGGER
+
+=== #41 (line 44)
+CREATE TRIGGER cdel AFTER DELETE ON child REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+tag: CREATE TRIGGER
+
+=== #42 (line 45)
+TRUNCATE log;
+--
+tag: TRUNCATE TABLE
+
+=== #43 (line 46)
+UPDATE t SET id = 11 WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #44 (line 47)
+DELETE FROM t WHERE id = 11;
+--
+tag: DELETE 1
+
+=== #45 (line 48)
+SELECT line FROM log WHERE line LIKE 'c%' ORDER BY seq;
+--
+columns: line (text 25)
+row: cupd UPDATE STATEMENT child old=2:(100,1);(101,1) new=2:(100,11);(101,11)
+row: cdel DELETE STATEMENT child old=2:(100,11);(101,11)
+tag: SELECT 2
+
+=== #46 (line 50)
+CREATE TABLE p (id int, v text) PARTITION BY RANGE (id);
+--
+tag: CREATE TABLE
+
+=== #47 (line 51)
+CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (10);
+--
+tag: CREATE TABLE
+
+=== #48 (line 52)
+CREATE TABLE p2 PARTITION OF p FOR VALUES FROM (10) TO (20);
+--
+tag: CREATE TABLE
+
+=== #49 (line 53)
+CREATE TRIGGER pins AFTER INSERT ON p REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+tag: CREATE TRIGGER
+
+=== #50 (line 54)
+CREATE TRIGGER pupd AFTER UPDATE ON p REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+tag: CREATE TRIGGER
+
+=== #51 (line 55)
+CREATE TRIGGER pdel AFTER DELETE ON p REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+tag: CREATE TRIGGER
+
+=== #52 (line 56)
+CREATE TRIGGER leaf AFTER INSERT ON p2 REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+tag: CREATE TRIGGER
+
+=== #53 (line 57)
+TRUNCATE log;
+--
+tag: TRUNCATE TABLE
+
+=== #54 (line 58)
+INSERT INTO p VALUES (1,'a'),(11,'b');
+--
+tag: INSERT 0 2
+
+=== #55 (line 59)
+INSERT INTO p2 VALUES (12,'direct');
+--
+tag: INSERT 0 1
+
+=== #56 (line 60)
+UPDATE p SET id = id + 10 WHERE id = 1;
+--
+tag: UPDATE 1
+
+=== #57 (line 61)
+DELETE FROM p;
+--
+tag: DELETE 3
+
+=== #58 (line 62)
+SELECT line FROM log ORDER BY seq;
+--
+columns: line (text 25)
+row: pins INSERT STATEMENT p new=2:(1,a);(11,b)
+row: leaf INSERT STATEMENT p2 new=1:(12,direct)
+row: pupd UPDATE STATEMENT p old=1:(1,a) new=1:(11,a)
+row: pdel DELETE STATEMENT p old=3:(11,b);(11,a);(12,direct)
+tag: SELECT 4
+
+=== #59 (line 64)
+CREATE VIEW tv AS SELECT * FROM t;
+--
+tag: CREATE VIEW
+
+=== #60 (line 65)
+TRUNCATE log;
+--
+tag: TRUNCATE TABLE
+
+=== #61 (line 66)
+INSERT INTO tv VALUES (30,'view',1);
+--
+tag: INSERT 0 1
+
+=== #62 (line 67)
+SELECT line FROM log ORDER BY seq;
+--
+columns: line (text 25)
+row: ins INSERT STATEMENT t new=1:(30,view,1.00)
+tag: SELECT 1
+
+=== #63 (line 68)
+CREATE TABLE new_rows (id int);
+--
+tag: CREATE TABLE
+
+=== #64 (line 69)
+CREATE FUNCTION bad_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM new_rows; RETURN NULL; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #65 (line 70)
+CREATE TRIGGER bw AFTER INSERT ON new_rows REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION bad_write();
+--
+tag: CREATE TRIGGER
+
+=== #66 (line 71)
+INSERT INTO new_rows VALUES (1);
+--
+ERROR 0A000 relation "new_rows" cannot be the target of a modifying statement
+
+=== #67 (line 72)
+CREATE FUNCTION outer_only() RETURNS bigint LANGUAGE sql AS 'SELECT count(*) FROM trt.new_rows';
+--
+tag: CREATE FUNCTION
+
+=== #68 (line 73)
+CREATE TRIGGER e1 BEFORE INSERT ON t REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+ERROR 42P17 transition table name can only be specified for an AFTER trigger
+
+=== #69 (line 74)
+CREATE TRIGGER e2 AFTER INSERT OR UPDATE ON t REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+ERROR 0A000 transition tables cannot be specified for triggers with more than one event
+
+=== #70 (line 75)
+CREATE TRIGGER e3 AFTER UPDATE OF v ON t REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+ERROR 0A000 transition tables cannot be specified for triggers with column lists
+
+=== #71 (line 76)
+CREATE TRIGGER e4 AFTER TRUNCATE ON t REFERENCING OLD TABLE AS o FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+ERROR 0A000 TRUNCATE triggers with transition tables are not supported
+
+=== #72 (line 77)
+CREATE TRIGGER e5 AFTER INSERT ON t REFERENCING OLD TABLE AS o FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+ERROR 42P17 OLD TABLE can only be specified for a DELETE or UPDATE trigger
+
+=== #73 (line 78)
+CREATE TRIGGER e6 AFTER DELETE ON t REFERENCING NEW TABLE AS o FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+ERROR 42P17 NEW TABLE can only be specified for an INSERT or UPDATE trigger
+
+=== #74 (line 79)
+CREATE TRIGGER e7 AFTER UPDATE ON t REFERENCING NEW TABLE AS o NEW TABLE AS p FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+ERROR 42P17 NEW TABLE cannot be specified multiple times
+
+=== #75 (line 80)
+CREATE TRIGGER e8 AFTER UPDATE ON t REFERENCING NEW TABLE AS o OLD TABLE AS o FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+ERROR 42P17 OLD TABLE name and NEW TABLE name cannot be the same
+
+=== #76 (line 81)
+CREATE TRIGGER e9 AFTER UPDATE ON t REFERENCING NEW ROW AS o FOR EACH ROW EXECUTE FUNCTION show();
+--
+ERROR 0A000 ROW variable naming in the REFERENCING clause is not supported
+
+=== #77 (line 82)
+CREATE TRIGGER e10 AFTER INSERT ON tv REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION show();
+--
+ERROR 42809 "tv" is a view
+
+=== #78 (line 83)
+CREATE TRIGGER e11 AFTER INSERT ON p REFERENCING NEW TABLE AS n FOR EACH ROW EXECUTE FUNCTION show();
+--
+ERROR 0A000 "p" is a partitioned table
+
+=== #79 (line 84)
+CREATE TRIGGER e12 AFTER INSERT ON p1 REFERENCING NEW TABLE AS n FOR EACH ROW EXECUTE FUNCTION show();
+--
+ERROR 0A000 ROW triggers with transition tables are not supported on partitions
+
+=== #80 (line 85)
+CREATE TRIGGER e13 INSTEAD OF INSERT ON tv REFERENCING NEW TABLE AS n FOR EACH ROW EXECUTE FUNCTION show();
+--
+ERROR 42809 "tv" is a view
+
+=== #81 (line 86)
+CREATE TABLE loose (id int, v text);
+--
+tag: CREATE TABLE
+
+=== #82 (line 87)
+CREATE TRIGGER lr AFTER INSERT ON loose REFERENCING NEW TABLE AS new_rows FOR EACH ROW EXECUTE FUNCTION show();
+--
+tag: CREATE TRIGGER
+
+=== #83 (line 88)
+ALTER TABLE p ATTACH PARTITION loose FOR VALUES FROM (20) TO (30);
+--
+ERROR 0A000 trigger "lr" prevents table "loose" from becoming a partition
+
+=== #84 (line 90)
+SELECT tgname, tgoldtable, tgnewtable FROM pg_trigger WHERE tgrelid = 'trt.t'::regclass AND NOT tgisinternal ORDER BY 1;
+--
+columns: tgname (name 19) | tgoldtable (name 19) | tgnewtable (name 19)
+row: del | old_rows | NULL
+row: ins | NULL | new_rows
+row: upd | old_rows | new_rows
+tag: SELECT 3
+
+=== #85 (line 91)
+SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = 'trt.t'::regclass AND NOT tgisinternal ORDER BY tgname;
+--
+columns: pg_get_triggerdef (text 25)
+row: CREATE TRIGGER del AFTER DELETE ON trt.t REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION show()
+row: CREATE TRIGGER ins AFTER INSERT ON trt.t REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION show()
+row: CREATE TRIGGER upd AFTER UPDATE ON trt.t REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION show()
+tag: SELECT 3
+
+=== #86 (line 92)
+SELECT trigger_name, action_reference_old_table, action_reference_new_table FROM information_schema.triggers WHERE trigger_schema = 'trt' AND event_object_table = 't' ORDER BY 1;
+--
+columns: trigger_name (name 19) | action_reference_old_table (name 19) | action_reference_new_table (name 19)
+row: del | old_rows | NULL
+row: ins | NULL | new_rows
+row: upd | old_rows | new_rows
+tag: SELECT 3
+
+=== #87 (line 94)
+DROP SCHEMA trt CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 13 other objects
+tag: DROP SCHEMA

@@ -1,0 +1,22 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+drop table a.b.c.d;
+--
+ERROR 42601 improper relation name (too many dotted names): a.b.c.d
+
+=== #2 (line 3)
+drop view if exists a.b.c.d;
+--
+ERROR 42601 improper relation name (too many dotted names): a.b.c.d
+
+=== #3 (line 4)
+drop index a.b.c.d;
+--
+ERROR 42601 improper relation name (too many dotted names): a.b.c.d
+
+=== #4 (line 5)
+drop sequence a.b.c.d.e;
+--
+ERROR 42601 improper relation name (too many dotted names): a.b.c.d.e

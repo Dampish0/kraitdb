@@ -1,0 +1,43 @@
+-- setup
+DROP SCHEMA IF EXISTS w18_fx CASCADE;
+CREATE SCHEMA w18_fx;
+SET search_path = w18_fx, public;
+CREATE TABLE t(a int, b text, c int DEFAULT 5);
+CREATE TABLE log(a int, b text, c int, at int DEFAULT 1);
+CREATE FUNCTION tr() RETURNS trigger LANGUAGE plpgsql AS $$ DECLARE r record; BEGIN INSERT INTO log VALUES (NEW.*); INSERT INTO log(a,b,c) VALUES (NEW.*); SELECT NEW.* INTO r; RAISE NOTICE '%', r; RAISE NOTICE '% %', ROW(NEW.*), (SELECT count(*) FROM (VALUES (NEW.*)) v); RETURN NEW; END $$;
+CREATE TRIGGER tg AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION tr();
+INSERT INTO t VALUES (1,'x');
+SELECT * FROM log;
+CREATE FUNCTION f3(int, text, int) RETURNS text LANGUAGE sql AS 'select concat($1,$2,$3)';
+CREATE FUNCTION tr2() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '%', f3(NEW.*); RETURN NEW; END $$;
+CREATE TRIGGER tg2 BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION tr2();
+UPDATE t SET c = 1;
+CREATE FUNCTION o(x int, OUT a int, OUT b text) LANGUAGE sql AS 'select x, ''q''';
+SELECT (o(1)).*;
+SELECT o(2), (o(3)).b;
+SELECT (t).*, t.* FROM t;
+SELECT row_to_json(x)::text FROM (SELECT o(5)) x;
+CREATE FUNCTION uses_o() RETURNS text LANGUAGE plpgsql AS $$ DECLARE r record; v text; BEGIN r := o(6); v := r.b || r.a; RETURN v || (o(7)).a; END $$;
+SELECT uses_o();
+VALUES (1, 'a'), (2, 'b');
+SET check_function_bodies = off;
+CREATE FUNCTION bad() RETURNS int LANGUAGE sql AS 'selec 1';
+CREATE FUNCTION bad2() RETURNS int LANGUAGE plpgsql AS 'begin retur; end';
+-- expect: ERROR 42601
+SELECT bad();
+-- expect: ERROR 42601
+SELECT bad2();
+RESET check_function_bodies;
+CREATE FUNCTION bad3() RETURNS int LANGUAGE sql AS 'selec 1';
+CREATE TABLE cat(id int, name text);
+INSERT INTO cat VALUES (1,'root'),(2,'a'),(3,'b');
+CREATE FUNCTION page(p_limit int DEFAULT 2, p_offset int DEFAULT 0) RETURNS TABLE(id int, name text) LANGUAGE sql AS 'select id, name from w18_fx.cat order by id limit p_limit offset p_offset';
+SELECT * FROM page();
+SELECT * FROM page(p_offset => 2);
+CREATE FUNCTION page2(int, int) RETURNS SETOF int LANGUAGE sql AS 'select id from w18_fx.cat order by id limit $1 offset $2';
+SELECT * FROM page2(1, 1);
+CREATE FUNCTION check_age(age int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN IF age < 0 THEN RAISE EXCEPTION 'bad age %', age USING errcode = 'check_violation', detail = 'age was negative', hint = 'use a positive age', column = 'age'; END IF; RETURN age; END $$;
+SELECT check_age(-1);
+CREATE FUNCTION squares(n int) RETURNS TABLE(i int, sq int) LANGUAGE plpgsql AS $$ BEGIN FOR i IN 1..n LOOP sq := i*i; RETURN NEXT; END LOOP; END $$;
+SELECT * FROM squares(3);
+DROP SCHEMA w18_fx CASCADE;

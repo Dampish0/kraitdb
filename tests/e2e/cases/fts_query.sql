@@ -1,0 +1,41 @@
+-- tsquery functions, match and the other operators, and the functions on both types.
+-- setup
+DROP SCHEMA IF EXISTS w18_fts CASCADE;
+-- setup
+CREATE SCHEMA w18_fts;
+SET search_path = w18_fts;
+SELECT to_tsquery('english', '(the | a) <-> cat <-> of <-> (dog & the)');
+SELECT to_tsquery('english', 'foo-bar:A & ''two words'' & x:*');
+SELECT to_tsquery('english', 'fat & (the | !rats:AB) & !a'), to_tsquery('simple', 'The <-> Rats'), to_tsquery('Cats & !dogs');
+SELECT to_tsquery('english', 'the');
+SELECT to_tsquery('');
+SELECT to_tsquery('a b');
+SELECT plainto_tsquery('english', 'The Fat & Rats'), phraseto_tsquery('english', 'The Fat and the Rats'), plainto_tsquery(''), phraseto_tsquery('simple', 'a-b c');
+SELECT websearch_to_tsquery('english', '"fat rat" or cat -dog the -"big cheese"');
+SELECT websearch_to_tsquery('english', 'a & b | c <-> d :* (e) OR or "or" - - x');
+SELECT websearch_to_tsquery('simple', 'cat or'), websearch_to_tsquery('simple', 'or cat'), websearch_to_tsquery('simple', 'cat or or dog'), websearch_to_tsquery('simple', 'cat "or" dog'), websearch_to_tsquery('simple', 'cat OR, dog');
+SELECT websearch_to_tsquery('simple', '"a b" c -d "e'), websearch_to_tsquery('simple', 'x-"y z"'), websearch_to_tsquery('simple', '(a) | b! <c>'), websearch_to_tsquery('simple', '"a -b or c" d'), websearch_to_tsquery('simple', '- or -'), websearch_to_tsquery('simple', $$it's "x""y"$$);
+SELECT 'a:1 b:2'::tsvector @@ 'a<->b', 'a b'::tsvector @@ to_tsquery('a'), to_tsquery('cat') @@ to_tsvector('cat'), 'a'::tsvector @@ 'a', 'a'::tsquery @@ 'a'::tsvector;
+SELECT 'a fat cats' @@ to_tsquery('english', 'cat'), 'a fat cats' @@ 'cats', 'a b c' @@ 'a & b'::tsquery, NULL::tsvector @@ 'a';
+SELECT strip('a:1 b:2') @@ 'a<->b', strip('a:1 b:2') @@ '!(a<->b)', strip('a:1 b:2') @@ '(a<->b)|c', 'a b'::tsvector @@ 'a:A', 'a b'::tsvector @@ 'a:A <-> b', 'a b'::tsvector @@ '!a:A', ''::tsvector @@ '!a';
+SELECT v, q, v::tsvector @@ q::tsquery FROM (VALUES ('a:1 b:2 c:3', 'a <-> b <-> c'), ('a:1 b:3', 'a <2> b'), ('a:1 b:3', 'a <-> !b'), ('a:1 b:2', '!b <-> b'), ('a:1A b:2', 'a:A <-> b:D'), ('abc:1 abd:2', 'ab:* <-> abd'), ('a:1 b:2 a:3', '(a <-> b) <-> a'), ('a:1 b:2 c:5', 'a <-> (b | c)'), ('a:2 b:1', 'a <0> b'), ('a:1 b:1', 'a <0> b'), ('x:1 y:4', '!a <-> y'), ('x:1 y:4', 'x <3> (y & !z)'), ('a:1,5 b:6 c:7', '(a | z) <-> b <-> c')) t(v, q);
+SELECT 'a'::tsvector || 'b', 'a:1 b:2'::tsvector || 'a:1 c:2', 'a & b'::tsquery || 'd', 'a|b'::tsquery && 'c', !!'a&b'::tsquery, 'a|b'::tsquery <-> 'c <-> d', tsquery_phrase('a', 'b', 3), tsquery_phrase('a', 'b');
+SELECT 'a'::tsquery && '', ''::tsquery || 'b', !!''::tsquery;
+SELECT 'a & b'::tsquery @> 'a', 'a'::tsquery <@ 'a|b', 'a'::tsquery @> 'b';
+SELECT setweight('a:1 b:2,3'::tsvector, 'A'), setweight('a:1 b:2,3'::tsvector, 'b', '{b}'), strip('a:1 b'), length('a b c'::tsvector), length('abcd');
+SELECT setweight('a:1', 'x');
+SELECT numnode('a & (b | !c)'), numnode(''), querytree('a & !b'), querytree('!a'), querytree('a | !b'), querytree(''), querytree('a <-> !b');
+SELECT ts_delete('a b c', 'a'), ts_delete('a b c', ARRAY['a','c']), ts_filter('a:1A b:2B c:3', '{a,b}'), array_to_tsvector(ARRAY['b','a','b']), tsvector_to_array('b a'::tsvector);
+SELECT array_to_tsvector(ARRAY['b', NULL]);
+SELECT ts_delete('a', ARRAY['a', NULL]);
+SELECT ts_filter('a', '{x}');
+SELECT ts_rewrite('a & b & c', 'a & c', 'x'), ts_rewrite('a & b', 'a', 'foo|bar'), ts_rewrite('c & a & b', 'a', ''), ts_rewrite('b <-> a', 'a', 'c & d');
+SELECT ts_rewrite('z & y & x & w & v & u | a & b', 'q', 'r'), ts_rewrite('(a | b) & (c <-> d) & !e & f', 'q', 'r');
+SELECT * FROM unnest('a:1A,3 b c:2'::tsvector);
+SELECT word, ndoc, nentry FROM ts_stat('select to_tsvector(''simple'', v) from (values (''a b a''), (''b c'')) t(v)') ORDER BY word;
+CREATE TABLE s (v tsvector);
+INSERT INTO s VALUES ('a:1A,2 b:3'), ('a:4B'), (NULL), ('');
+SELECT * FROM ts_stat('SELECT v FROM s') ORDER BY word;
+SELECT * FROM ts_stat('SELECT v FROM s', 'ab') ORDER BY word;
+SELECT * FROM ts_stat('SELECT 1');
+DROP SCHEMA w18_fts CASCADE;

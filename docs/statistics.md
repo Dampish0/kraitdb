@@ -59,14 +59,80 @@ reads every row (memory stays bounded by the 300 x target reservoir) instead of
 sampling blocks, because `store` has no block-sampling API; (2) a database-wide
 run is one transaction with the writer lock held throughout, not one
 transaction per table, so a cancel in the middle discards the tables already
-done; (3) `ANALYZE` does not skip tables with a lock conflict.
+done; (3) `ANALYZE` does not skip tables with a lock conflict. Point (2) holds
+only for `VACUUM` and for an `ANALYZE` that runs inside a transaction block.
+
+### ANALYZE beside writers
+
+An `ANALYZE` that is a transaction of its own reads each table from a
+snapshot, while others go on writing, and takes the writer's place only to
+store what it measured: one transaction per table, as in PostgreSQL. A cancel
+or an error in the middle keeps the tables already done. A table that was
+dropped or changed its columns meanwhile is left alone.
+
+It still reads and stores in one transaction, holding off writers, in a
+transaction block or a pipeline with earlier statements, on a standby, under
+`default_transaction_read_only` and for temporary tables. A change of
+definitions (`ALTER TABLE`, `DROP TABLE`) waits for the read to end. A
+database that has outgrown the [snapshot image](mvcc.md#budget-and-reclamation)
+has no snapshots to read from, so its tables are read in the writer's place.
+`VACUUM`, also `VACUUM ANALYZE`, holds off writers as before.
+
+### Automatic ANALYZE
+
+`--autovacuum on|off` (default on) starts one background worker. Every
+`autovacuum_naptime` (one minute) it goes through the databases that have been
+used since the start and analyzes each table whose
+`n_mod_since_analyze` is above
+
+    autovacuum_analyze_threshold + autovacuum_analyze_scale_factor * reltuples
+
+(50 and 0.1). The storage parameters `autovacuum_enabled`,
+`autovacuum_analyze_threshold` and `autovacuum_analyze_scale_factor` of a
+table come first. It counts in `autoanalyze_count` and `last_autoanalyze`.
+
+The worker runs as the bootstrap superuser with an empty `search_path`, and
+functions in expressions run [as the table's owner](roles.md#elevated-routines). It takes one
+table at a time, never on a standby. It waits 100 ms at most for a lock and
+skips the table until the next turn, and it gives up a table when a statement
+waits for a lock it holds. In a database without a snapshot image that means a
+busy one may not get a table analyzed until it is quieter. An error is written
+once to stderr.
+
+Differences from PostgreSQL:
+
+- There is no automatic `VACUUM`: `VACUUM` here holds off writers, so it is run
+  by hand. `autovacuum_count` and `last_autovacuum` stay 0 and NULL.
+- The counters are in memory, so changes made before a restart are not counted
+  after it.
+- The server-wide threshold, scale factor and naptime can't be changed, and
+  there is no `ALTER SYSTEM`.
+- System catalogs and partitioned tables are not analyzed. Partitions are.
 
 VACUUM sets `last_vacuum`, `vacuum_count`, `n_dead_tup` (to 0) and
 `n_ins_since_vacuum`, and with `ANALYZE` also the analyze fields. `VERBOSE`
 prints PostgreSQL's `INFO: vacuuming "rattledb.public.t"` and `INFO: analyzing
-"public.t"` lines; the detailed statistics lines are not produced. Physical
-reclaim (`FULL`, freezing, index cleanup) is accepted and does nothing: the
-store reclaims space by its own means.
+"public.t"` lines; the detailed statistics lines are not produced. Freezing and
+the index cleanup options are accepted and do nothing: the heap keeps no dead
+row versions.
+
+Space (details in [store](store.md#vacuum)):
+
+- `VACUUM` looks at every page of the table, so later inserts and updates use
+  all the free room. Files do not shrink: empty pages at the end of a heap are
+  not cut off, unlike PostgreSQL, because no WAL record says so.
+- `VACUUM FULL` writes the table and every index of it into new files, packed,
+  and removes the old files when it commits. Table and index OIDs stay; `ctid`
+  changes; `xmin` and what open snapshots see do not.
+- `VACUUM` also frees B-tree pages that became empty, and later keys use them
+  ([B+tree](btree.md)). Only `VACUUM FULL` and `REINDEX` make the files smaller.
+
+Differences from PostgreSQL: plain `VACUUM` waits for open writers and holds
+them off (PostgreSQL's `SHARE UPDATE EXCLUSIVE` does not); `VACUUM FULL` waits
+for every open transaction, like other changes of definitions, where
+PostgreSQL waits for those that have used the table. The tables of one `VACUUM
+FULL` command are one transaction, so a cancel leaves all of them as they
+were; `pg_relation_filenode` does not change.
 
 ## On-disk format
 
@@ -129,21 +195,17 @@ Deviations:
 - `pg_statio_*` views are all zeros; there is no shared buffer accounting.
 - System catalogs are not in `pg_stat_all_tables`/`pg_stat_sys_tables`.
 - Savepoint rollbacks do not adjust live/dead counts.
-- `autovacuum_count`, `autoanalyze_count` and their timestamps stay 0/NULL.
+- `autovacuum_count` and `last_autovacuum` stay 0/NULL: there is no automatic
+  `VACUUM`.
 - `pg_stat_reset()` also clears analyze/vacuum counts and times; PostgreSQL
   clears them too but keeps `pg_class` figures, as rattleDB does.
 - `pg_stat_database` belongs to the multi-database work and is not here.
 
 ## pg_stat_statements
 
-`CREATE EXTENSION [IF NOT EXISTS] name [SCHEMA public] [VERSION v]` installs
-`pg_stat_statements` (1.11, superuser) or `btree_gist` (1.7, trusted; see
-[indexes](indexes.md)); other extensions give `0A000 extension "x" is not
-available`. `DROP EXTENSION [IF EXISTS]` needs a superuser (extensions belong
-to the bootstrap superuser). The installed state is catalog tag 247 in the
-database's own catalog, so extensions are per database as in PostgreSQL,
-survive restarts and appear on standbys. `shared_preload_libraries` is
-accepted and ignored: collection starts when the extension exists.
+`pg_stat_statements` (1.11, superuser) is installed with `CREATE EXTENSION`
+(see [extensions](extensions.md)). `shared_preload_libraries` is accepted and
+ignored: collection starts when the extension exists.
 
 The view `pg_stat_statements` and `pg_stat_statements_info` have the
 PostgreSQL 17.11 (version 1.11) columns, and `pg_stat_statements_reset([userid,
@@ -178,17 +240,10 @@ Deviations:
 - Rows of other roles show `<insufficient privilege>` and a NULL `queryid`
   unless the reader is a superuser. `pg_read_all_stats` is not consulted.
 - Statements inside functions are not tracked (`track = all` equals `top`).
-- A non-`public` `SCHEMA` clause is refused with `0A000`.
 - `.track` and `.track_utility` can be set by superusers only (`42501
   permission denied to set parameter`); `.save` and `.max` cannot be set at
   runtime (`55P02`). Query text is cut at 16 KB and the table holds at most
   32 MB of text; past that the 5% least-called entries are evicted (`dealloc`).
-- `DROP EXTENSION a, b` drops each name (a missing name fails the whole
-  statement, or notices with `IF EXISTS`). `RESTRICT` (the default) refuses
-  with `2BP01` when a user view reads `pg_stat_statements`, or an index uses
-  a btree_gist class. `CASCADE` is
-  accepted, but cascading over such a view is refused with `0A000`: drop the
-  view first.
 
 ## Extension record, version 2 (design, not implemented)
 
@@ -202,3 +257,9 @@ reports dependents with `2BP01`/`CASCADE` through the existing dependency
 walk (`views.rs::dependents`). `load` decodes version 1 as an empty member
 list with `public` and the bootstrap superuser, so version-1 directories stay
 readable; version 2 is written only for extensions that have members.
+
+## pg_stat_io
+
+`pg_stat_io` has PostgreSQL 17's rows and columns. The storage layer keeps no
+I/O counters, so every count and time that PostgreSQL would have is 0, and
+`stats_reset` is NULL.

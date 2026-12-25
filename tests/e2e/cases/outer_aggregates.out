@@ -1,0 +1,249 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create temp table a(id int, g int);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+insert into a values (1,1),(2,1),(3,2);
+--
+tag: INSERT 0 3
+
+=== #3 (line 4)
+create temp table b(id int, v int);
+--
+tag: CREATE TABLE
+
+=== #4 (line 5)
+insert into b values (2,10),(3,20),(9,30);
+--
+tag: INSERT 0 3
+
+=== #5 (line 6)
+select g,(select sum(v) from b where b.id<=max(a.id)) from a group by g order by g;
+--
+columns: g (int4 23) | sum (int8 20)
+row: 1 | 10
+row: 2 | 30
+tag: SELECT 2
+
+=== #6 (line 7)
+select g,(select max(a.id)) from a group by g order by g;
+--
+columns: g (int4 23) | max (int4 23)
+row: 1 | 2
+row: 2 | 3
+tag: SELECT 2
+
+=== #7 (line 8)
+select (select count(*) from b where b.id = max(a.id)) from a;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #8 (line 9)
+select g from a group by g having exists (select 1 from b where b.id=max(a.id)) order by g;
+--
+columns: g (int4 23)
+row: 1
+row: 2
+tag: SELECT 2
+
+=== #9 (line 10)
+select g from a group by g order by (select v from b where b.id=max(a.id)) desc;
+--
+columns: g (int4 23)
+row: 2
+row: 1
+tag: SELECT 2
+
+=== #10 (line 11)
+select (select max(a.id)+max(b.id) from b) from a;
+--
+columns: ?column? (int4 23)
+row: 12
+tag: SELECT 1
+
+=== #11 (line 12)
+select (select max(a.id+b.id) from b) from a;
+--
+columns: max (int4 23)
+row: 10
+row: 11
+row: 12
+tag: SELECT 3
+
+=== #12 (line 13)
+select (select max(a.id) from b) from a;
+--
+ERROR 21000 more than one row returned by a subquery used as an expression
+
+=== #13 (line 14)
+select id from a where (select max(a.id) from b)=1;
+--
+ERROR 42803 aggregate functions are not allowed in WHERE [position 32]
+
+=== #14 (line 15)
+select id from a where id = (select max(b.id) from b where b.id = max(a.id));
+--
+ERROR 42803 aggregate functions are not allowed in WHERE [position 67]
+
+=== #15 (line 16)
+select (select (select max(a.id))) from a;
+--
+columns: max (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #16 (line 17)
+select (select (select max(a.id) from b limit 1) from b limit 1) from a;
+--
+columns: max (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #17 (line 18)
+select (select v from b where b.id=max(a.id)), id from a;
+--
+ERROR 42803 column "a.id" must appear in the GROUP BY clause or be used in an aggregate function [position 48]
+
+=== #18 (line 19)
+select (select v from b where b.id=max(a.id) filter (where a.g=1)) from a;
+--
+columns: v (int4 23)
+row: 10
+tag: SELECT 1
+
+=== #19 (line 20)
+select (select v from b order by abs(b.id-max(a.id)) limit 1) from a;
+--
+columns: v (int4 23)
+row: 20
+tag: SELECT 1
+
+=== #20 (line 21)
+select (select v from b join (select 9 as q) z on b.id=max(a.id)) from a;
+--
+columns: v (int4 23)
+row: 20
+tag: SELECT 1
+
+=== #21 (line 22)
+select (select sum(v) from b group by b.id having b.id=max(a.id)) from a;
+--
+columns: sum (int8 20)
+row: 20
+tag: SELECT 1
+
+=== #22 (line 23)
+select (select count(*) from b where b.id in (select max(a.id) from b)) from a;
+--
+columns: count (int8 20)
+row: 1
+tag: SELECT 1
+
+=== #23 (line 24)
+select (select max from (select max(a.id) as max) z) from a;
+--
+columns: max (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #24 (line 25)
+select (select max(a.id) union all select 5 order by 1 limit 1) from a;
+--
+columns: max (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #25 (line 26)
+select (with m as (select max(a.id) as x) select v from b, m where b.id=m.x) from a;
+--
+columns: v (int4 23)
+row: 20
+tag: SELECT 1
+
+=== #26 (line 27)
+select (with m as materialized (select max(a.id) as x) select (select v from b where b.id=m.x and b.id<=max(a.id)) from m) from a;
+--
+columns: v (int4 23)
+row: 20
+tag: SELECT 1
+
+=== #27 (line 28)
+select (select count(*) from generate_series(1,max(a.id)) s) from a;
+--
+columns: count (int8 20)
+row: 3
+tag: SELECT 1
+
+=== #28 (line 29)
+select (select x from b z, lateral (select z.v+max(a.id) as x where z.id=max(a.id)) y) from a;
+--
+columns: x (int4 23)
+row: 23
+tag: SELECT 1
+
+=== #29 (line 30)
+select (select x from b z, lateral (select max(z.v) as x) y limit 1) from a;
+--
+ERROR 42803 aggregate functions are not allowed in FROM clause of their own query level [position 44]
+
+=== #30 (line 31)
+select g,(select v from b where b.id=(select max(c.id) from b c where c.id<=max(a.id)+min(b.id))) from a group by g order by g;
+--
+ERROR 42803 aggregate functions are not allowed in WHERE [position 87]
+
+=== #31 (line 32)
+select (select v from b where v>0 limit max(a.id)-2) from a;
+--
+columns: v (int4 23)
+row: 10
+tag: SELECT 1
+
+=== #32 (line 33)
+select g from a group by g, (select v from b where b.id=max(a.id));
+--
+ERROR 42803 aggregate functions are not allowed in GROUP BY [position 57]
+
+=== #33 (line 34)
+select (select v from b where b.id=sum(b.v)) from a;
+--
+ERROR 42803 aggregate functions are not allowed in WHERE [position 36]
+
+=== #34 (line 35)
+select (select v from b where b.id=max(a.id) over ()) from a;
+--
+ERROR 42P20 window functions are not allowed in WHERE [position 36]
+
+=== #35 (line 36)
+select exists (select 1 from b where b.id = count(a.id)), array(select v from b where b.id<=max(a.id) order by v), 3 in (select b.id from b where b.id=max(a.id)) from a;
+--
+columns: exists (bool 16) | array (? 1007) | ?column? (bool 16)
+row: t | {10,20} | t
+tag: SELECT 1
+
+=== #36 (line 37)
+select g, max(id), (select sum(b.v) from b where b.id between min(a.id) and max(a.id)) s from a group by g having (select count(*) from b where b.id<=max(a.id))>0 order by (select max(b.v) from b where b.id<=max(a.id)) desc;
+--
+columns: g (int4 23) | max (int4 23) | s (int8 20)
+row: 2 | 3 | 20
+row: 1 | 2 | 10
+tag: SELECT 2
+
+=== #37 (line 38)
+select g, sum(max(id)) over (), (select count(*) from b where b.id<=max(a.id)) from a group by rollup(g) order by g;
+--
+columns: g (int4 23) | sum (int8 20) | count (int8 20)
+row: 1 | 8 | 1
+row: 2 | 8 | 2
+row: NULL | 8 | 2
+tag: SELECT 3
+
+=== #38 (line 39)
+drop table a, b;
+--
+tag: DROP TABLE

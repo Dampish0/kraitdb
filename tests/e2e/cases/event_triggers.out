@@ -1,0 +1,1579 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #2 (line 4)
+CREATE SCHEMA evs;
+--
+tag: CREATE SCHEMA
+transaction status: T
+
+=== #3 (line 5)
+SET LOCAL search_path = evs;
+--
+tag: SET
+transaction status: T
+
+=== #4 (line 6)
+CREATE TABLE evlog(n serial, line text);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #5 (line 8)
+-- multi
+CREATE FUNCTION evf() RETURNS event_trigger LANGUAGE plpgsql AS $$
+declare r record;
+begin
+  insert into evs.evlog(line) values (tg_event || ' ' || tg_tag);
+  if tg_event = 'ddl_command_end' then
+    for r in select * from pg_event_trigger_ddl_commands() loop
+      insert into evs.evlog(line) values (concat_ws(' | ', '  ', r.command_tag, r.object_type,
+        coalesce(r.schema_name, '-'), coalesce(r.object_identity, '-'), coalesce(r.objsubid::text, '-'), r.in_extension::text));
+    end loop;
+  elsif tg_event = 'sql_drop' then
+    for r in select * from pg_event_trigger_dropped_objects()
+        where schema_name is distinct from 'pg_toast' and object_identity not like '%RI_ConstraintTrigger%'
+        order by object_identity collate "C", object_type collate "C" loop
+      insert into evs.evlog(line) values (concat_ws(' | ', '  ', r.object_type, coalesce(r.schema_name, '-'),
+        coalesce(r.object_name, '-'), r.object_identity, r.original::text, r.is_temporary::text,
+        r.address_names::text, r.address_args::text));
+    end loop;
+  end if;
+end $$;
+-- end
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #6 (line 30)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #7 (line 31)
+CREATE EVENT TRIGGER x ON nope EXECUTE FUNCTION evf();
+--
+ERROR 42601 unrecognized event name "nope"
+transaction status: E
+
+=== #8 (line 32)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #9 (line 33)
+CREATE EVENT TRIGGER x ON ddl_command_start WHEN nope IN ('CREATE TABLE') EXECUTE FUNCTION evf();
+--
+ERROR 42601 unrecognized filter variable "nope"
+transaction status: E
+
+=== #10 (line 34)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #11 (line 35)
+CREATE EVENT TRIGGER x ON ddl_command_start WHEN tag IN ('nope') EXECUTE FUNCTION evf();
+--
+ERROR 42601 filter value "nope" not recognized for filter variable "tag"
+transaction status: E
+
+=== #12 (line 36)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #13 (line 37)
+CREATE EVENT TRIGGER x ON ddl_command_start WHEN tag IN ('drop role') EXECUTE FUNCTION evf();
+--
+ERROR 0A000 event triggers are not supported for drop role
+transaction status: E
+
+=== #14 (line 38)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #15 (line 39)
+CREATE EVENT TRIGGER x ON ddl_command_start WHEN tag IN ('TRUNCATE TABLE') EXECUTE FUNCTION evf();
+--
+ERROR 0A000 event triggers are not supported for TRUNCATE TABLE
+transaction status: E
+
+=== #16 (line 40)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #17 (line 41)
+CREATE EVENT TRIGGER x ON table_rewrite WHEN tag IN ('CREATE TABLE') EXECUTE FUNCTION evf();
+--
+ERROR 0A000 event triggers are not supported for CREATE TABLE
+transaction status: E
+
+=== #18 (line 42)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #19 (line 43)
+CREATE EVENT TRIGGER x ON ddl_command_start WHEN tag IN ('CREATE TABLE') AND tag IN ('DROP TABLE') EXECUTE FUNCTION evf();
+--
+ERROR 42601 filter variable "tag" specified more than once
+transaction status: E
+
+=== #20 (line 44)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #21 (line 45)
+CREATE EVENT TRIGGER x ON login WHEN tag IN ('LOGIN') EXECUTE FUNCTION evf();
+--
+ERROR 0A000 tag filtering is not supported for login event triggers
+transaction status: E
+
+=== #22 (line 46)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #23 (line 47)
+CREATE EVENT TRIGGER x ON ddl_command_start EXECUTE FUNCTION nope();
+--
+ERROR 42883 function nope() does not exist
+transaction status: E
+
+=== #24 (line 48)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #25 (line 49)
+CREATE FUNCTION f1() RETURNS int LANGUAGE sql AS 'select 1';
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #26 (line 50)
+CREATE EVENT TRIGGER x ON ddl_command_start EXECUTE FUNCTION f1();
+--
+ERROR 42P17 function f1 must return type event_trigger
+transaction status: E
+
+=== #27 (line 51)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #28 (line 52)
+SELECT evf();
+--
+ERROR 0A000 trigger functions can only be called as triggers
+transaction status: E
+
+=== #29 (line 53)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #30 (line 54)
+CREATE FUNCTION f2(a int) RETURNS event_trigger LANGUAGE plpgsql AS 'begin end';
+--
+ERROR 42P13 event trigger functions cannot have declared arguments
+transaction status: E
+
+=== #31 (line 55)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #32 (line 56)
+CREATE FUNCTION f2() RETURNS event_trigger LANGUAGE sql AS 'select 1';
+--
+ERROR 42P13 SQL functions cannot return type event_trigger
+transaction status: E
+
+=== #33 (line 57)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #34 (line 58)
+CREATE FUNCTION f2() RETURNS event_trigger LANGUAGE plpgsql AS 'begin return 1; end';
+--
+ERROR 42804 RETURN cannot have a parameter in function returning void [position 78]
+transaction status: E
+
+=== #35 (line 59)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #36 (line 60)
+CREATE FUNCTION f2() RETURNS event_trigger LANGUAGE plpgsql AS 'begin return; end';
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #37 (line 61)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #38 (line 62)
+CREATE TABLE tt(a int);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #39 (line 63)
+CREATE TRIGGER tg BEFORE INSERT ON tt EXECUTE FUNCTION evf();
+--
+ERROR 42P17 function evf must return type trigger
+transaction status: E
+
+=== #40 (line 64)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #41 (line 65)
+SELECT pg_event_trigger_table_rewrite_oid();
+--
+ERROR 39P03 pg_event_trigger_table_rewrite_oid() can only be called in a table_rewrite event trigger function
+transaction status: E
+
+=== #42 (line 66)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #43 (line 67)
+SELECT pg_event_trigger_table_rewrite_reason();
+--
+ERROR 39P03 pg_event_trigger_table_rewrite_reason() can only be called in a table_rewrite event trigger function
+transaction status: E
+
+=== #44 (line 68)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #45 (line 69)
+SELECT * FROM pg_event_trigger_ddl_commands();
+--
+ERROR 39P03 pg_event_trigger_ddl_commands() can only be called in an event trigger function
+transaction status: E
+
+=== #46 (line 70)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #47 (line 71)
+SELECT * FROM pg_event_trigger_dropped_objects();
+--
+ERROR 39P03 pg_event_trigger_dropped_objects() can only be called in a sql_drop event trigger function
+transaction status: E
+
+=== #48 (line 72)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #49 (line 75)
+CREATE EVENT TRIGGER b_start ON ddl_command_start EXECUTE FUNCTION evf();
+--
+tag: CREATE EVENT TRIGGER
+transaction status: T
+
+=== #50 (line 76)
+CREATE EVENT TRIGGER c_end ON ddl_command_end EXECUTE PROCEDURE evf();
+--
+tag: CREATE EVENT TRIGGER
+transaction status: T
+
+=== #51 (line 77)
+CREATE EVENT TRIGGER d_drop ON sql_drop EXECUTE FUNCTION evf();
+--
+tag: CREATE EVENT TRIGGER
+transaction status: T
+
+=== #52 (line 78)
+CREATE TABLE t(a int primary key, b text unique, c serial CHECK (c > 0));
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #53 (line 79)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: ddl_command_start CREATE TABLE
+row: ddl_command_end CREATE TABLE
+row: "   | CREATE SEQUENCE | sequence | evs | evs.t_c_seq | 0 | false"
+row: "   | CREATE TABLE | table | evs | evs.t | 0 | false"
+row: "   | CREATE INDEX | index | evs | evs.t_pkey | 0 | false"
+row: "   | CREATE INDEX | index | evs | evs.t_b_key | 0 | false"
+row: "   | ALTER SEQUENCE | sequence | evs | evs.t_c_seq | 0 | false"
+tag: SELECT 7
+transaction status: T
+
+=== #54 (line 80)
+DELETE FROM evlog;
+--
+tag: DELETE 7
+transaction status: T
+
+=== #55 (line 81)
+CREATE TABLE u(x int REFERENCES t);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #56 (line 82)
+CREATE TABLE IF NOT EXISTS u(x int);
+--
+notice: NOTICE 42P07 relation "u" already exists, skipping
+tag: CREATE TABLE
+transaction status: T
+
+=== #57 (line 83)
+ALTER TABLE IF EXISTS nope ADD COLUMN x int;
+--
+notice: NOTICE 00000 relation "nope" does not exist, skipping
+tag: ALTER TABLE
+transaction status: T
+
+=== #58 (line 84)
+ALTER TABLE u ADD COLUMN y serial;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #59 (line 85)
+ALTER TABLE u ADD CONSTRAINT q UNIQUE (x);
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #60 (line 86)
+ALTER TABLE u RENAME COLUMN x TO z;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #61 (line 87)
+ALTER TABLE u RENAME TO u2;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #62 (line 88)
+ALTER TABLE u2 ADD COLUMN d int DEFAULT 1;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #63 (line 89)
+CREATE INDEX ti ON t(c);
+--
+tag: CREATE INDEX
+transaction status: T
+
+=== #64 (line 90)
+ALTER INDEX ti RENAME TO ti2;
+--
+tag: ALTER INDEX
+transaction status: T
+
+=== #65 (line 91)
+CREATE VIEW v AS SELECT a, b FROM t;
+--
+tag: CREATE VIEW
+transaction status: T
+
+=== #66 (line 92)
+CREATE OR REPLACE VIEW v AS SELECT a, b FROM t;
+--
+tag: CREATE VIEW
+transaction status: T
+
+=== #67 (line 93)
+ALTER VIEW v RENAME TO v2;
+--
+tag: ALTER VIEW
+transaction status: T
+
+=== #68 (line 94)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: ddl_command_start CREATE TABLE
+row: ddl_command_end CREATE TABLE
+row: "   | CREATE TABLE | table | evs | evs.u | 0 | false"
+row: "   | ALTER TABLE | table | evs | evs.u | 0 | false"
+row: ddl_command_start CREATE TABLE
+row: ddl_command_end CREATE TABLE
+row: ddl_command_start ALTER TABLE
+row: ddl_command_end ALTER TABLE
+row: ddl_command_start ALTER TABLE
+row: ddl_command_end ALTER TABLE
+row: "   | CREATE SEQUENCE | sequence | evs | evs.u_y_seq | 0 | false"
+row: "   | ALTER TABLE | table | evs | evs.u | 0 | false"
+row: "   | ALTER SEQUENCE | sequence | evs | evs.u_y_seq | 0 | false"
+row: ddl_command_start ALTER TABLE
+row: ddl_command_end ALTER TABLE
+row: "   | ALTER TABLE | table | evs | evs.u | 0 | false"
+row: ddl_command_start ALTER TABLE
+row: ddl_command_end ALTER TABLE
+row: "   | ALTER TABLE | table column | evs | evs.u.z | 1 | false"
+row: ddl_command_start ALTER TABLE
+row: ddl_command_end ALTER TABLE
+row: "   | ALTER TABLE | table | evs | evs.u2 | 0 | false"
+row: ddl_command_start ALTER TABLE
+row: ddl_command_end ALTER TABLE
+row: "   | ALTER TABLE | table | evs | evs.u2 | 0 | false"
+row: ddl_command_start CREATE INDEX
+row: ddl_command_end CREATE INDEX
+row: "   | CREATE INDEX | index | evs | evs.ti | 0 | false"
+row: ddl_command_start ALTER INDEX
+row: ddl_command_end ALTER INDEX
+row: "   | ALTER INDEX | index | evs | evs.ti2 | 0 | false"
+row: ddl_command_start CREATE VIEW
+row: ddl_command_end CREATE VIEW
+row: "   | CREATE VIEW | view | evs | evs.v | 0 | false"
+row: ddl_command_start CREATE VIEW
+row: ddl_command_end CREATE VIEW
+row: "   | CREATE VIEW | view | evs | evs.v | 0 | false"
+row: "   | CREATE VIEW | view | evs | evs.v | 0 | false"
+row: ddl_command_start ALTER VIEW
+row: ddl_command_end ALTER VIEW
+row: "   | ALTER VIEW | view | evs | evs.v2 | 0 | false"
+tag: SELECT 41
+transaction status: T
+
+=== #69 (line 95)
+DELETE FROM evlog;
+--
+tag: DELETE 41
+transaction status: T
+
+=== #70 (line 96)
+CREATE TABLE cta AS SELECT 1 AS one;
+--
+tag: SELECT 1
+transaction status: T
+
+=== #71 (line 97)
+SELECT 2 AS two INTO si;
+--
+tag: SELECT 1
+transaction status: T
+
+=== #72 (line 98)
+CREATE MATERIALIZED VIEW mv AS SELECT 1 AS one;
+--
+tag: SELECT 1
+transaction status: T
+
+=== #73 (line 99)
+REFRESH MATERIALIZED VIEW mv;
+--
+tag: REFRESH MATERIALIZED VIEW
+transaction status: T
+
+=== #74 (line 100)
+CREATE SEQUENCE sq;
+--
+tag: CREATE SEQUENCE
+transaction status: T
+
+=== #75 (line 101)
+ALTER SEQUENCE sq INCREMENT 2;
+--
+tag: ALTER SEQUENCE
+transaction status: T
+
+=== #76 (line 102)
+CREATE TYPE ty AS ENUM ('a');
+--
+tag: CREATE TYPE
+transaction status: T
+
+=== #77 (line 103)
+ALTER TYPE ty ADD VALUE 'b';
+--
+tag: ALTER TYPE
+transaction status: T
+
+=== #78 (line 104)
+CREATE DOMAIN dm AS int CHECK (value > 0);
+--
+tag: CREATE DOMAIN
+transaction status: T
+
+=== #79 (line 105)
+CREATE FUNCTION g(a int, b text) RETURNS int LANGUAGE sql AS 'select 1';
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #80 (line 106)
+CREATE OR REPLACE FUNCTION g(a int, b text) RETURNS int LANGUAGE sql AS 'select 2';
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #81 (line 107)
+ALTER FUNCTION g(int, text) IMMUTABLE;
+--
+tag: ALTER FUNCTION
+transaction status: T
+
+=== #82 (line 108)
+CREATE PROCEDURE pr() LANGUAGE sql AS 'select 1';
+--
+tag: CREATE PROCEDURE
+transaction status: T
+
+=== #83 (line 109)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: ddl_command_start CREATE TABLE AS
+row: ddl_command_end CREATE TABLE AS
+row: "   | CREATE TABLE AS | table | evs | evs.cta | 0 | false"
+row: ddl_command_start SELECT INTO
+row: ddl_command_end SELECT INTO
+row: "   | SELECT INTO | table | evs | evs.si | 0 | false"
+row: ddl_command_start CREATE MATERIALIZED VIEW
+row: ddl_command_end CREATE MATERIALIZED VIEW
+row: "   | CREATE MATERIALIZED VIEW | materialized view | evs | evs.mv | 0 | false"
+row: ddl_command_start REFRESH MATERIALIZED VIEW
+row: ddl_command_end REFRESH MATERIALIZED VIEW
+row: "   | REFRESH MATERIALIZED VIEW | materialized view | evs | evs.mv | 0 | false"
+row: ddl_command_start CREATE SEQUENCE
+row: ddl_command_end CREATE SEQUENCE
+row: "   | CREATE SEQUENCE | sequence | evs | evs.sq | 0 | false"
+row: ddl_command_start ALTER SEQUENCE
+row: ddl_command_end ALTER SEQUENCE
+row: "   | ALTER SEQUENCE | sequence | evs | evs.sq | 0 | false"
+row: ddl_command_start CREATE TYPE
+row: ddl_command_end CREATE TYPE
+row: "   | CREATE TYPE | type | evs | evs.ty | 0 | false"
+row: ddl_command_start ALTER TYPE
+row: ddl_command_end ALTER TYPE
+row: "   | ALTER TYPE | type | evs | evs.ty | 0 | false"
+row: ddl_command_start CREATE DOMAIN
+row: ddl_command_end CREATE DOMAIN
+row: "   | CREATE DOMAIN | type | evs | evs.dm | 0 | false"
+row: ddl_command_start CREATE FUNCTION
+row: ddl_command_end CREATE FUNCTION
+row: "   | CREATE FUNCTION | function | evs | evs.g(integer,pg_catalog.text) | 0 | false"
+row: ddl_command_start CREATE FUNCTION
+row: ddl_command_end CREATE FUNCTION
+row: "   | CREATE FUNCTION | function | evs | evs.g(integer,pg_catalog.text) | 0 | false"
+row: ddl_command_start ALTER FUNCTION
+row: ddl_command_end ALTER FUNCTION
+row: "   | ALTER FUNCTION | function | evs | evs.g(integer,pg_catalog.text) | 0 | false"
+row: ddl_command_start CREATE PROCEDURE
+row: ddl_command_end CREATE PROCEDURE
+row: "   | CREATE PROCEDURE | procedure | evs | evs.pr() | 0 | false"
+tag: SELECT 39
+transaction status: T
+
+=== #84 (line 110)
+DELETE FROM evlog;
+--
+tag: DELETE 39
+transaction status: T
+
+=== #85 (line 111)
+CREATE FUNCTION trf() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #86 (line 112)
+CREATE TRIGGER tg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION trf();
+--
+tag: CREATE TRIGGER
+transaction status: T
+
+=== #87 (line 113)
+CREATE POLICY pol ON t USING (true);
+--
+tag: CREATE POLICY
+transaction status: T
+
+=== #88 (line 114)
+COMMENT ON TABLE t IS 'a table';
+--
+tag: COMMENT
+transaction status: T
+
+=== #89 (line 115)
+COMMENT ON COLUMN t.a IS 'a column';
+--
+tag: COMMENT
+transaction status: T
+
+=== #90 (line 116)
+COMMENT ON FUNCTION g(int, text) IS 'a function';
+--
+tag: COMMENT
+transaction status: T
+
+=== #91 (line 117)
+GRANT SELECT ON t TO public;
+--
+tag: GRANT
+transaction status: T
+
+=== #92 (line 118)
+REVOKE SELECT ON t FROM public;
+--
+tag: REVOKE
+transaction status: T
+
+=== #93 (line 119)
+CREATE SCHEMA other;
+--
+tag: CREATE SCHEMA
+transaction status: T
+
+=== #94 (line 120)
+CREATE CAST (ty AS text) WITH INOUT;
+--
+tag: CREATE CAST
+transaction status: T
+
+=== #95 (line 121)
+CREATE OPERATOR @@@ (leftarg = int, rightarg = text, function = g);
+--
+tag: CREATE OPERATOR
+transaction status: T
+
+=== #96 (line 122)
+CREATE AGGREGATE total(int) (sfunc = int4pl, stype = int);
+--
+tag: CREATE AGGREGATE
+transaction status: T
+
+=== #97 (line 123)
+TRUNCATE si;
+--
+tag: TRUNCATE TABLE
+transaction status: T
+
+=== #98 (line 124)
+ANALYZE si;
+--
+tag: ANALYZE
+transaction status: T
+
+=== #99 (line 125)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: ddl_command_start CREATE FUNCTION
+row: ddl_command_end CREATE FUNCTION
+row: "   | CREATE FUNCTION | function | evs | evs.trf() | 0 | false"
+row: ddl_command_start CREATE TRIGGER
+row: ddl_command_end CREATE TRIGGER
+row: "   | CREATE TRIGGER | trigger | - | tg on evs.t | 0 | false"
+row: ddl_command_start CREATE POLICY
+row: ddl_command_end CREATE POLICY
+row: "   | CREATE POLICY | policy | - | pol on evs.t | 0 | false"
+row: ddl_command_start COMMENT
+row: ddl_command_end COMMENT
+row: "   | COMMENT | table | evs | evs.t | 0 | false"
+row: ddl_command_start COMMENT
+row: ddl_command_end COMMENT
+row: "   | COMMENT | table column | evs | evs.t.a | 1 | false"
+row: ddl_command_start COMMENT
+row: ddl_command_end COMMENT
+row: "   | COMMENT | function | evs | evs.g(integer,pg_catalog.text) | 0 | false"
+row: ddl_command_start GRANT
+row: ddl_command_end GRANT
+row: "   | GRANT | TABLE | - | - | - | false"
+row: ddl_command_start REVOKE
+row: ddl_command_end REVOKE
+row: "   | REVOKE | TABLE | - | - | - | false"
+row: ddl_command_start CREATE SCHEMA
+row: ddl_command_end CREATE SCHEMA
+row: "   | CREATE SCHEMA | schema | - | other | 0 | false"
+row: ddl_command_start CREATE CAST
+row: ddl_command_end CREATE CAST
+row: "   | CREATE CAST | cast | - | (evs.ty AS pg_catalog.text) | 0 | false"
+row: ddl_command_start CREATE OPERATOR
+row: ddl_command_end CREATE OPERATOR
+row: "   | CREATE OPERATOR | operator | evs | evs.@@@(integer,pg_catalog.text) | 0 | false"
+row: ddl_command_start CREATE AGGREGATE
+row: ddl_command_end CREATE AGGREGATE
+row: "   | CREATE AGGREGATE | aggregate | evs | evs.total(integer) | 0 | false"
+tag: SELECT 36
+transaction status: T
+
+=== #100 (line 126)
+DELETE FROM evlog;
+--
+tag: DELETE 36
+transaction status: T
+
+=== #101 (line 127)
+DROP OPERATOR @@@ (int, text);
+--
+tag: DROP OPERATOR
+transaction status: T
+
+=== #102 (line 128)
+DROP CAST (ty AS text);
+--
+tag: DROP CAST
+transaction status: T
+
+=== #103 (line 129)
+DROP AGGREGATE total(int);
+--
+tag: DROP AGGREGATE
+transaction status: T
+
+=== #104 (line 130)
+DROP TRIGGER tg ON t;
+--
+tag: DROP TRIGGER
+transaction status: T
+
+=== #105 (line 131)
+DROP POLICY pol ON t;
+--
+tag: DROP POLICY
+transaction status: T
+
+=== #106 (line 132)
+DROP INDEX ti2;
+--
+tag: DROP INDEX
+transaction status: T
+
+=== #107 (line 133)
+DROP FUNCTION g(int, text);
+--
+tag: DROP FUNCTION
+transaction status: T
+
+=== #108 (line 134)
+DROP PROCEDURE pr;
+--
+tag: DROP PROCEDURE
+transaction status: T
+
+=== #109 (line 135)
+DROP TABLE IF EXISTS nope;
+--
+notice: NOTICE 00000 table "nope" does not exist, skipping
+tag: DROP TABLE
+transaction status: T
+
+=== #110 (line 136)
+DROP SEQUENCE sq;
+--
+tag: DROP SEQUENCE
+transaction status: T
+
+=== #111 (line 137)
+DROP TYPE ty;
+--
+tag: DROP TYPE
+transaction status: T
+
+=== #112 (line 138)
+DROP DOMAIN dm;
+--
+tag: DROP DOMAIN
+transaction status: T
+
+=== #113 (line 139)
+DROP MATERIALIZED VIEW mv;
+--
+tag: DROP MATERIALIZED VIEW
+transaction status: T
+
+=== #114 (line 140)
+ALTER TABLE u2 DROP COLUMN d;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #115 (line 141)
+ALTER TABLE u2 DROP CONSTRAINT q;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #116 (line 142)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: ddl_command_start DROP OPERATOR
+row: sql_drop DROP OPERATOR
+row: "   | operator | evs | - | evs.@@@(integer,pg_catalog.text) | true | false | {evs,@@@} | {integer,pg_catalog.text}"
+row: ddl_command_end DROP OPERATOR
+row: ddl_command_start DROP CAST
+row: sql_drop DROP CAST
+row: "   | cast | - | - | (evs.ty AS pg_catalog.text) | true | false | {evs.ty} | {pg_catalog.text}"
+row: ddl_command_end DROP CAST
+row: ddl_command_start DROP AGGREGATE
+row: sql_drop DROP AGGREGATE
+row: "   | aggregate | evs | - | evs.total(integer) | true | false | {evs,total} | {integer}"
+row: ddl_command_end DROP AGGREGATE
+row: ddl_command_start DROP TRIGGER
+row: sql_drop DROP TRIGGER
+row: "   | trigger | evs | - | tg on evs.t | true | false | {evs,t,tg} | {}"
+row: ddl_command_end DROP TRIGGER
+row: ddl_command_start DROP POLICY
+row: sql_drop DROP POLICY
+row: "   | policy | evs | - | pol on evs.t | true | false | {evs,t,pol} | {}"
+row: ddl_command_end DROP POLICY
+row: ddl_command_start DROP INDEX
+row: sql_drop DROP INDEX
+row: "   | index | evs | ti2 | evs.ti2 | true | false | {evs,ti2} | {}"
+row: ddl_command_end DROP INDEX
+row: ddl_command_start DROP FUNCTION
+row: sql_drop DROP FUNCTION
+row: "   | function | evs | - | evs.g(integer,pg_catalog.text) | true | false | {evs,g} | {integer,pg_catalog.text}"
+row: ddl_command_end DROP FUNCTION
+row: ddl_command_start DROP PROCEDURE
+row: sql_drop DROP PROCEDURE
+row: "   | procedure | evs | - | evs.pr() | true | false | {evs,pr} | {}"
+row: ddl_command_end DROP PROCEDURE
+row: ddl_command_start DROP TABLE
+row: ddl_command_end DROP TABLE
+row: ddl_command_start DROP SEQUENCE
+row: sql_drop DROP SEQUENCE
+row: "   | sequence | evs | sq | evs.sq | true | false | {evs,sq} | {}"
+row: ddl_command_end DROP SEQUENCE
+row: ddl_command_start DROP TYPE
+row: sql_drop DROP TYPE
+row: "   | type | evs | ty | evs.ty | true | false | {evs.ty} | {}"
+row: "   | type | evs | _ty | evs.ty[] | false | false | {evs.ty[]} | {}"
+row: ddl_command_end DROP TYPE
+row: ddl_command_start DROP DOMAIN
+row: sql_drop DROP DOMAIN
+row: "   | domain constraint | evs | - | dm_check on evs.dm | false | false | {evs.dm} | {dm_check}"
+row: "   | type | evs | dm | evs.dm | true | false | {evs.dm} | {}"
+row: "   | type | evs | _dm | evs.dm[] | false | false | {evs.dm[]} | {}"
+row: ddl_command_end DROP DOMAIN
+row: ddl_command_start DROP MATERIALIZED VIEW
+row: sql_drop DROP MATERIALIZED VIEW
+row: "   | rule | - | - | \"_RETURN\" on evs.mv | false | false | {evs,mv,_RETURN} | {}"
+row: "   | materialized view | evs | mv | evs.mv | true | false | {evs,mv} | {}"
+row: "   | type | evs | mv | evs.mv | false | false | {evs.mv} | {}"
+row: "   | type | evs | _mv | evs.mv[] | false | false | {evs.mv[]} | {}"
+row: ddl_command_end DROP MATERIALIZED VIEW
+row: ddl_command_start ALTER TABLE
+row: sql_drop ALTER TABLE
+row: "   | table column | evs | - | evs.u2.d | true | false | {evs,u2,d} | {}"
+row: "   | default value | evs | - | for evs.u2.d | false | false | {evs,u2,d} | {}"
+row: ddl_command_end ALTER TABLE
+row: "   | ALTER TABLE | table | evs | evs.u2 | 0 | false"
+row: ddl_command_start ALTER TABLE
+row: sql_drop ALTER TABLE
+row: "   | index | evs | q | evs.q | false | false | {evs,q} | {}"
+row: "   | table constraint | evs | - | q on evs.u2 | true | false | {evs,u2,q} | {}"
+row: ddl_command_end ALTER TABLE
+row: "   | ALTER TABLE | table | evs | evs.u2 | 0 | false"
+tag: SELECT 68
+transaction status: T
+
+=== #117 (line 143)
+DELETE FROM evlog;
+--
+tag: DELETE 68
+transaction status: T
+
+=== #118 (line 144)
+DROP TABLE t CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP TABLE
+transaction status: T
+
+=== #119 (line 145)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: ddl_command_start DROP TABLE
+row: sql_drop DROP TABLE
+row: "   | rule | - | - | \"_RETURN\" on evs.v2 | false | false | {evs,v2,_RETURN} | {}"
+row: "   | table | evs | t | evs.t | true | false | {evs,t} | {}"
+row: "   | type | evs | t | evs.t | false | false | {evs.t} | {}"
+row: "   | type | evs | _t | evs.t[] | false | false | {evs.t[]} | {}"
+row: "   | index | evs | t_b_key | evs.t_b_key | false | false | {evs,t_b_key} | {}"
+row: "   | sequence | evs | t_c_seq | evs.t_c_seq | false | false | {evs,t_c_seq} | {}"
+row: "   | index | evs | t_pkey | evs.t_pkey | false | false | {evs,t_pkey} | {}"
+row: "   | type | evs | v2 | evs.v2 | false | false | {evs.v2} | {}"
+row: "   | view | evs | v2 | evs.v2 | false | false | {evs,v2} | {}"
+row: "   | type | evs | _v2 | evs.v2[] | false | false | {evs.v2[]} | {}"
+row: "   | default value | evs | - | for evs.t.c | false | false | {evs,t,c} | {}"
+row: "   | table constraint | evs | - | t_b_key on evs.t | false | false | {evs,t,t_b_key} | {}"
+row: "   | table constraint | evs | - | t_c_check on evs.t | false | false | {evs,t,t_c_check} | {}"
+row: "   | table constraint | evs | - | t_pkey on evs.t | false | false | {evs,t,t_pkey} | {}"
+row: "   | table constraint | evs | - | u_x_fkey on evs.u2 | false | false | {evs,u2,u_x_fkey} | {}"
+row: ddl_command_end DROP TABLE
+tag: SELECT 18
+transaction status: T
+
+=== #120 (line 146)
+DELETE FROM evlog;
+--
+tag: DELETE 18
+transaction status: T
+
+=== #121 (line 147)
+DROP SCHEMA other;
+--
+tag: DROP SCHEMA
+transaction status: T
+
+=== #122 (line 148)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: ddl_command_start DROP SCHEMA
+row: sql_drop DROP SCHEMA
+row: "   | schema | - | other | other | true | false | {other} | {}"
+row: ddl_command_end DROP SCHEMA
+tag: SELECT 4
+transaction status: T
+
+=== #123 (line 149)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #124 (line 152)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #125 (line 153)
+CREATE SCHEMA evs;
+--
+tag: CREATE SCHEMA
+transaction status: T
+
+=== #126 (line 154)
+SET LOCAL search_path = evs;
+--
+tag: SET
+transaction status: T
+
+=== #127 (line 155)
+CREATE TABLE evlog(n serial, line text);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #128 (line 156)
+CREATE FUNCTION a() RETURNS event_trigger LANGUAGE plpgsql AS
+  $$ begin insert into evs.evlog(line) values ('a ' || tg_tag); end $$;
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #129 (line 158)
+CREATE FUNCTION b() RETURNS event_trigger LANGUAGE plpgsql AS
+  $$ begin insert into evs.evlog(line) values ('b ' || tg_tag); end $$;
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #130 (line 160)
+CREATE EVENT TRIGGER e2 ON ddl_command_start WHEN tag IN ('create table', 'DROP TABLE') EXECUTE FUNCTION a();
+--
+tag: CREATE EVENT TRIGGER
+transaction status: T
+
+=== #131 (line 161)
+CREATE EVENT TRIGGER e1 ON ddl_command_start EXECUTE FUNCTION b();
+--
+tag: CREATE EVENT TRIGGER
+transaction status: T
+
+=== #132 (line 162)
+COMMENT ON EVENT TRIGGER e1 IS 'first';
+--
+tag: COMMENT
+transaction status: T
+
+=== #133 (line 163)
+SELECT evtname, evtevent, pg_get_userbyid(evtowner) = current_user AS mine, evtfoid::regproc, evtenabled, evttags
+  FROM pg_event_trigger ORDER BY evtname;
+--
+columns: evtname (name 19) | evtevent (name 19) | mine (bool 16) | evtfoid (? 24) | evtenabled (char 18) | evttags (? 1009)
+row: e1 | ddl_command_start | t | b | O | NULL
+row: e2 | ddl_command_start | t | a | O | "{\"CREATE TABLE\",\"DROP TABLE\"}"
+tag: SELECT 2
+transaction status: T
+
+=== #134 (line 165)
+SELECT obj_description(oid, 'pg_event_trigger') FROM pg_event_trigger WHERE evtname = 'e1';
+--
+columns: obj_description (text 25)
+row: first
+tag: SELECT 1
+transaction status: T
+
+=== #135 (line 166)
+CREATE TABLE t(a int);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #136 (line 167)
+CREATE VIEW v AS SELECT 1;
+--
+tag: CREATE VIEW
+transaction status: T
+
+=== #137 (line 168)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: b CREATE TABLE
+row: a CREATE TABLE
+row: b CREATE VIEW
+tag: SELECT 3
+transaction status: T
+
+=== #138 (line 169)
+DELETE FROM evlog;
+--
+tag: DELETE 3
+transaction status: T
+
+=== #139 (line 170)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #140 (line 171)
+CREATE EVENT TRIGGER e1 ON sql_drop EXECUTE FUNCTION a();
+--
+ERROR 42710 event trigger "e1" already exists
+transaction status: E
+
+=== #141 (line 172)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #142 (line 173)
+ALTER EVENT TRIGGER e1 RENAME TO e2;
+--
+ERROR 42710 event trigger "e2" already exists
+transaction status: E
+
+=== #143 (line 174)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #144 (line 175)
+ALTER EVENT TRIGGER nope DISABLE;
+--
+ERROR 42704 event trigger "nope" does not exist
+transaction status: E
+
+=== #145 (line 176)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #146 (line 177)
+DROP EVENT TRIGGER nope;
+--
+ERROR 42704 event trigger "nope" does not exist
+transaction status: E
+
+=== #147 (line 178)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #148 (line 179)
+DROP EVENT TRIGGER IF EXISTS nope;
+--
+notice: NOTICE 00000 event trigger "nope" does not exist, skipping
+tag: DROP EVENT TRIGGER
+transaction status: T
+
+=== #149 (line 180)
+DROP FUNCTION a();
+--
+ERROR 2BP01 cannot drop function a() because other objects depend on it
+transaction status: E
+
+=== #150 (line 181)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #151 (line 182)
+ALTER EVENT TRIGGER e1 DISABLE;
+--
+tag: ALTER EVENT TRIGGER
+transaction status: T
+
+=== #152 (line 183)
+DROP TABLE t;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #153 (line 184)
+ALTER EVENT TRIGGER e1 ENABLE REPLICA;
+--
+tag: ALTER EVENT TRIGGER
+transaction status: T
+
+=== #154 (line 185)
+CREATE TABLE t(a int);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #155 (line 186)
+ALTER EVENT TRIGGER e1 ENABLE ALWAYS;
+--
+tag: ALTER EVENT TRIGGER
+transaction status: T
+
+=== #156 (line 187)
+DROP TABLE t;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #157 (line 188)
+ALTER EVENT TRIGGER e1 ENABLE;
+--
+tag: ALTER EVENT TRIGGER
+transaction status: T
+
+=== #158 (line 189)
+ALTER EVENT TRIGGER e1 RENAME TO e3;
+--
+tag: ALTER EVENT TRIGGER
+transaction status: T
+
+=== #159 (line 190)
+CREATE TABLE t(a int);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #160 (line 191)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: a DROP TABLE
+row: a CREATE TABLE
+row: b DROP TABLE
+row: a DROP TABLE
+row: a CREATE TABLE
+row: b CREATE TABLE
+tag: SELECT 6
+transaction status: T
+
+=== #161 (line 192)
+SELECT evtname, evtenabled FROM pg_event_trigger ORDER BY evtname;
+--
+columns: evtname (name 19) | evtenabled (char 18)
+row: e2 | O
+row: e3 | O
+tag: SELECT 2
+transaction status: T
+
+=== #162 (line 193)
+DELETE FROM evlog;
+--
+tag: DELETE 6
+transaction status: T
+
+=== #163 (line 194)
+SET LOCAL event_triggers = off;
+--
+tag: SET
+transaction status: T
+
+=== #164 (line 195)
+DROP TABLE t;
+--
+tag: DROP TABLE
+transaction status: T
+
+=== #165 (line 196)
+SET LOCAL event_triggers = on;
+--
+tag: SET
+transaction status: T
+
+=== #166 (line 197)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+tag: SELECT 0
+transaction status: T
+
+=== #167 (line 198)
+DROP FUNCTION a() CASCADE;
+--
+notice: NOTICE 00000 drop cascades to event trigger e2
+tag: DROP FUNCTION
+transaction status: T
+
+=== #168 (line 199)
+SELECT evtname FROM pg_event_trigger ORDER BY evtname;
+--
+columns: evtname (name 19)
+row: e3
+tag: SELECT 1
+transaction status: T
+
+=== #169 (line 200)
+DROP EVENT TRIGGER e3;
+--
+tag: DROP EVENT TRIGGER
+transaction status: T
+
+=== #170 (line 201)
+SELECT count(*) FROM pg_event_trigger;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #171 (line 202)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #172 (line 205)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #173 (line 206)
+CREATE SCHEMA evs;
+--
+tag: CREATE SCHEMA
+transaction status: T
+
+=== #174 (line 207)
+SET LOCAL search_path = evs;
+--
+tag: SET
+transaction status: T
+
+=== #175 (line 208)
+CREATE ROLE ev_role;
+--
+tag: CREATE ROLE
+transaction status: T
+
+=== #176 (line 209)
+GRANT USAGE, CREATE ON SCHEMA evs TO ev_role;
+--
+tag: GRANT
+transaction status: T
+
+=== #177 (line 210)
+CREATE FUNCTION no() RETURNS event_trigger LANGUAGE plpgsql AS
+  $$ begin raise exception 'no % allowed', tg_tag; end $$;
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #178 (line 212)
+CREATE EVENT TRIGGER keep ON sql_drop EXECUTE FUNCTION no();
+--
+tag: CREATE EVENT TRIGGER
+transaction status: T
+
+=== #179 (line 213)
+CREATE TABLE t(a int);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #180 (line 214)
+SAVEPOINT s;
+--
+tag: SAVEPOINT
+transaction status: T
+
+=== #181 (line 215)
+DROP TABLE t;
+--
+ERROR P0001 no DROP TABLE allowed
+transaction status: E
+
+=== #182 (line 216)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #183 (line 217)
+SELECT count(*) FROM t;
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+transaction status: T
+
+=== #184 (line 218)
+SET LOCAL ROLE ev_role;
+--
+tag: SET
+transaction status: T
+
+=== #185 (line 219)
+CREATE EVENT TRIGGER mine ON sql_drop EXECUTE FUNCTION no();
+--
+ERROR 42501 permission denied to create event trigger "mine"
+transaction status: E
+
+=== #186 (line 220)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #187 (line 221)
+SET LOCAL ROLE ev_role;
+--
+tag: SET
+transaction status: T
+
+=== #188 (line 222)
+ALTER EVENT TRIGGER keep DISABLE;
+--
+ERROR 42501 must be owner of event trigger keep
+transaction status: E
+
+=== #189 (line 223)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #190 (line 224)
+SET LOCAL ROLE ev_role;
+--
+tag: SET
+transaction status: T
+
+=== #191 (line 225)
+DROP EVENT TRIGGER keep;
+--
+ERROR 42501 must be owner of event trigger keep
+transaction status: E
+
+=== #192 (line 226)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #193 (line 227)
+ALTER EVENT TRIGGER keep OWNER TO ev_role;
+--
+ERROR 42501 permission denied to change owner of event trigger "keep"
+transaction status: E
+
+=== #194 (line 228)
+ROLLBACK TO s;
+--
+tag: ROLLBACK
+transaction status: T
+
+=== #195 (line 229)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #196 (line 232)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #197 (line 233)
+CREATE SCHEMA evs;
+--
+tag: CREATE SCHEMA
+transaction status: T
+
+=== #198 (line 234)
+SET LOCAL search_path = evs;
+--
+tag: SET
+transaction status: T
+
+=== #199 (line 235)
+CREATE TABLE evlog(n serial, line text);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #200 (line 236)
+CREATE FUNCTION rw() RETURNS event_trigger LANGUAGE plpgsql AS
+  $$ begin insert into evs.evlog(line) values (concat_ws(' ', tg_tag,
+     pg_event_trigger_table_rewrite_oid()::regclass::text, pg_event_trigger_table_rewrite_reason())); end $$;
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #201 (line 239)
+CREATE TABLE t(a int, b varchar(5), c text);
+--
+tag: CREATE TABLE
+transaction status: T
+
+=== #202 (line 240)
+INSERT INTO t VALUES (1, 'x', 'y');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #203 (line 241)
+CREATE EVENT TRIGGER rw ON table_rewrite EXECUTE FUNCTION rw();
+--
+tag: CREATE EVENT TRIGGER
+transaction status: T
+
+=== #204 (line 242)
+ALTER TABLE t ADD COLUMN d int DEFAULT 1;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #205 (line 243)
+CREATE FUNCTION vf() RETURNS float LANGUAGE plpgsql AS 'begin return 1; end';
+--
+tag: CREATE FUNCTION
+transaction status: T
+
+=== #206 (line 244)
+ALTER TABLE t ADD COLUMN e float DEFAULT vf();
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #207 (line 245)
+ALTER TABLE t ALTER COLUMN a TYPE bigint;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #208 (line 246)
+ALTER TABLE t ALTER COLUMN a TYPE bigint;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #209 (line 247)
+ALTER TABLE t ALTER COLUMN b TYPE varchar(10);
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #210 (line 248)
+ALTER TABLE t ALTER COLUMN b TYPE text;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #211 (line 249)
+ALTER TABLE t ALTER COLUMN c TYPE varchar(3);
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #212 (line 250)
+ALTER TABLE t ADD COLUMN f serial;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #213 (line 251)
+ALTER TABLE t SET UNLOGGED;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #214 (line 252)
+ALTER TABLE t SET LOGGED;
+--
+tag: ALTER TABLE
+transaction status: T
+
+=== #215 (line 253)
+SELECT line FROM evlog ORDER BY n;
+--
+columns: line (text 25)
+row: ALTER TABLE t 2
+row: ALTER TABLE t 4
+row: ALTER TABLE t 4
+row: ALTER TABLE t 2
+row: ALTER TABLE t 1
+row: ALTER TABLE t 1
+tag: SELECT 6
+transaction status: T
+
+=== #216 (line 254)
+ROLLBACK;
+--
+tag: ROLLBACK

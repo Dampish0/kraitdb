@@ -86,9 +86,10 @@ class Result:
 class QueryResponse:
     """Everything one simple Query message produced, up to ReadyForQuery."""
 
-    __slots__ = ("results", "notices", "status")
+    __slots__ = ("results", "notices", "status", "notifications")
 
-    def __init__(self, results, notices, status):
+    def __init__(self, results, notices, status, notifications):
+        self.notifications = notifications  # [(sender pid, channel, payload)]
         self.results = results  # [Result], one per statement that ran
         self.notices = notices  # [dict], all notices, in arrival order
         self.status = status    # transaction status: 'I', 'T' or 'E'
@@ -284,6 +285,7 @@ class Connection:
         self._send(b"Q", sql.encode("utf-8") + b"\x00")
         results = []
         notices = []
+        notifications = []
         cur = None
         while True:
             kind, r = self._read_message()
@@ -302,17 +304,15 @@ class Connection:
                     else:
                         results.append(cur)
                 self.status = status
-                return QueryResponse(results, notices, status)
+                return QueryResponse(results, notices, status, notifications)
             if kind == "S":  # ParameterStatus may arrive at any time
                 name = r.cstring()
                 value = r.cstring()
                 r.done()
                 self.parameters[name] = value
                 continue
-            if kind == "A":  # NotificationResponse: not used, but legal
-                r.int32()
-                r.cstring()
-                r.cstring()
+            if kind == "A":  # NotificationResponse
+                notifications.append((r.int32(), r.cstring(), r.cstring()))
                 r.done()
                 continue
             if cur is None:

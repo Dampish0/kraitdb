@@ -16,7 +16,7 @@ pub fn monitor(text: &str) -> bool {
     for token in tokens {
         match token.kind {
             TokenKind::Word { text, .. } => match text.as_str() {
-                "pg_cancel_backend" | "pg_terminate_backend" => monitor = true,
+                "pg_cancel_backend" | "pg_terminate_backend" | "pg_reload_conf" => monitor = true,
                 "from" if !from => from = true,
                 "pg_stat_activity" if from && !source => { monitor = true; source = true; }
                 "select" | "pg_catalog" | "where" | "and" | "or" | "is" | "null" | "not" |
@@ -32,6 +32,34 @@ pub fn monitor(text: &str) -> bool {
     monitor && from == source
 }
 
+/// A SELECT of nothing but advisory lock calls on constants or their hashes reads no
+/// relation, so it skips the schema lock too: a waiter for a lock must not
+/// block the DDL of the lock's holder, nor the holder's unlock wait behind
+/// a queued DDL statement.
+pub fn advisory(text: &str) -> bool {
+    use sql::lexer::TokenKind;
+    let Ok(tokens) = sql::lexer::tokenize(text) else { return false; };
+    let mut calls = false;
+    let mut alias = false;
+    for token in tokens {
+        match token.kind {
+            TokenKind::Word { .. } if alias => alias = false,
+            TokenKind::Word { text, .. } => match text.as_str() {
+                "pg_advisory_lock" | "pg_advisory_lock_shared" | "pg_try_advisory_lock"
+                | "pg_try_advisory_lock_shared" | "pg_advisory_unlock" | "pg_advisory_unlock_shared"
+                | "pg_advisory_unlock_all" | "pg_advisory_xact_lock" | "pg_advisory_xact_lock_shared"
+                | "pg_try_advisory_xact_lock" | "pg_try_advisory_xact_lock_shared" => calls = true,
+                "as" => alias = true,
+                "select" | "pg_catalog" | "cast" | "bigint" | "int" | "integer" | "int4" | "int8" => {}
+                "hashtext" | "hashtextextended" | "text" => {}
+                _ => return false,
+            },
+            _ => {}
+        }
+    }
+    calls
+}
+
 struct Backend {
     row: Activity,
     admin: bool,
@@ -41,9 +69,11 @@ struct Backend {
     socket: std::net::TcpStream,
 }
 
-/// Live backends, and each database's lock table for pg_locks.
+/// Live backends, each database's lock table for pg_locks, and the files
+/// that pg_reload_conf() loads again.
 #[derive(Default)]
-pub struct Registry(Mutex<BTreeMap<u32, Backend>>, Mutex<Vec<(u32, std::sync::Weak<store::locks::Manager>)>>);
+pub struct Registry(Mutex<BTreeMap<u32, Backend>>, Mutex<Vec<(u32, std::sync::Weak<store::locks::Manager>)>>,
+    std::sync::OnceLock<Arc<config::Config>>);
 
 fn now() -> u64 { engine::micros().unwrap_or(0).max(0) as u64 }
 
@@ -51,6 +81,9 @@ impl Registry {
     fn live(&self) -> std::sync::MutexGuard<'_, BTreeMap<u32, Backend>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// Said once, before the first session.
+    pub fn configure(&self, config: &Arc<config::Config>) { let _ = self.2.set(Arc::clone(config)); }
 
     /// Refuse a session over its role's or database's connection limit
     /// (superusers are exempt), naming which limit was reached.
@@ -117,6 +150,12 @@ impl Registry {
 }
 
 impl Sessions for Registry {
+    fn reload(&self) -> bool { self.2.get().map_or(false, |c| c.reload()) }
+
+    fn loaded(&self) -> Option<i64> { self.2.get().map(|c| c.loaded()) }
+
+    fn access_rules(&self) -> Option<String> { self.2.get().and_then(|c| c.access_rules()) }
+
     fn list(&self) -> Vec<Activity> { self.live().values().map(|b| b.row.clone()).collect() }
 
     fn lock_tables(&self) -> Vec<(u32, Arc<store::locks::Manager>)> {

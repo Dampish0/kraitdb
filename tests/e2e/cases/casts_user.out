@@ -1,0 +1,355 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+drop schema if exists w18_cast cascade;
+--
+notice: NOTICE 00000 schema "w18_cast" does not exist, skipping
+tag: DROP SCHEMA
+
+=== #2 (line 4)
+create schema w18_cast;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+set search_path = w18_cast;
+--
+tag: SET
+
+=== #4 (line 6)
+create type money2 as (a int, b int);
+--
+tag: CREATE TYPE
+
+=== #5 (line 7)
+create type color as enum ('red', 'green', 'blue');
+--
+tag: CREATE TYPE
+
+=== #6 (line 8)
+create type pt as (x int, y int);
+--
+tag: CREATE TYPE
+
+=== #7 (line 9)
+create function money_int(money2) returns int language sql immutable strict as 'select ($1).a * 100 + ($1).b';
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 10)
+create function int_money(int) returns money2 language sql immutable strict as 'select row($1 / 100, $1 % 100)::w18_cast.money2';
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 11)
+create function color_int(color) returns int language sql immutable strict as $$select case $1 when 'red' then 1 when 'green' then 2 else 3 end$$;
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 12)
+create function money_text(money2, int, boolean) returns text language sql immutable as $$select format('%s.%s %s %s', ($1).a, ($1).b, $2, $3)$$;
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 13)
+create cast (money2 as int) with function money_int(money2) as implicit;
+--
+tag: CREATE CAST
+
+=== #12 (line 14)
+create cast (int as money2) with function int_money as assignment;
+--
+tag: CREATE CAST
+
+=== #13 (line 15)
+create cast (color as int) with function color_int(color);
+--
+tag: CREATE CAST
+
+=== #14 (line 16)
+create cast (money2 as text) with function money_text(money2, int, boolean);
+--
+tag: CREATE CAST
+
+=== #15 (line 17)
+create cast (pt as money2) with inout;
+--
+tag: CREATE CAST
+
+=== #16 (line 18)
+select row(1,5)::money2::int as a, cast(250 as money2)::text as b, 'green'::color::int as c, row(1,5)::money2::text as d, row(3,4)::pt::money2::int as e;
+--
+columns: a (int4 23) | b (text 25) | c (int4 23) | d (text 25) | e (int4 23)
+row: 105 | 2.50 -1 t | 2 | 1.5 -1 t | 304
+tag: SELECT 1
+
+=== #17 (line 19)
+select row(1,5)::money2 + 1 as added, row(2,0)::money2 = 200 as equal;
+--
+columns: added (int4 23) | equal (bool 16)
+row: 106 | t
+tag: SELECT 1
+
+=== #18 (line 20)
+create function twice(int) returns int language sql as 'select $1 * 2';
+--
+tag: CREATE FUNCTION
+
+=== #19 (line 21)
+select twice(row(1,1)::money2) as implicit_in_user_function;
+--
+columns: implicit_in_user_function (int4 23)
+row: 202
+tag: SELECT 1
+
+=== #20 (line 22)
+select twice('red'::color);
+--
+ERROR 42883 function twice(color) does not exist [position 8]
+
+=== #21 (line 23)
+create table t (id int primary key, n int, m money2, c color);
+--
+tag: CREATE TABLE
+
+=== #22 (line 24)
+insert into t values (1, row(1,2)::money2, 305, 'blue');
+--
+tag: INSERT 0 1
+
+=== #23 (line 25)
+update t set m = 707 where id = 1;
+--
+tag: UPDATE 1
+
+=== #24 (line 26)
+select id, n, m::text, c::int from t order by id;
+--
+columns: id (int4 23) | n (int4 23) | m (text 25) | c (int4 23)
+row: 1 | 102 | 7.7 -1 t | 3
+tag: SELECT 1
+
+=== #25 (line 27)
+select m + 0 as n from t where id = 1;
+--
+columns: n (int4 23)
+row: 707
+tag: SELECT 1
+
+=== #26 (line 28)
+create view v as select m::int as mi, c::int as ci from t;
+--
+tag: CREATE VIEW
+
+=== #27 (line 29)
+select * from v order by 1;
+--
+columns: mi (int4 23) | ci (int4 23)
+row: 707 | 3
+tag: SELECT 1
+
+=== #28 (line 30)
+create cast (money2 as int) with function money_int(money2);
+--
+ERROR 42710 cast from type money2 to type integer already exists
+
+=== #29 (line 31)
+create cast (money2 as money2) with inout;
+--
+ERROR 42P17 source data type and target data type are the same
+
+=== #30 (line 32)
+create cast (int as int8) with inout;
+--
+ERROR 42710 cast from type integer to type bigint already exists
+
+=== #31 (line 33)
+create cast (int as text) with function twice(int);
+--
+ERROR 42P17 return data type of cast function must match or be binary-coercible to target data type
+
+=== #32 (line 34)
+create cast (color as text) with function money_int(money2);
+--
+ERROR 42P17 argument of cast function must match or be binary-coercible from source data type
+
+=== #33 (line 35)
+create cast (color as bigint) with function color_int(color);
+--
+ERROR 42P17 return data type of cast function must match or be binary-coercible to target data type
+
+=== #34 (line 36)
+create cast (color as int8) with function nofn(color);
+--
+ERROR 42883 function nofn(color) does not exist
+
+=== #35 (line 37)
+create cast (color as money2) without function;
+--
+ERROR 42P17 source and target data types are not physically compatible
+
+=== #36 (line 38)
+create cast (color as nope) with inout;
+--
+ERROR 42704 type "nope" does not exist
+
+=== #37 (line 39)
+comment on cast (money2 as int) is 'to cents';
+--
+tag: COMMENT
+
+=== #38 (line 40)
+select castsource::regtype::text, casttarget::regtype::text, castfunc <> 0 as has_func, castcontext, castmethod, obj_description(oid, 'pg_cast') from pg_cast where oid >= 16384 order by 1, 2;
+--
+columns: castsource (text 25) | casttarget (text 25) | has_func (bool 16) | castcontext (char 18) | castmethod (char 18) | obj_description (text 25)
+row: color | integer | t | e | f | NULL
+row: integer | money2 | t | a | f | NULL
+row: money2 | integer | t | i | f | to cents
+row: money2 | text | t | e | f | NULL
+row: pt | money2 | f | e | i | NULL
+tag: SELECT 5
+
+=== #39 (line 41)
+drop cast (color as text);
+--
+ERROR 42704 cast from type color to type text does not exist
+
+=== #40 (line 42)
+drop cast if exists (color as text);
+--
+notice: NOTICE 00000 cast from type color to type text does not exist, skipping
+tag: DROP CAST
+
+=== #41 (line 43)
+drop cast (nope as text);
+--
+ERROR 42704 type "nope" does not exist
+
+=== #42 (line 44)
+drop cast if exists (nope as text);
+--
+notice: NOTICE 00000 type "nope" does not exist, skipping
+tag: DROP CAST
+
+=== #43 (line 45)
+drop function color_int(color);
+--
+ERROR 2BP01 cannot drop function color_int(color) because other objects depend on it
+
+=== #44 (line 46)
+drop cast (color as int);
+--
+tag: DROP CAST
+
+=== #45 (line 47)
+drop view v;
+--
+tag: DROP VIEW
+
+=== #46 (line 48)
+drop cast (color as int);
+--
+ERROR 42704 cast from type color to type integer does not exist
+
+=== #47 (line 49)
+drop function int_money(int);
+--
+ERROR 2BP01 cannot drop function int_money(integer) because other objects depend on it
+
+=== #48 (line 50)
+drop function int_money(int) cascade;
+--
+notice: NOTICE 00000 drop cascades to cast from integer to money2
+tag: DROP FUNCTION
+
+=== #49 (line 51)
+drop role if exists w18_cast_r;
+--
+notice: NOTICE 00000 role "w18_cast_r" does not exist, skipping
+tag: DROP ROLE
+
+=== #50 (line 52)
+create role w18_cast_r;
+--
+tag: CREATE ROLE
+
+=== #51 (line 53)
+grant usage on schema w18_cast to w18_cast_r;
+--
+tag: GRANT
+
+=== #52 (line 54)
+set role w18_cast_r;
+--
+tag: SET
+
+=== #53 (line 55)
+set search_path = w18_cast;
+--
+tag: SET
+
+=== #54 (line 56)
+drop cast (money2 as int);
+--
+ERROR 42501 must be owner of type money2 or type integer
+
+=== #55 (line 57)
+create cast (color as money2) with inout;
+--
+ERROR 42501 must be owner of type color or type money2
+
+=== #56 (line 58)
+reset role;
+--
+tag: RESET
+
+=== #57 (line 59)
+revoke usage on schema w18_cast from w18_cast_r;
+--
+tag: REVOKE
+
+=== #58 (line 60)
+drop role w18_cast_r;
+--
+tag: DROP ROLE
+
+=== #59 (line 62)
+create table log(n int);
+--
+tag: CREATE TABLE
+
+=== #60 (line 63)
+create function noisy(pt) returns int language sql as 'insert into w18_cast.log values (($1).x); select ($1).x';
+--
+tag: CREATE FUNCTION
+
+=== #61 (line 64)
+create cast (pt as int) with function noisy(pt);
+--
+tag: CREATE CAST
+
+=== #62 (line 65)
+select row(7,8)::pt::int as n;
+--
+columns: n (int4 23)
+row: 7
+tag: SELECT 1
+
+=== #63 (line 66)
+select n from log;
+--
+columns: n (int4 23)
+row: 7
+tag: SELECT 1
+
+=== #64 (line 67)
+drop type pt;
+--
+ERROR 2BP01 cannot drop type pt because other objects depend on it
+
+=== #65 (line 68)
+drop schema w18_cast cascade;
+--
+notice: NOTICE 00000 drop cascades to 14 other objects
+tag: DROP SCHEMA
