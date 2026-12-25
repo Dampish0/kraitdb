@@ -286,7 +286,7 @@ impl Binder<'_> {
                     let written = coercion == Coercion::Explicit;
                     operands.push(Bound::new(Kind::Const(Value::Bool(written)), Type::Bool, pos));
                 }
-                let pin = literals::Pin { oid: cast.function, result: to, arguments, pack: None, order: Vec::new() };
+                let pin = literals::Pin { oid: cast.function, result: to, arguments, pack: None, order: Vec::new(), operator: 0 };
                 db.note_call(pos, &pin);
                 db.record_binding(cast.function, true)?;
                 self.pinned_call(&pin, operands, pos)?

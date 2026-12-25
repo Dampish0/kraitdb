@@ -1,6 +1,6 @@
 //! Host-based authentication. Parse all records before accepting connections.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Method {
@@ -161,24 +161,89 @@ fn rule(line: &str) -> Result<Option<Rule>, &'static str> {
 
 pub struct Hba(Vec<Rule>);
 
+/// The records of a file, each with its first physical line. A continuation
+/// that the file ends in the middle of is an error.
+fn records(text: &str) -> Vec<(usize, Result<String, &'static str>)> {
+    let mut found = Vec::new();
+    let mut lines = text.lines().enumerate();
+    while let Some((index, line)) = lines.next() {
+        let number = index.saturating_add(1);
+        let mut record = String::new();
+        let mut part = line;
+        let mut complete = true;
+        while let Some(prefix) = part.strip_suffix('\\') {
+            record.push_str(prefix);
+            part = match lines.next() {
+                Some((_, next)) => next,
+                None => { complete = false; "" }
+            };
+        }
+        record.push_str(part);
+        found.push((number, if complete { Ok(record) } else { Err("incomplete continuation") }));
+    }
+    found
+}
+
+/// A rule as pg_hba_file_rules shows it. No field holds a secret.
+pub struct Shown {
+    pub kind: &'static str,
+    pub databases: Vec<String>,
+    pub users: Vec<String>,
+    pub address: Option<String>,
+    pub netmask: Option<String>,
+    pub method: &'static str,
+}
+
+impl Rule {
+    fn shown(&self) -> Shown {
+        let names = |field: &Field| field.iter().map(|n| n.text.clone()).collect();
+        let (address, netmask) = match &self.address {
+            Address::Never => (None, None),
+            Address::All => (Some("all".to_string()), None),
+            Address::Network(net, bits) => {
+                let mask = match net {
+                    IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::from_bits(
+                        u32::MAX.checked_shl(32u32.saturating_sub(*bits)).unwrap_or(0))),
+                    IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::from_bits(
+                        u128::MAX.checked_shl(128u32.saturating_sub(*bits)).unwrap_or(0))),
+                };
+                (Some(net.to_string()), Some(mask.to_string()))
+            }
+        };
+        let kind = match (&self.address, self.tls) {
+            (Address::Never, _) => "local",
+            (_, Some(true)) => "hostssl",
+            (_, Some(false)) => "hostnossl",
+            (_, None) => "host",
+        };
+        let method = match self.method {
+            Method::Trust => "trust",
+            Method::Reject => "reject",
+            Method::Password => "password",
+            Method::Md5 => "md5",
+            Method::Scram => "scram-sha-256",
+        };
+        Shown { kind, databases: names(&self.databases), users: names(&self.users), address, netmask, method }
+    }
+}
+
+/// Every record of a file with its line: the rule, or why it isn't one.
+pub fn describe(text: &str) -> Vec<(usize, Result<Shown, &'static str>)> {
+    records(text).into_iter().filter_map(|(number, record)| {
+        match record.and_then(|r| rule(&r)) {
+            Ok(None) => None,
+            Ok(Some(item)) => Some((number, Ok(item.shown()))),
+            Err(reason) => Some((number, Err(reason))),
+        }
+    }).collect()
+}
+
 impl Hba {
     /// A continued record is diagnosed at its first physical line.
     pub fn parse(file: &str, text: &str) -> Result<Hba, String> {
         let mut rules = Vec::new();
-        let mut lines = text.lines().enumerate();
-        while let Some((index, line)) = lines.next() {
-            let number = index.saturating_add(1);
-            let mut record = String::new();
-            let mut part = line;
-            while let Some(prefix) = part.strip_suffix('\\') {
-                record.push_str(prefix);
-                part = match lines.next() {
-                    Some((_, next)) => next,
-                    None => return Err(format!("{}:{}: incomplete continuation", file, number)),
-                };
-            }
-            record.push_str(part);
-            match rule(&record) {
+        for (number, record) in records(text) {
+            match record.and_then(|r| rule(&r)) {
                 Ok(Some(item)) => rules.push(item),
                 Ok(None) => {}
                 Err(reason) => return Err(format!("{}:{}: {}", file, number, reason)),
@@ -306,6 +371,17 @@ mod tests {
         assert!(rules.method(peer, "all", "all") == Some(Method::Trust));
         assert!(rules.method(peer, "all", "any").is_none());
         assert!(rules.method(peer, "any", "all").is_none());
+    }
+
+    #[test]
+    fn described_rules() {
+        let shown = describe("# c\nlocal all all trust\nhost a,b +g 10.1.0.0/12 md5\nbad\nhostssl all all ::/0 reject");
+        assert!(shown.len() == 4);
+        let lines: Vec<usize> = shown.iter().map(|r| r.0).collect();
+        assert!(lines == vec![2, 3, 4, 5]);
+        let masks: Vec<String> = shown.iter().filter_map(|r| r.1.as_ref().ok().and_then(|s| s.netmask.clone())).collect();
+        assert!(masks == vec!["255.240.0.0".to_string(), "::".to_string()]);
+        assert!(shown.iter().filter(|r| r.1.is_err()).count() == 1);
     }
 
     #[test]

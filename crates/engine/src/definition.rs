@@ -50,7 +50,7 @@ impl crate::named::Named {
         let mut definition: Option<Self> = None;
         for _ in 0..r.short()? {
             let src = r.text()?;
-            let mut statements = sql::parse(&src).map_err(|_| invalid())?;
+            let mut statements = sql::parse_stored(&src).map_err(|_| invalid())?;
             if let Some(sql::Statement::TypeDdl(n,a,_)) = statements.pop() {
                 if !statements.is_empty() { return Err(invalid()); }
                 if let Some(t) = &mut definition { t.alter(&a,&crate::named::stored_type).map_err(|_| invalid())?; }

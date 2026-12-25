@@ -326,6 +326,31 @@ impl Engine {
             }
             "pg_available_extensions" | "pg_available_extension_versions" => self.available_extension_rows(&mut rows),
             "pg_stat_statements" | "pg_stat_statements_info" => self.statement_rows(&mut rows),
+            "pg_hba_file_rules" => {
+                if !self.superuser() { return Err(roles::denied(format!("permission denied for view {}",name))); }
+                // The file as it is now, which the server may not have loaded.
+                // Without one the server trusts everyone and there's no row.
+                let file = self.replication.as_ref().and_then(|n| n.sessions.access_rules());
+                if let Some(file) = file {
+                    let contents = std::fs::read_to_string(&file)
+                        .map_err(|e| SqlError::new("58P01",format!("could not open file \"{}\": {}",file,e)))?;
+                    let names = |all: Vec<String>| types::arrays::strings(all.into_iter().map(Some).collect());
+                    let mut rule = 0usize;
+                    for (line,record) in auth::describe(&contents) {
+                        let line = ("line_number",num(line));
+                        match record {
+                            Ok(r) => {
+                                rule = rule.saturating_add(1);
+                                rows.push(&[("rule_number",num(rule)),("file_name",text(&file)),line,("type",text(r.kind)),
+                                    ("database",names(r.databases)?),("user_name",names(r.users)?),
+                                    ("address",r.address.as_deref().map_or(N,text)),("netmask",r.netmask.as_deref().map_or(N,text)),
+                                    ("auth_method",text(r.method))]);
+                            }
+                            Err(reason) => rows.push(&[("file_name",text(&file)),line,("error",text(reason))]),
+                        }
+                    }
+                }
+            }
             "pg_prepared_xacts" => for p in self.store()?.prepared() {
                 let owner = self.sec().roles.get(&p.owner).map_or(N,|r| text(&r.name));
                 let database = self.sec().databases.get(&p.database).map_or(N,|d| text(&d.name));

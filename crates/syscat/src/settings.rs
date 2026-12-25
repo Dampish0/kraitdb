@@ -393,7 +393,7 @@ static SETTINGS: [Setting; 225] = [
     row("session_preload_libraries", Text, "superuser", "", "", ("", ""), "", "Client Connection Defaults / Shared Library Preloading",
         "Lists shared libraries to preload into each backend.", "", Fixed),
     row("session_replication_role", Enum, "superuser", "", "origin", ("", ""), "origin,replica,local", "Client Connection Defaults / Statement Behavior",
-        "Sets the session's behavior for triggers and rewrite rules.", "", Fixed),
+        "Sets the session's behavior for triggers and rewrite rules.", "", Used),
     row("shared_buffers", Int, "postmaster", "8kB", "16384", ("16", "1073741823"), "", "Resource Usage / Memory",
         "Sets the number of shared memory buffers used by the server.", "", Server),
     row("shared_preload_libraries", Text, "postmaster", "", "", ("", ""), "", "Client Connection Defaults / Shared Library Preloading",

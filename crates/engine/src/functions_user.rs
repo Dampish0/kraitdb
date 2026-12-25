@@ -157,6 +157,7 @@ impl Catalog {
         if statistics_objects::load(&mut self.extended,oid,bytes)? { return Ok(true); }
         let mut bindings=Vec::new();
         let (mut from,mut renamed)=(0,String::new());
+        let mut fires = b'O';
         let (tag, parent, function, src) = match bytes {
             [tag @ (ROUTINE | ENABLED | DISABLED), 3, a,b,c,d, e,f,g,h, i,j, rest @ ..] => {
                 let mut tail=rest;
@@ -168,7 +169,12 @@ impl Catalog {
                 if bindings.first()!=Some(&0) { return Err(invalid()); }
                 (*tag,u32::from_le_bytes([*a,*b,*c,*d]),u32::from_le_bytes([*e,*f,*g,*h]),tail)
             }
-            [tag @ (ENABLED | DISABLED), 4, a,b,c,d, e,f,g,h, k,l,m,n, length, rest @ ..] => {
+            [tag @ (ENABLED | DISABLED), 4, a,b,c,d, e,f,g,h, k,l,m,n, length, rest @ ..]
+            | [tag @ ENABLED, 5, a,b,c,d, e,f,g,h, k,l,m,n, _, length, rest @ ..] => {
+                // Version 5 says when an enabled trigger fires.
+                if bytes.get(1) == Some(&5) {
+                    fires = bytes.get(14).copied().filter(|f| matches!(f, b'R' | b'A')).ok_or_else(invalid)?;
+                }
                 let length=usize::from(*length);
                 renamed=rest.get(..length).and_then(|s| std::str::from_utf8(s).ok()).ok_or_else(invalid)?.to_string();
                 let Some([i,j, tail @ ..])=rest.get(length..) else { return Err(invalid()); };
@@ -206,7 +212,7 @@ impl Catalog {
                         }
                     }
                     if f.sql_body {
-                        for _ in sql::parse(&f.body)? { f.body_bindings.push(read_bindings(&mut parts)?); }
+                        for _ in sql::parse_stored(&f.body)? { f.body_bindings.push(read_bindings(&mut parts)?); }
                     }
                     if parts.next().is_some() { return Err(invalid()); }
                 }
@@ -216,7 +222,7 @@ impl Catalog {
                 self.install(oid, f)?;
             }
             Utility::Trigger(mut t) if tag != ROUTINE => {
-                t.enabled = tag == ENABLED;
+                t.enabled = if tag == ENABLED { fires } else { b'D' };
                 t.bindings=bindings;
                 t.oid = oid;
                 t.from_oid = from;
@@ -434,7 +440,7 @@ impl Engine {
             db.sql_arguments=true;
             let vars=f.args.iter().filter(|a|a.mode!="out").map(|a|self.typed_var(&a.name,a.ty,a.declared.domain,Value::Null)).collect::<Vec<_>>();
             db.parameters(&vars);
-            for mut stmt in sql::parse(&f.body)? {
+            for mut stmt in sql::parse_stored(&f.body)? {
                 let saved=db.begin_bindings(None,true)?;
                 db.routine_inputs(&mut stmt)?;
                 db.analyze(&stmt)?;
@@ -472,15 +478,18 @@ impl Engine {
     }
 
     /// The record of a trigger. Only a constraint trigger with a FROM table or
-    /// a constraint name of its own needs version 4, which has those.
+    /// a constraint name of its own needs version 4, which has those, and only
+    /// ENABLE REPLICA or ALWAYS needs version 5, which adds that letter.
     pub(super) fn save_trigger(&mut self, id: Option<u32>, t: &Trigger, src: &str) -> Result<u32, SqlError> {
-        let kind = if t.enabled { ENABLED } else { DISABLED };
-        if t.from_oid == 0 && t.renamed.is_empty() { return self.save_object(id,kind,t.table_oid,t.function_oid,src,&t.bindings); }
+        let kind = if t.enabled == b'D' { DISABLED } else { ENABLED };
+        let fires = matches!(t.enabled, b'R' | b'A');
+        if t.from_oid == 0 && t.renamed.is_empty() && !fires { return self.save_object(id,kind,t.table_oid,t.function_oid,src,&t.bindings); }
         let tx = self.batch.get_mut().as_mut().ok_or_else(no_transaction)?;
         let id = match id { Some(n) => n, None => tx.catalog_oid()? };
         let count = u16::try_from(t.bindings.len()).map_err(|_| SqlError::new("54000","too many stored expression dependencies".to_string()))?;
-        let mut bytes = vec![kind,4];
+        let mut bytes = vec![kind,if fires { 5 } else { 4 }];
         for part in [t.table_oid,t.function_oid,t.from_oid] { bytes.extend_from_slice(&part.to_le_bytes()); }
+        if fires { bytes.push(t.enabled); }
         let length = u8::try_from(t.renamed.len()).map_err(|_| SqlError::new("42622","constraint name is too long".to_string()))?;
         bytes.push(length);
         bytes.extend_from_slice(t.renamed.as_bytes());
@@ -739,8 +748,15 @@ impl Engine {
             Utility::Alter(proc_,name,args,action) => self.alter_routine(proc_,&name,args,action),
             Utility::RenameTrigger(name, table, new) => self.rename_trigger(&name, &table, &new),
             Utility::Enable(table, name, enabled) => {
-                let relation = self.ddl_table(&qualified(&table))?.oid;
+                let target = self.ddl_table(&qualified(&table))?;
+                let (relation,view) = (target.oid,target.view.as_ref().map_or(false,|v| !v.materialized));
                 self.require_owner(relation,"table",&table)?;
+                if view {
+                    let action = match enabled { b'D' => "DISABLE", b'R' => "ENABLE REPLICA", b'A' => "ENABLE ALWAYS", _ => "ENABLE" };
+                    let which = match name.as_str() { "all" => " ALL", "user" => " USER", _ => "" };
+                    return Err(SqlError::new("42809",format!("ALTER action {} TRIGGER{} cannot be performed on relation \"{}\"",action,which,qualified(&table).name))
+                        .with_detail("This operation is not supported for views.".to_string()));
+                }
                 self.guard_events(self.trigger_table(relation)?,"ALTER TABLE")?;
                 let all = matches!(name.as_str(), "all" | "user");
                 let handed = self.objects.triggers.values().find(|(t,_)| (all || t.name == name) && self.trigger_above(relation,&t.name) == Some(t.table_oid));
@@ -902,7 +918,7 @@ impl Engine {
         }
         let args = converted;
         self.check_constants(f,&args,&types,procedure)?;
-        let pin = literals::Pin { oid,result: result_type(f),arguments: types,pack,order };
+        let pin = literals::Pin { oid,result: result_type(f),arguments: types,pack,order,operator: 0 };
         self.note_call(at,&pin);
         // The arguments are in the order of the parameters already.
         let call = binder.pinned_call(&literals::Pin { order: Vec::new(),..pin },args,at)?;
@@ -1242,7 +1258,7 @@ impl Engine {
     /// bodies. A shadowing helper must not change an omitted argument.
     pub(super) fn argument_default(&self,text:&str,ids:Option<&[u32]>) -> Result<(Bound,Vec<u32>),SqlError> {
         self.stored(ids,|| {
-            let Some(Statement::Select(s))=sql::parse(&format!("SELECT ({})",text))?.pop() else { return Err(invalid()); };
+            let Some(Statement::Select(s))=sql::parse_stored(&format!("SELECT ({})",text))?.pop() else { return Err(invalid()); };
             let [SelectItem::Expr { expr,.. }]=s.items.as_slice() else { return Err(invalid()); };
             Binder::query(self,None,"DEFAULT expression").bind(expr)
         })
@@ -1269,7 +1285,8 @@ impl Engine {
     fn invoke_sql(&mut self,f:&Routine,args:Vec<Var>) -> Result<Vec<Row>,SqlError> {
         self.sql_arguments = true;
         let mut last = Rows::default();
-        for (i,mut stmt) in sql::parse(&f.body)?.into_iter().enumerate() {
+        let statements = if f.sql_body { sql::parse_stored(&f.body)? } else { sql::parse(&f.body)? };
+        for (i,mut stmt) in statements.into_iter().enumerate() {
             self.parameters(&args);
             if let Some(ids)=f.body_bindings.get(i) {
                 let saved=self.begin_bindings(Some(ids),true)?;

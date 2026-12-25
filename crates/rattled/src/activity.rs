@@ -154,6 +154,8 @@ impl Sessions for Registry {
 
     fn loaded(&self) -> Option<i64> { self.2.get().map(|c| c.loaded()) }
 
+    fn access_rules(&self) -> Option<String> { self.2.get().and_then(|c| c.access_rules()) }
+
     fn list(&self) -> Vec<Activity> { self.live().values().map(|b| b.row.clone()).collect() }
 
     fn lock_tables(&self) -> Vec<(u32, Arc<store::locks::Manager>)> {

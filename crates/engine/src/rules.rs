@@ -187,7 +187,7 @@ impl Engine {
         if self.objects.rules.list.is_empty() { return Ok(None); }
         let Ok(table) = self.lookup(name) else { return Ok(None); };
         let oid = table.oid;
-        let replica = self.settings.current("session_replication_role")?.as_deref() == Some("replica");
+        let replica = self.replica()?;
         let fires = self.objects.rules.list.values().any(|r| r.rel == oid && r.event == event && fires(r.enabled, replica));
         Ok(if fires { Some(oid) } else { None })
     }
@@ -365,6 +365,6 @@ impl Engine {
 
 }
 
-fn fires(enabled: u8, replica: bool) -> bool {
+pub(crate) fn fires(enabled: u8, replica: bool) -> bool {
     enabled == b'A' || enabled == if replica { b'R' } else { b'O' }
 }

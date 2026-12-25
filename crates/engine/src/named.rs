@@ -37,7 +37,7 @@ pub(super) struct Domain {
 }
 
 impl Domain {
-    fn bind_default(&self,e:&sql::Expr,db:literals::Session) -> Result<Bound,SqlError> {
+    pub(super) fn bind_default(&self,e:&sql::Expr,db:literals::Session) -> Result<Bound,SqlError> {
         let mut binder=default_binder(db);
         let b=binder.bind(e)?;
         let pos=b.pos;
@@ -45,7 +45,7 @@ impl Domain {
     }
 }
 
-fn bind_check(d: &Domain,e: &sql::Expr,db: literals::Session) -> Result<Bound,SqlError> {
+pub(super) fn bind_check(d: &Domain,e: &sql::Expr,db: literals::Session) -> Result<Bound,SqlError> {
     let mut scope = Scope::default();
     scope.columns.push(join::Slot { wire:None,name:"value".to_string(),table:String::new(),ty:d.ty,typmod:-1,origin:None });
     scope.visible.push(0);
@@ -516,7 +516,7 @@ impl Engine {
         // Reparse the standalone DDL so token offsets are local to the
         // history record, even in a multi-statement query.
         if let Data::Domain(d)=&mut ty.kind {
-            let Some(Statement::TypeDdl(_,mut change,_))=sql::parse(src)?.pop() else { return Err(invalid()); };
+            let Some(Statement::TypeDdl(_,mut change,_))=sql::parse_stored(src)?.pop() else { return Err(invalid()); };
             let mut edits=BTreeMap::new();
             let ops=match &mut change {
                 TypeAction::Domain(_,ops)=>ops.iter_mut().collect::<Vec<_>>(),
@@ -658,7 +658,7 @@ impl Engine {
     /// A type definition as it's stored: user types by pin, so that renaming
     /// one leaves the definitions that use it readable.
     fn pin_types(&self,src: &str) -> Result<String,SqlError> {
-        let Some(Statement::TypeDdl(_,action,_)) = sql::parse(src)?.pop() else { return Err(invalid()); };
+        let Some(Statement::TypeDdl(_,action,_)) = sql::parse_stored(src)?.pop() else { return Err(invalid()); };
         let named: Vec<&sql::TypeName> = match &action {
             TypeAction::Composite(fields) => fields.iter().map(|f| &f.1).collect(),
             TypeAction::Range(def) => vec![&def.subtype],

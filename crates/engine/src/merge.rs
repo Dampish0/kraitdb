@@ -409,7 +409,7 @@ impl Engine {
         for kind in [INSERT,UPDATE,DELETE] {
             if !plan.uses(kind) { continue; }
             let command = COMMANDS.get(kind).copied().unwrap_or("");
-            if self.objects.triggers.values().any(|(t,_)|t.enabled && t.instead && t.table_oid == plan.table.oid &&
+            if self.objects.triggers.values().any(|(t,_)|t.enabled != b'D' && t.instead && t.table_oid == plan.table.oid &&
                 t.events.iter().any(|e|e == command)) { instead = true; } else { other = true; }
         }
         if instead && other {

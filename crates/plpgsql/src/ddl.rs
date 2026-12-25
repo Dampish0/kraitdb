@@ -15,7 +15,8 @@ pub enum Utility {
     Do(String),
     Trigger(Trigger),
     DropTrigger(bool, String, String),
-    Enable(String, String, bool),
+    /// The new `tgenabled` letter of the named triggers.
+    Enable(String, String, u8),
     /// `ALTER TRIGGER name ON table RENAME TO new`.
     RenameTrigger(String, String, String),
     /// `ALTER FUNCTION` (`Some(false)`), `PROCEDURE` (`Some(true)`) or
@@ -75,7 +76,7 @@ pub struct Declared {
 /// Starts the word that stands for a user type in a stored definition. It
 /// holds the type's OID, so that renaming the type or moving it breaks
 /// nothing, and for a domain its base type and modifier, which never change.
-pub const TYPE_PIN: &str = "#type:";
+pub const TYPE_PIN: &str = sql::lexer::TYPE_PIN;
 
 /// `#type:OID`, or `#type:OID:BASE:MODIFIER` for a domain. BASE is the OID of
 /// a type, after `_` for an array of it. `[]` follows the word, not in it.
@@ -212,7 +213,8 @@ pub struct Trigger {
     pub bindings: Vec<u32>,
     pub function: String,
     pub args: Vec<String>,
-    pub enabled: bool,
+    /// `pg_trigger.tgenabled`: `O`rigin, `D`isabled, `R`eplica or `A`lways.
+    pub enabled: u8,
     pub replace: bool,
     /// The REFERENCING clause: whether NEW, whether TABLE, and the name.
     pub referencing: Vec<(bool,bool,String)>,
@@ -455,7 +457,7 @@ impl Cursor<'_> {
     }
 
     fn trigger(&mut self, replace: bool, constraint: bool) -> Result<Trigger> {
-        let mut t = Trigger { name: self.id()?, before: !constraint && self.eat("before"), enabled: true, replace, constraint, ..Trigger::default() };
+        let mut t = Trigger { name: self.id()?, before: !constraint && self.eat("before"), enabled: b'O', replace, constraint, ..Trigger::default() };
         if !t.before && !constraint && self.eat("instead") {
             self.need("of")?;
             t.instead = true;
@@ -576,8 +578,11 @@ pub fn parse_utility(src: &str) -> Result<Utility> {
             let table = p.object()?;
             let enable = p.eat("enable");
             if !enable { p.need("disable")?; }
+            let fires = if !enable { b'D' } else if p.eat("replica") { b'R' } else if p.eat("always") { b'A' } else { b'O' };
             p.need("trigger")?;
-            Utility::Enable(table, p.id()?, enable)
+            // ALL and USER are reserved words, and no trigger name follows REPLICA or ALWAYS.
+            if matches!(fires, b'R' | b'A') && matches!(p.word(0), "all" | "user") { return Err(p.bad()); }
+            Utility::Enable(table, p.id()?, fires)
         }
     } else {
         let create = p.eat("create");

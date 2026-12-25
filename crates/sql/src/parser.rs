@@ -22,7 +22,7 @@ mod interval;
 mod statistics;
 
 use crate::ast::*;
-use crate::lexer::{tokenize, Token, TokenKind};
+use crate::lexer::{check_reserved, tokenize, Token, TokenKind};
 use types::{codes, SqlError};
 
 /// How deeply parentheses, function calls, `CASE`, `NOT` and unary operators may nest.
@@ -857,6 +857,12 @@ pub fn parse(src: &str) -> Result<Vec<Statement>, SqlError> {
     parse_in(src, None)
 }
 
+/// Like `parse`, for the source of a stored definition: it may name objects
+/// by OID, which `parse` refuses. Never for text that a user can write.
+pub fn parse_stored(src: &str) -> Result<Vec<Statement>, SqlError> {
+    statements(src, tokenize(src)?, None)
+}
+
 /// A query for the value of the variable `name`, or of the field `name` of
 /// `row`, with the part at `path` replaced by the expression `value`.
 pub fn parse_place(row: Option<&str>, name: &str, path: &str, value: &str) -> Result<Select, SqlError> {
@@ -879,6 +885,11 @@ pub fn parse_place(row: Option<&str>, name: &str, path: &str, value: &str) -> Re
 /// whose first part is that database resolves as `schema.name`.
 pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let tokens = tokenize(src)?;
+    check_reserved(&tokens)?;
+    statements(src, tokens, catalog)
+}
+
+fn statements<'a>(src: &'a str, tokens: Vec<Token>, catalog: Option<&'a str>) -> Result<Vec<Statement>, SqlError> {
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
     let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog, into: None, branches: 0, system_columns: 0, untyped: false };
     let mut statements = Vec::new();
@@ -903,6 +914,7 @@ pub fn parse_in<'a>(src: &'a str, catalog: Option<&'a str>) -> Result<Vec<Statem
 /// PL declarations use the same modifiers, array syntax and temporal names as SQL.
 pub fn parse_type(src: &str) -> Result<TypeName, SqlError> {
     let tokens = tokenize(src)?;
+    check_reserved(&tokens)?;
     let eof = Token { kind: TokenKind::Eof, start: src.len(), end: src.len() };
     let mut parser = Parser { src, tokens, pos: 0, depth: 0, query_depth: 0, tallest: std::cell::Cell::new(0), below: 0, cte_count: 0, eof, catalog: None, into: None, branches: 0, system_columns: 0, untyped: false };
     let ty = parser.type_name()?;

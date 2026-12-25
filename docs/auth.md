@@ -47,6 +47,13 @@ Use one record per line. A TCP record has five fields, `host DATABASE USER ADDRE
 
 Failed authentication never falls through to another rule. Wrong passwords, unknown users and incompatible verifiers give `FATAL 28P01` for a completed exchange. Absent or unusable SCRAM credentials get a mock exchange with a per-user salt stable until restart. Missing users under `md5` also negotiate SCRAM. Mixed verifier types and nondefault iteration counts can therefore be visible during negotiation. Use consistent SCRAM settings for all users.
 
+`pg_hba_file_rules` shows the file given to `--hba` as it is now, which after
+an edit isn't necessarily what the server has loaded. Only superusers read it
+(42501). A line that doesn't parse has its number and `error`, in rattleDB's
+words, and NULL elsewhere. Without `--hba` the server trusts every connection
+and the view has no rows. A file that can't be read is 58P01. The rules hold
+no secrets, and broken lines aren't echoed.
+
 ## Client authentication
 
 The CLI uses `PGPASSWORD`. Base backup and WAL streaming use

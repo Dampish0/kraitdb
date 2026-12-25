@@ -102,8 +102,9 @@ Known differences, kept out of those files:
 | Built-in support function of an aggregate or operator outside the listed ones | accepted | 42883 |
 | `CREATE OPERATOR CLASS`, `OPERATOR FAMILY` | accepted | 0A000 |
 | Operator naming a commutator or negator that doesn't exist yet | shell operator | the name is kept, no row |
-| `DROP OPERATOR` of one that a CHECK, default or index uses | refused (2BP01) | accepted: the stored expression holds the function |
-| `DROP OPERATOR`, `ALTER OPERATOR ... SET SCHEMA` of one that a view uses | refused; the view follows | accepted: the view looks the written name up again |
+| `DROP OPERATOR` of one that only a table expression stored before rattleDB recorded operators uses, or a quantified `x op ANY (...)` in a CHECK, default or index | refused (2BP01) | accepted: the stored expression holds only the function or the written name |
+| `DROP OPERATOR` of one that only a SQL-standard function body or an argument default uses | refused (2BP01) | accepted |
+| `ALTER OPERATOR ... SET SCHEMA` of one that a view uses | the view follows | accepted: the view looks the written name up again |
 | `regoperator`, `regprocedure` | read names too | print only; `'f(int)'::regprocedure` is 22P02 |
 | A built-in function over a type with an implicit cast (`abs(money2)`) | takes it | 42883 |
 | Errors in SQL inside a PL/pgSQL body | at CREATE | at the call |
@@ -136,11 +137,13 @@ Known differences, kept out of those files:
 | BEFORE STATEMENT triggers of several writers in one WITH | fire as each writer starts | may fire in another order |
 | AFTER ROW triggers of a writer in a WITH and of the query that reads its rows | fire in turns, row by row | the writer's fire first |
 | `login` event triggers | run at login | `CREATE EVENT TRIGGER ... ON login` returns `0A000` |
-| `ENABLE REPLICA` event triggers, `session_replication_role = replica` | the setting can be changed | it can't, so these fire only while applying a subscription |
+| A user operator in a policy clause without a subquery | accepted | 42883 at CREATE POLICY |
+| Deferrable UNIQUE and exclusion constraints under `session_replication_role = replica` | not checked, since internal triggers do it | enforced |
 | `DROP TABLE a, b` in `pg_event_trigger_dropped_objects()` | lists `b` first | lists `a` first |
 | `DROP ROLE` of a role that owns an event trigger | refused (`2BP01`) | accepted |
 | `time(7)`, `timestamp(7)`, `interval(7)` | warns and uses 6 | uses 6 without the warning |
 | Type modifiers of composite type fields, `(v varchar(3))` | enforced | ignored |
+| A quoted name that starts with `#user:` or `#type:` | accepted | 42939; stored definitions use these |
 | `client_encoding` other than UTF8, LATIN1 and SQL_ASCII | converts | 22023 |
 | `CREATE INDEX ... USING` an index access method made with `CREATE ACCESS METHOD` | builds the index | 42704 |
 | `default_table_access_method` naming such a method, as `pg_dump` writes for its tables | accepted | refused; only `heap` |

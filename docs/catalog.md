@@ -69,7 +69,7 @@ nothing of it is stored.
 | 246 | Column statistics target from `SET STATISTICS`, version 1 |
 | 247 | Installed extension (name, version), version 1 |
 | 241 | Routine, versions 1 through 3 |
-| 242 | Enabled trigger, versions 1 through 4 |
+| 242 | Enabled trigger, versions 1 through 5 |
 | 243 | Disabled trigger, versions 1 through 4 |
 | 244 | Sequence. Version 1 belongs to public. Version 2 prefixes the encoded row with a little-endian u32 namespace OID. |
 
@@ -248,6 +248,22 @@ follows the function OID, then the constraint's name (a length byte and UTF-8,
 empty when it is the trigger's). The rest is as in version 3, and the count can
 be zero. Older servers refuse version 4, and a constraint trigger's
 SQL in any version.
+Version 5 is only written for a trigger that is `ENABLE REPLICA` or `ENABLE
+ALWAYS`, under tag 242: version 4 with one byte, `R` or `A`, after the FROM
+table's OID. Disabled triggers and ordinary enabled ones keep the form that
+they had, so an old directory opens unchanged and is only rewritten when a
+trigger changes. A server from before version 5 refuses such a record with
+XX001 `invalid table definition in rattleDB catalog` and doesn't open the
+directory. Enable the trigger normally or disable it before going back.
+
+A stored table expression calls a user function as `#user:OID:RESULT:ARGS:PACK`,
+with `:ORDER` for named arguments. For a user operator the order, possibly
+empty, is followed by `:` and the operator's OID, and the function may be a
+built-in one. Older servers refuse that form. Expressions written before it
+have no operator OID and open as before.
+These names, and `#type:OID` for types, go past a schema's USAGE, so SQL
+that a user writes can't hold them (42939): `sql::parse` refuses them, and
+only `sql::parse_stored`, for the source of a definition, reads them.
 Quoted bodies use runtime resolution. Recreate legacy conditional triggers
 to record the intended bindings. They use the bootstrap namespace until then.
 Record size limits still apply. There is no downgrade.

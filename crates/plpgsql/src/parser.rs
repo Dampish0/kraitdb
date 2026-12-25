@@ -207,6 +207,7 @@ pub(super) enum Op {
 
 pub fn parse(src: &str) -> Result<Program> {
     let mut p = Cursor::new(src)?;
+    sql::lexer::check_reserved(&p.tokens)?;
     let root = p.statement(0)?;
     if !matches!(root.1, Op::Block(..)) { return Err(p.bad()); }
     p.eat(";");

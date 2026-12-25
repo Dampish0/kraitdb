@@ -297,7 +297,16 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
             else {
                 let mut args = args.iter().map(|e|expression(db,e)).collect::<Option<Vec<_>>>()?;
                 crate::search::deparse_config(name,&mut args);
-                let name = match literals::Pin::read(name) {
+                let pin = literals::Pin::read(name);
+                if let Some(o) = pin.as_ref().and_then(|p| db.objects.operators.get(&p.operator)) {
+                    let symbol = db.operator_shown(o);
+                    return Some(match args.as_slice() {
+                        [left,right] => format!("({} {} {})",left,symbol,right),
+                        [right] => format!("({} {})",symbol,right),
+                        _ => return None,
+                    });
+                }
+                let name = match pin {
                     Some(p) => {
                         if let Some(n) = p.pack {
                             let last = args.split_off(n.min(args.len())).join(", ");
@@ -317,7 +326,7 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
 /// A trigger's WHEN condition. PostgreSQL always names the row.
 pub(crate) fn trigger_condition(db: &Engine,t: &Table,src: &str,pretty: bool) -> Option<String> {
     let source = format!("SELECT ({})",src);
-    let mut statement = sql::parse(&source).ok()?.pop();
+    let mut statement = sql::parse_stored(&source).ok()?.pop();
     let Some(Statement::Select(s)) = &mut statement else { return None; };
     let Some(SelectItem::Expr {expr,..}) = s.items.first_mut() else { return None; };
     let tokens = sql::lexer::tokenize(&source).ok()?;

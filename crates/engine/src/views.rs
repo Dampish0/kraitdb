@@ -195,7 +195,7 @@ pub(super) struct Bindings {
 
 impl Definition {
     pub fn query(&self, db: &Engine) -> Result<Select,SqlError> {
-        let mut s = match sql::parse(&self.source)?.pop() {
+        let mut s = match sql::parse_stored(&self.source)?.pop() {
             Some(Statement::Select(s)) => s,
             _ => return Err(invalid()),
         };
@@ -1043,7 +1043,7 @@ impl Engine {
     /// The query of `v` as PostgreSQL prints it: with the casts that it adds,
     /// each name as it is now, and in its layout.
     fn view_text(&self, t: &Table, v: &Definition, pretty: bool) -> Option<String> {
-        let mut old = match sql::parse(&v.source).ok()?.pop() { Some(Statement::Select(s)) => s, _ => return None };
+        let mut old = match sql::parse_stored(&v.source).ok()?.pop() { Some(Statement::Select(s)) => s, _ => return None };
         let mut query = v.query(self).ok()?;
         let facts = self.view_facts(t.oid,v,&query)?;
         // Loading the definition gave these relations their former names.
@@ -1062,7 +1062,7 @@ impl Engine {
     /// columns have new names too, a list of the old ones follows the alias.
     fn current_source(&self, v: &Definition) -> Option<String> {
         use system::quote;
-        let mut old = match sql::parse(&v.source).ok()?.pop() { Some(Statement::Select(s)) => s, _ => return None };
+        let mut old = match sql::parse_stored(&v.source).ok()?.pop() { Some(Statement::Select(s)) => s, _ => return None };
         let mut new = v.query(self).ok()?;
         let mut edits = BTreeMap::new();
         for (a,b) in references(&mut old).into_iter().zip(references(&mut new)) {
