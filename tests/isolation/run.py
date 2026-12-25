@@ -297,6 +297,8 @@ def schedules():
     yield from xids()
     yield from waits()
     yield from advisory()
+    yield from soft_deadlocks()
+    yield from late_parents()
     yield from notifications()
     yield from definitions()
     yield from open_definitions()
@@ -642,6 +644,28 @@ def merges():
             yield f"merge/{label}/first/{decision}", [("r", level), ("s", level), ("s", PAIR), ("r", add),
                 ("s", "@wait update iso_pair set v=v+100 where k=1"), ("r", decision), ("s", "@drain"),
                 ("s", PAIR), ("s", "commit"), ("w", PAIR)]
+
+
+def soft_deadlocks():
+    """A cycle that only the order of a lock's line makes: the waiter behind
+    passes it, as PostgreSQL reorders the queue."""
+    hold = "select pg_advisory_xact_lock(77)"
+    index = "create index iso_soft on iso_pair(v)"
+    change = "update iso_pair set v=v+1 where k=1"
+    yield "soft/advisory", [("s", "begin"), ("s", hold), ("r", "begin"), ("r", change),
+        ("r", "@wait " + hold), ("w", "@wait " + index), ("s", "update iso_a set v=v+1 where k=1"),
+        ("s", "commit"), ("r", "@drain"), ("r", "commit"), ("w", "@drain"), ("w", "drop index iso_soft")]
+
+
+def late_parents():
+    """A child of a parent that was deleted after the snapshot."""
+    child = "insert into iso_child values(1)"
+    for level, begin in [("rc", "begin"), ("rr", RR), ("serializable", "begin isolation level serializable")]:
+        for label, statement in [("insert", child), ("copy", "@copy copy iso_child from stdin\n1\n"),
+                                 ("deferred", "insert into iso_defer values(1)")]:
+            yield f"late_parent/{label}/{level}", [("r", begin), ("r", PAIR),
+                ("w", "delete from iso_pair where k=1"), ("r", statement), ("r", "commit"),
+                ("s", "select k from iso_child union all select k from iso_defer")]
 
 
 def writers():
@@ -1003,6 +1027,25 @@ def run(conn, sql):
     return [result.status, rows] + ([heard] if heard else [])
 
 
+def wait_until_blocked(watch, conn, statement):
+    """Until the server shows the statement waiting for a lock, since a loaded
+    machine can take long to get it there. A wait that pg_blocking_pids does
+    not show is left the time it has had after two seconds."""
+    time.sleep(.045)
+    end = time.monotonic() + 2
+    ask = f"select cardinality(pg_blocking_pids({conn.backend_pid})) > 0"
+    watch.sock.settimeout(.5)
+    while not statement.done() and time.monotonic() < end:
+        try:
+            if watch.query(ask)[0].rows == [["t"]]:
+                return
+        except pgclient.ProtocolError:
+            # rattleDB makes even this question wait behind a request for the
+            # whole database, so the statement has made one.
+            return
+        time.sleep(.005)
+
+
 def sender(conn, pid):
     return "self" if pid == conn.backend_pid else "another"
 
@@ -1036,8 +1079,9 @@ def main():
                     for i, (n, sql) in enumerate(steps):
                         try:
                             if sql.startswith("@wait "):
-                                waits[n] = pool.submit(run, sessions[n], sql[6:])
-                                time.sleep(.045)
+                                with connect() as watch:
+                                    waits[n] = pool.submit(run, sessions[n], sql[6:])
+                                    wait_until_blocked(watch, sessions[n], waits[n])
                                 assert not waits[n].done(), waits[n].result()
                                 result = "blocked"
                             elif sql == "@drain":

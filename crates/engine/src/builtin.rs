@@ -53,6 +53,10 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
         _ => {}
     }
     let name = match &b.kind { Kind::Call(name,_) => name.as_str(), _ => return None };
+    if let Some(oid) = name.strip_prefix("#pseudo") {
+        let oid: u32 = oid.parse().ok()?;
+        return Some((oid,if oid == 2275 { -2 } else { -1 }));
+    }
     Some(match name {
         "pg_get_userbyid"|"current_user"|"current_role"|"user"|"session_user"|"current_database"|
         "current_schema"|"current_catalog"|"pg_encoding_to_char"|"pg_client_encoding"|"cast_name" => (19,64),

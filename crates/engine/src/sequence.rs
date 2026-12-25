@@ -717,8 +717,8 @@ impl Engine {
         let found = self.dependents_of(&[table.oid],gone);
         self.tables.remove(&table.key());
         let mut found = found?;
-        found.retain(|f| matches!(f.what,Dependent::Function { .. } | Dependent::Attribute { .. }
-            | Dependent::Type { .. } | Dependent::Trigger { .. }));
+        // Views are reported with the foreign keys, by `dependents`.
+        found.retain(|f| !matches!(f.what,Dependent::View { .. }));
         for f in &found { out.add(f.label.clone(),&f.on); }
         if cascade { self.remove_dependents(found)?; }
         Ok(())
@@ -758,11 +758,13 @@ impl Engine {
                 Dependent::Attribute { id,name } => {
                     let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };
                     let change = sql::TypeAction::DropAttribute(name.clone(),true,true);
+                    let before = match &ty.kind { named::Data::Composite(fields) => fields.clone(), _ => Vec::new() };
                     ty.alter(&change,&named::stored_type)?;
                     ty.history.push(format!("ALTER TYPE {}.{} DROP ATTRIBUTE {}",
                         system::quote(self.space_name(ty.schema)),system::quote(&ty.name),system::quote(&name)));
                     ty.save(self.batch.get_mut().as_mut().ok_or_else(no_transaction)?,id)?;
                     self.objects.types.insert(id,ty);
+                    self.revalidate(id,&change,&before)?;
                 }
                 Dependent::DomainCheck { id,rule } => {
                     let Some(mut ty) = self.objects.types.get(&id).cloned() else { continue; };

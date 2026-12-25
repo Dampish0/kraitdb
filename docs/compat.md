@@ -88,6 +88,9 @@ a type lookup on a materialized view, a foreign data wrapper, two extension
 tests, the order of ties in `ORDER BY field[1]`, the line count of a UNION's
 EXPLAIN and one constraint test whose result is missing from the log.
 
+The order of ties is not a gap that can be closed: neither server promises
+one, and PostgreSQL's is that of its unstable quicksort over the nine rows.
+
 ## ORM catalog queries and time zones
 
 [Qualified names](query.md#qualified-names) (`schema.table.column`,
@@ -112,13 +115,9 @@ Known differences, kept out of those files:
 | Whole row of a table in an error message (`upper(t)`, `max(t)`, `t + 1`) | names the row type | says `record` |
 | `pg_typeof` of a `record` variable, or of a domain variable | the row type, the domain | `record`, the base type |
 | `t.f` for a built-in function `f` other than `count`, `to_json`, `to_jsonb` and `row_to_json` | accepted | 42703 |
-| `ADD` or `DROP ATTRIBUTE` of a composite type that a column holds | changes the type | 0A000 |
 | `RENAME ATTRIBUTE` that a view uses | the view follows | 0A000 |
 | `DROP TYPE` of a type that a `CHECK` or an index names only after `RETURNING` | not always recorded: it can drop the type and then fail with `cache lookup failed` | 2BP01 |
 | A SQL function returning `record` whose columns don't match the call | 42P13 or 22001 with a `during startup` context, before its statements run | the same error without the context, after they ran (and are rolled back) |
-| `DROP TABLE` when a stored expression elsewhere casts to the table's row type | 2BP01 | accepted |
-| `information_schema.columns` | leaves out materialized views | lists them |
-| `COMMENT ON` a language | accepted | 0A000 |
 | `lo_import`, `lo_export` of server files ([large objects](large_objects.md)) | accepted for a superuser | 0A000 |
 | Collations that don't compare bytes (`en_US`, ICU, nondeterministic) | accepted | 42704, or 0A000 for `CREATE COLLATION` ([settings](settings.md#collations)) |
 | Conflicting implicit collations, and explicit ones across `CASE`, `UNION` or function arguments | 42P22, 42P21 | accepted |
@@ -148,7 +147,8 @@ Known differences, kept out of those files:
 | `pg_get_viewdef` of a view with SQL/JSON aggregates, `row(t.*)`, a SEARCH or CYCLE clause or a VARIADIC argument | prints the parsed query | prints the source text |
 | `AT TIME ZONE`, `TRIM` and `SUBSTRING ... FROM` in a stored CHECK, default or index expression, printed back | SQL syntax | the plain function call |
 | `'z'::"char"` | type `"char"` | bpchar |
-| `array_agg(name)`, `ARRAY(SELECT name ...)` | `name[]` (1003) | `text[]` (1009) |
+| `coalesce(name_column, "char_column")` | 42804 | the `name` value |
+| A view or `CREATE TABLE AS` column made of `NULL::anyarray`, `anyelement`, `"any"`, `record` or `cstring` | 42P16 | a `text` column |
 | `CASE ... THEN NULL ELSE name_col END` over a system catalog's column | name | text |
 | pg_attribute system columns (ctid, xmin, ...) | listed | absent (the columns themselves are readable) |
 | More than 500 `UNION`s in a chain, 128 queries nested in each other, or nested expressions over 5,000 operators deep in total (long chains of AND or OR don't count) | accepted while its stack allows | 54001; a VALUES list has no such limit |
@@ -178,8 +178,7 @@ Known differences, kept out of those files:
 | Deferrable UNIQUE and exclusion constraints under `session_replication_role = replica` or `DISABLE TRIGGER ALL` | not checked, since internal triggers do it | enforced |
 | The internal triggers of foreign keys in `pg_trigger` | listed | not listed; `ENABLE` and `DISABLE TRIGGER ALL` do switch the keys |
 | `DROP TABLE a, b` in `pg_event_trigger_dropped_objects()` | lists `b` first | lists `a` first |
-| `time(7)`, `timestamp(7)`, `interval(7)` | warns and uses 6 | uses 6 without the warning |
-| Type modifiers of composite type fields, `(v varchar(3))` | enforced | ignored |
+| `time(7)` and the like in a column definition | warns twice | warns once |
 | A quoted name that starts with `#user:` or `#type:` | accepted | 42939; stored definitions use these |
 | `client_encoding` other than UTF8, LATIN1 and SQL_ASCII | converts | 22023 |
 | `CREATE INDEX ... USING` an index access method made with `CREATE ACCESS METHOD` | builds the index | 42704 |
@@ -433,8 +432,7 @@ changed. The `fts_*` and `search_*` e2e cases are recorded from PostgreSQL 17.11
 `ALTER TYPE ... CASCADE` changes the typed tables with the type, and dropping
 the type, its schema or its owner's objects with `CASCADE` drops them.
 Identity and collation options on their columns raise `0A000`. The columns
-keep the length and precision of the type's attributes; a cast such as
-`ROW('abcd')::type` does not enforce them, which PostgreSQL does.
+keep the length and precision of the type's attributes.
 
 ## Extensions
 

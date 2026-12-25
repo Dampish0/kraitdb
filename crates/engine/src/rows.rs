@@ -189,8 +189,9 @@ impl Engine {
                 Field { name: c.name.clone(), ty: c.ty, modifier: c.max_length, domain: c.domain }).collect());
         }
         let domains = self.objects.types.get(&oid).map(|t| t.domains.as_slice()).unwrap_or_default();
+        let modifiers = self.objects.types.get(&oid).map(|t| t.modifiers.as_slice()).unwrap_or_default();
         Some(self.row_fields(oid)?.into_iter().enumerate().map(|(i, (name, ty))|
-            Field { name, ty, modifier: None, domain: domains.get(i).copied().unwrap_or(0) }).collect())
+            Field { name, ty, modifier: modifiers.get(i).copied().flatten(), domain: domains.get(i).copied().unwrap_or(0) }).collect())
     }
 
     /// One row from the object `doc`: a column it lacks keeps its value in

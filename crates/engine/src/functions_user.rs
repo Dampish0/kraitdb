@@ -379,7 +379,7 @@ impl Engine {
         if f.schema == temporary::TEMP { return Err(SqlError::new("0A000","temporary routines are not supported".to_string())); }
         self.check_options(&f,&f.options)?;
         if self.settings.current("check_function_bodies")?.as_deref() != Some("off") {
-            let checked = if f.language == "plpgsql" { plpgsql::parse(&f.body).map(drop) } else { sql::parse(&f.body).map(drop) };
+            let checked = if f.language == "plpgsql" { plpgsql::parse(&f.body).map(drop) } else { sql::parse_in(&f.body,Some(&self.settings.database)).map(drop) };
             // The position is in the statement, where the body is written as it is.
             checked.map_err(|mut e| {
                 e.position = e.position.and_then(|p| src.find(&f.body).and_then(|at| at.checked_add(p)));
@@ -1297,7 +1297,7 @@ impl Engine {
     fn invoke_sql(&mut self,f:&Routine,args:Vec<Var>) -> Result<Vec<Row>,SqlError> {
         self.sql_arguments = true;
         let mut last = Rows::default();
-        let statements = if f.sql_body { sql::parse_stored(&f.body)? } else { sql::parse(&f.body)? };
+        let statements = if f.sql_body { sql::parse_stored(&f.body)? } else { sql::parse_in(&f.body,Some(&self.settings.database))? };
         for (i,mut stmt) in statements.into_iter().enumerate() {
             self.parameters(&args);
             if let Some(ids)=f.body_bindings.get(i) {
@@ -1597,7 +1597,7 @@ impl Engine {
         };
         let plan = if let Some(p) = cached { p } else {
             let mut last = Rows::default();
-            let mut statements = sql::parse(text)?.into_iter().peekable();
+            let mut statements = sql::parse_in(text,Some(&self.settings.database))?.into_iter().peekable();
             while let Some(stmt) = statements.next() {
                 if dynamic && procedures::control(&stmt).is_some() {
                     return Err(SqlError::new("0A000", "EXECUTE of transaction commands is not implemented".to_string()));
@@ -1690,7 +1690,7 @@ impl Spi for Engine {
         let saved = self.params.take();
         let names = std::mem::take(&mut self.locals);
         self.parameters(vars);
-        let result = sql::parse(text).and_then(|statements| match statements.as_slice() {
+        let result = sql::parse_in(text,Some(&self.settings.database)).and_then(|statements| match statements.as_slice() {
             [statement] => self.advance().and_then(|_| self.open_query(name,text,statement,scroll)),
             _ => Err(SqlError::new("42P11", if dynamic { "cannot open multi-query plan as cursor" }
                 else { "syntax error in cursor query" }.to_string())),

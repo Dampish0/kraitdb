@@ -49,6 +49,10 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         }
         Kind::TypeOf(arg) => {
             eval(engine,arg,row,aggregates)?;
+            if let Kind::Call(name,_) = &arg.kind {
+                if name == "#pseudo2277" { return Ok(Value::Text("anyarray".to_string())); }
+                if name == "#pseudo2275" { return Ok(Value::Text("cstring".to_string())); }
+            }
             let seen = arg.wire().or_else(|| crate::builtin::wire(arg).map(|w| w.0)
                 .filter(|&o| crate::builtin_domains::is_wire(o) || crate::vectors::label(o).is_some()));
             if let Some(name) = seen.and_then(crate::vectors::label) { return Ok(Value::Text(name.to_string())); }
@@ -92,8 +96,10 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 engine.engine.check_domain(id.parse().map_err(|_| crate::no_transaction())?,&v)?;
                 return Ok(v);
             }
+            if name.starts_with("#pseudo") { return Ok(Value::Null); }
             if name == "#named" {
-                return engine.engine.named_value(b.ty,values.first().unwrap_or(&Value::Null));
+                let value = values.first().unwrap_or(&Value::Null);
+                return if values.len() > 1 { engine.engine.named_cast(b.ty,value) } else { engine.engine.named_value(b.ty,value) };
             }
             if name.starts_with("#enum_") { return engine.engine.enum_function(name,b.ty,&values); }
             if crate::builtin::signature(name,values.len()).is_some() || name.starts_with("cast_") || name.starts_with("regout_") {
