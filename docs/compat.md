@@ -73,7 +73,8 @@ PostgreSQL tests.
 | Prisma 7.10.1 | 1,338 | 1,237 |
 | Rails 8.1.4.1 Active Record | 10,158 | 10,137 |
 
-Three quarters of the gaps in Prisma come from the missing `xml` type.
+Three quarters of the gaps in Prisma came from the missing `xml` type, which
+was added after this run ([XML](xml.md)).
 
 Of the 21 gaps in Rails, 15 need a missing feature: `xml` (5), `ltree` (4) and
 foreign tables (6). Three hang until they time out: they change the schema of
@@ -147,6 +148,7 @@ Known differences, kept out of those files:
 | `pg_temp.x` in CREATE TYPE, DOMAIN, FUNCTION | temporary object | refused |
 | `pg_get_viewdef` of a view with SQL/JSON aggregates, `row(t.*)`, a SEARCH or CYCLE clause or a VARIADIC argument | prints the parsed query | prints the source text |
 | `AT TIME ZONE`, `TRIM` and `SUBSTRING ... FROM` in a stored CHECK, default or index expression, printed back | SQL syntax | the plain function call |
+| `XMLTABLE`, `XMLSERIALIZE ... INDENT`, the `table_to_xml` family, XPath's `namespace` axis and `id()` ([XML](xml.md#xpath)) | supported | 0A000, or 42883 for the family |
 | `'z'::"char"` | type `"char"` | bpchar |
 | `coalesce(name_column, "char_column")` | 42804 | the `name` value |
 | A view or `CREATE TABLE AS` column made of `NULL::anyarray`, `anyelement`, `"any"`, `record` or `cstring` | 42P16 | a `text` column |

@@ -497,7 +497,7 @@ impl AggState {
         }
         // The other states have a size that the input doesn't change.
         if let Accumulator::Collect(..) | Accumulator::Array(..) | Accumulator::Object(..) | Accumulator::Strings(_)
-            | Accumulator::Bytes(_) | Accumulator::Ranges(..) = &self.value {
+            | Accumulator::Bytes(_) | Accumulator::Ranges(..) | Accumulator::Xml(_) = &self.value {
             let item = if matches!(self.value,Accumulator::Strings(_) | Accumulator::Bytes(_)) { 0 }
                 else { std::mem::size_of::<Value>() };
             engine.hold(item.saturating_add(memory::value_bytes(&value,0)).saturating_add(memory::value_bytes(&sep,0)))?;
@@ -626,6 +626,8 @@ enum Accumulator {
     Fold(&'static str,Value),
     Bytes(Option<Vec<u8>>),
     Strings(Option<String>),
+    /// The values of `xmlagg`, joined at the end.
+    Xml(Vec<String>),
     Count(i64),
     SumInt(Option<i64>),
     Numbers(numeric::Accumulator),
@@ -663,6 +665,7 @@ impl Accumulator {
             },
             AggFunc::StringAgg if spec.ty == Type::Bytea => Accumulator::Bytes(None),
             AggFunc::StringAgg => Accumulator::Strings(None),
+            AggFunc::XmlAgg => Accumulator::Xml(Vec::new()),
             AggFunc::Min | AggFunc::Max | AggFunc::BoolAnd | AggFunc::BoolOr | AggFunc::Any => Accumulator::Extreme(Value::Null),
         }
     }
@@ -747,6 +750,7 @@ impl Accumulator {
                     } else { *buf = Some(bytes); }
                 }
             }
+            Accumulator::Xml(values) => if let Value::Xml(s) = value { values.push(s); }
             Accumulator::Strings(buf) => {
                 if let Value::Text(s) = value {
                     match buf {
@@ -808,6 +812,7 @@ impl Accumulator {
             Accumulator::Object(a,false,..) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),
             Accumulator::SumFloat(s) => s.map(Value::Float8).unwrap_or(Value::Null),
             Accumulator::Strings(s) => s.map(Value::Text).unwrap_or(Value::Null),
+            Accumulator::Xml(values) => crate::xml_sql::aggregated(&values),
             Accumulator::Extreme(v) => v,
             Accumulator::User(_) => return Err(crate::scalar::bad()),
         })

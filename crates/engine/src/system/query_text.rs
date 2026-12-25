@@ -374,7 +374,7 @@ impl<'a> Printer<'a> {
                         if *together { self.put("ROWS FROM("); }
                         for (n,c) in calls.iter().enumerate() {
                             if n > 0 { self.put(", "); }
-                            let plain = matches!(c.kind,Form::Call(_) | Form::Shaped(..) | Form::Keyword(_) | Form::List(..));
+                            let plain = matches!(c.kind,Form::Call(_) | Form::Shaped(..) | Form::Keyword(_) | Form::List(..) | Form::Xml(_));
                             if plain { self.expr(c,true)?; } else {
                                 self.put("CAST(");
                                 self.expr(c,true)?;
@@ -689,6 +689,12 @@ impl<'a> Printer<'a> {
                 self.put(&format!(".{}",quote(name)));
             }
             Form::Shaped(shape,args) => self.shaped(*shape,args)?,
+            Form::Xml(pieces) => {
+                for (words,arg) in pieces {
+                    self.put(words);
+                    if let Some(arg) = arg { self.expr(arg,true)?; }
+                }
+            }
             Form::Collate(arg,name) => {
                 self.open();
                 self.part(arg,implicit,Around::Other)?;

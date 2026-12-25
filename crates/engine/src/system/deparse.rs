@@ -164,7 +164,7 @@ pub(crate) fn settled(db: &Engine, place: Place, e: &sql::Expr, facts: &literals
     }?;
     let mut printer = Printer::new(db,pretty);
     printer.alone(&node,matches!(place,Place::Trigger(_)))?;
-    let called = matches!(node.kind,query_tree::Form::Call(_) | query_tree::Form::Shaped(..) | query_tree::Form::List(..) | query_tree::Form::Keyword(_));
+    let called = matches!(node.kind,query_tree::Form::Call(_) | query_tree::Form::Shaped(..) | query_tree::Form::Xml(_) | query_tree::Form::List(..) | query_tree::Form::Keyword(_));
     Some((printer.out,called))
 }
 

@@ -1,0 +1,706 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create table xd(d xml);
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+insert into xd values('<r xmlns:q=''urn:q'' a=''1'' b=''x y'' xml:lang=''en-GB''><i n=''1''>10</i><i n=''2''>2.5</i><q:i>z</q:i><t> a  b </t><e><f>1999/04/01</f><f/></e><!--c--><?p d?>tail<![CDATA[<raw>]]></r>');
+--
+tag: INSERT 0 1
+
+=== #3 (line 4)
+select xpath('string(1 div 3)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0.333333333333333}
+tag: SELECT 1
+
+=== #4 (line 5)
+select xpath('string(0.1+0.2)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0.3}
+tag: SELECT 1
+
+=== #5 (line 6)
+select xpath('string(10000000000)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1e+10}
+tag: SELECT 1
+
+=== #6 (line 7)
+select xpath('string(2147483647)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {2.147483647e+09}
+tag: SELECT 1
+
+=== #7 (line 8)
+select xpath('string(2147483646)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {2147483646}
+tag: SELECT 1
+
+=== #8 (line 9)
+select xpath('string(1000000000.5)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1.0000000005e+09}
+tag: SELECT 1
+
+=== #9 (line 10)
+select xpath('string(999999999.5)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {999999999.5}
+tag: SELECT 1
+
+=== #10 (line 11)
+select xpath('string(0.000001)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1e-06}
+tag: SELECT 1
+
+=== #11 (line 12)
+select xpath('string(0.00001)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0.00001}
+tag: SELECT 1
+
+=== #12 (line 13)
+select xpath('string(0.000123456789012345678)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0.000123456789012346}
+tag: SELECT 1
+
+=== #13 (line 14)
+select xpath('string(123456789012345678)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1.23456789012346e+17}
+tag: SELECT 1
+
+=== #14 (line 15)
+select xpath('string(-123.456)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {-123.456}
+tag: SELECT 1
+
+=== #15 (line 16)
+select xpath('string(1 div 0)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {Infinity}
+tag: SELECT 1
+
+=== #16 (line 17)
+select xpath('string(-1 div 0)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {-Infinity}
+tag: SELECT 1
+
+=== #17 (line 18)
+select xpath('string(0 div 0)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {NaN}
+tag: SELECT 1
+
+=== #18 (line 19)
+select xpath('string(-0.0)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0}
+tag: SELECT 1
+
+=== #19 (line 20)
+select xpath('string(1e3)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1000}
+tag: SELECT 1
+
+=== #20 (line 21)
+select xpath('string(1.5E-7)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1.5e-07}
+tag: SELECT 1
+
+=== #21 (line 22)
+select xpath('string(12e+2)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1200}
+tag: SELECT 1
+
+=== #22 (line 23)
+select xpath('concat(1.0,''-'',2.25)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1-2.25}
+tag: SELECT 1
+
+=== #23 (line 24)
+select xpath('1e5',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {100000}
+tag: SELECT 1
+
+=== #24 (line 25)
+select xpath('number(''1e3'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1000}
+tag: SELECT 1
+
+=== #25 (line 26)
+select xpath('number(''-2.5e1'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {-25}
+tag: SELECT 1
+
+=== #26 (line 27)
+select xpath('number(''+1'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {NaN}
+tag: SELECT 1
+
+=== #27 (line 28)
+select xpath('number(''1e'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1}
+tag: SELECT 1
+
+=== #28 (line 29)
+select xpath('number(''1 e3'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {NaN}
+tag: SELECT 1
+
+=== #29 (line 30)
+select xpath('''a',d)::text from xd;
+--
+ERROR XX000 invalid XPath expression
+
+=== #30 (line 31)
+select xpath('"a',d)::text from xd;
+--
+ERROR XX000 invalid XPath expression
+
+=== #31 (line 32)
+select xpath('$x',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #32 (line 33)
+select xpath('count(1)',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #33 (line 34)
+select xpath('count()',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #34 (line 35)
+select xpath('count(1,2)',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #35 (line 36)
+select xpath('sum(''a'')',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #36 (line 37)
+select xpath('not()',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #37 (line 38)
+select xpath('name(1)',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #38 (line 39)
+select xpath('1',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1}
+tag: SELECT 1
+
+=== #39 (line 40)
+select xpath('2|3',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #40 (line 41)
+select xpath('(1)/a',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #41 (line 42)
+select xpath('''a''[1]',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #42 (line 43)
+select xpath('string(1,2)',d)::text from xd;
+--
+ERROR XX000 could not create XPath object
+
+=== #43 (line 44)
+select xpath('sum(//i)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {12.5}
+tag: SELECT 1
+
+=== #44 (line 45)
+select xpath('sum(//i|//t)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {NaN}
+tag: SELECT 1
+
+=== #45 (line 46)
+select xpath('sum(//nope)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0}
+tag: SELECT 1
+
+=== #46 (line 47)
+select xpath('floor(1.5)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1}
+tag: SELECT 1
+
+=== #47 (line 48)
+select xpath('floor(-1.5)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {-2}
+tag: SELECT 1
+
+=== #48 (line 49)
+select xpath('ceiling(1.2)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {2}
+tag: SELECT 1
+
+=== #49 (line 50)
+select xpath('ceiling(''x'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {NaN}
+tag: SELECT 1
+
+=== #50 (line 51)
+select xpath('round(2.5)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {3}
+tag: SELECT 1
+
+=== #51 (line 52)
+select xpath('round(-2.5)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {-2}
+tag: SELECT 1
+
+=== #52 (line 53)
+select xpath('round(-0.2)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {-0}
+tag: SELECT 1
+
+=== #53 (line 54)
+select xpath('round(0.49999)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0}
+tag: SELECT 1
+
+=== #54 (line 55)
+select xpath('round(1e20)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1e+20}
+tag: SELECT 1
+
+=== #55 (line 56)
+select xpath('substring(''12345'',2,3)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {234}
+tag: SELECT 1
+
+=== #56 (line 57)
+select xpath('substring(''12345'',2)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {2345}
+tag: SELECT 1
+
+=== #57 (line 58)
+select xpath('substring(''12345'',1.5,2.6)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {234}
+tag: SELECT 1
+
+=== #58 (line 59)
+select xpath('substring(''12345'',0,3)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {12}
+tag: SELECT 1
+
+=== #59 (line 60)
+select xpath('substring(''12345'',0 div 0,3)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"\"}"
+tag: SELECT 1
+
+=== #60 (line 61)
+select xpath('substring(''12345'',1,0 div 0)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"\"}"
+tag: SELECT 1
+
+=== #61 (line 62)
+select xpath('substring(''12345'',-42,1 div 0)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {12345}
+tag: SELECT 1
+
+=== #62 (line 63)
+select xpath('substring(''12345'',-1 div 0,1 div 0)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"\"}"
+tag: SELECT 1
+
+=== #63 (line 64)
+select xpath('substring(''12345'',-1 div 0)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {12345}
+tag: SELECT 1
+
+=== #64 (line 65)
+select xpath('substring(''åäö'',2,1)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {ä}
+tag: SELECT 1
+
+=== #65 (line 66)
+select xpath('substring-before(''1999/04/01'',''/'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1999}
+tag: SELECT 1
+
+=== #66 (line 67)
+select xpath('substring-after(''1999/04/01'',''/'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {04/01}
+tag: SELECT 1
+
+=== #67 (line 68)
+select xpath('substring-after(''1999/04/01'',''19'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {99/04/01}
+tag: SELECT 1
+
+=== #68 (line 69)
+select xpath('substring-before(''a'',''x'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"\"}"
+tag: SELECT 1
+
+=== #69 (line 70)
+select xpath('substring-after(''a'',''x'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"\"}"
+tag: SELECT 1
+
+=== #70 (line 71)
+select xpath('substring-after(''a'','''')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {a}
+tag: SELECT 1
+
+=== #71 (line 72)
+select xpath('translate(''bar'',''abc'',''ABC'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {BAr}
+tag: SELECT 1
+
+=== #72 (line 73)
+select xpath('translate(''--aaa--'',''abc-'',''ABC'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {AAA}
+tag: SELECT 1
+
+=== #73 (line 74)
+select xpath('translate(''aba'',''aa'',''xy'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {xbx}
+tag: SELECT 1
+
+=== #74 (line 75)
+select xpath('translate(''åäö'',''ä'',''a'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {åaö}
+tag: SELECT 1
+
+=== #75 (line 76)
+select xpath('//i[1]/following-sibling::*',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"<i n=\\\"2\\\">2.5</i>\",\"<q:i xmlns:q=\\\"urn:q\\\">z</q:i>\",\"<t> a  b </t>\",<e><f>1999/04/01</f><f/></e>}"
+tag: SELECT 1
+
+=== #76 (line 77)
+select xpath('//i[1]/following-sibling::*[1]',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"<i n=\\\"2\\\">2.5</i>\"}"
+tag: SELECT 1
+
+=== #77 (line 78)
+select xpath('//i[1]/following-sibling::node()[last()]',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {<![CDATA[<raw>]]>}
+tag: SELECT 1
+
+=== #78 (line 79)
+select xpath('//e/preceding-sibling::*[1]',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"<t> a  b </t>\"}"
+tag: SELECT 1
+
+=== #79 (line 80)
+select xpath('//e/preceding-sibling::*',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"<i n=\\\"1\\\">10</i>\",\"<i n=\\\"2\\\">2.5</i>\",\"<q:i xmlns:q=\\\"urn:q\\\">z</q:i>\",\"<t> a  b </t>\"}"
+tag: SELECT 1
+
+=== #80 (line 81)
+select xpath('//f/ancestor::*[1]/@*',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {}
+tag: SELECT 1
+
+=== #81 (line 82)
+select xpath('count(//f/ancestor::*)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {2}
+tag: SELECT 1
+
+=== #82 (line 83)
+select xpath('count(//f/ancestor::node())',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {3}
+tag: SELECT 1
+
+=== #83 (line 84)
+select xpath('count(//f/ancestor-or-self::*)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {4}
+tag: SELECT 1
+
+=== #84 (line 85)
+select xpath('name(//f/ancestor-or-self::*[3])',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {r}
+tag: SELECT 1
+
+=== #85 (line 86)
+select xpath('name(//f/ancestor-or-self::*[2])',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {e}
+tag: SELECT 1
+
+=== #86 (line 87)
+select xpath('//f[1]/following::node()',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{<f/>,<!--c-->,\"<?p d?>\",tail,<![CDATA[<raw>]]>}"
+tag: SELECT 1
+
+=== #87 (line 88)
+select xpath('//f[2]/preceding::*[1]',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {<f>1999/04/01</f>}
+tag: SELECT 1
+
+=== #88 (line 89)
+select xpath('//f[2]/preceding::*',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"<i n=\\\"1\\\">10</i>\",\"<i n=\\\"2\\\">2.5</i>\",\"<q:i xmlns:q=\\\"urn:q\\\">z</q:i>\",\"<t> a  b </t>\",<f>1999/04/01</f>}"
+tag: SELECT 1
+
+=== #89 (line 90)
+select xpath('//t/preceding::text()',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {10,2.5,z}
+tag: SELECT 1
+
+=== #90 (line 91)
+select xpath('name(//@n/ancestor::*[1])',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {i}
+tag: SELECT 1
+
+=== #91 (line 92)
+select xpath('count(//@n/following::*)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {6}
+tag: SELECT 1
+
+=== #92 (line 93)
+select xpath('count(//@n/preceding::*)',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1}
+tag: SELECT 1
+
+=== #93 (line 94)
+select xpath('count(//@n/following-sibling::node())',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0}
+tag: SELECT 1
+
+=== #94 (line 95)
+select xpath('count(/following::node())',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0}
+tag: SELECT 1
+
+=== #95 (line 96)
+select xpath('count(/ancestor::node())',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0}
+tag: SELECT 1
+
+=== #96 (line 97)
+select xpath('count(//i[lang(''en'')])',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {2}
+tag: SELECT 1
+
+=== #97 (line 98)
+select xpath('count(//i[lang(''en-gb'')])',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {2}
+tag: SELECT 1
+
+=== #98 (line 99)
+select xpath('count(//i[lang(''e'')])',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {0}
+tag: SELECT 1
+
+=== #99 (line 100)
+select xpath('lang(''en'')',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {false}
+tag: SELECT 1
+
+=== #100 (line 101)
+select xpath('count(//comment()/following-sibling::node())',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {3}
+tag: SELECT 1
+
+=== #101 (line 102)
+select xpath('//i[last()]/preceding-sibling::i/@n',d)::text from xd;
+--
+columns: xpath (text 25)
+row: {1}
+tag: SELECT 1
+
+=== #102 (line 103)
+select xpath('//*[contains(name(),'':'')]',d)::text from xd;
+--
+columns: xpath (text 25)
+row: "{\"<q:i xmlns:q=\\\"urn:q\\\">z</q:i>\"}"
+tag: SELECT 1
+
+=== #103 (line 104)
+select xmltext(1);
+--
+ERROR 42883 function xmltext(integer) does not exist [position 8]
+
+=== #104 (line 105)
+select cash_words(true);
+--
+ERROR 42883 function cash_words(boolean) does not exist [position 8]
+
+=== #105 (line 106)
+select host(1);
+--
+ERROR 42883 function host(integer) does not exist [position 8]
+
+=== #106 (line 107)
+drop table xd;
+--
+tag: DROP TABLE

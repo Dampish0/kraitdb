@@ -502,7 +502,7 @@ impl Engine {
                 continue;
             }
             let c = table.columns.get(i).ok_or_else(invalid)?;
-            if !general && (matches!(c.ty, Type::Json | Type::JsonPath | Type::Xid) || c.ty.geo().is_some()) {
+            if !general && (matches!(c.ty, Type::Json | Type::JsonPath | Type::Xid | Type::Xml) || c.ty.geo().is_some()) {
                 return Err(SqlError::new("42704", format!(
                     "data type {} has no default operator class for access method \"btree\"", c.ty.name())));
             }

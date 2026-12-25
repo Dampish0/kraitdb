@@ -89,6 +89,11 @@ impl<'a> Parser<'a> {
                     let test = self.is_json(*operand, position)?;
                     left = if negated { self.node(ExprKind::Unary { op: UnaryOp::Not, operand: Box::new(test) }, position)? } else { test };
                     continue;
+                } else if self.eat_kw("document") {
+                    let test = self.node(ExprKind::Function { name: "#xmlisdocument".to_string(), args: vec![*operand],
+                        star: false, distinct: false, builtin: false }, position)?;
+                    left = if negated { self.node(ExprKind::Unary { op: UnaryOp::Not, operand: Box::new(test) }, position)? } else { test };
+                    continue;
                 } else {
                     return Err(self.unexpected());
                 };
@@ -476,6 +481,9 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LParen)?;
         if matches!(name.as_str(), "extract" | "substring" | "trim" | "position" | "overlay") {
             return self.special_call(&name, position);
+        }
+        if name.starts_with("xml") {
+            if let Some(e) = self.xml_call(&name, position)? { return Ok(e); }
         }
         if name.starts_with("json") {
             if let Some(e) = self.json_call(&name, position)? { return Ok(e); }

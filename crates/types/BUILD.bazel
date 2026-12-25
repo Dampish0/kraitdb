@@ -4,7 +4,8 @@ rattle_library(
     name = "types",
     visibility = ["//visibility:public"],
     deps = ["//crates/array", "//crates/builtins", "//crates/ltree", "//crates/net", "//crates/range", "//crates/fts",
-        "//crates/types/sqlbase", "//crates/numeric", "//crates/datetime", "//crates/json", "@rattle//library/std"],
+        "//crates/types/sqlbase", "//crates/numeric", "//crates/datetime", "//crates/json", "//crates/xml",
+        "@rattle//library/std"],
 )
 
 rattle_test(

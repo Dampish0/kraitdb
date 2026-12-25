@@ -1,0 +1,431 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+-- setup
+drop schema if exists xml_type cascade;
+--
+(setup: output not checked)
+
+=== #2 (line 4)
+create schema xml_type;
+--
+tag: CREATE SCHEMA
+
+=== #3 (line 5)
+set search_path to xml_type, public;
+--
+tag: SET
+
+=== #4 (line 6)
+create table t(id int primary key, x xml, xs xml[]);
+--
+tag: CREATE TABLE
+
+=== #5 (line 7)
+insert into t values (1, '<a k="1">t &amp; u</a>', array['<b/>'::xml, 'plain', null]);
+--
+tag: INSERT 0 1
+
+=== #6 (line 8)
+insert into t values (2, '<?xml version="1.0" encoding="UTF-8"?><r/>', '{}');
+--
+tag: INSERT 0 1
+
+=== #7 (line 9)
+insert into t values (3, null, null);
+--
+tag: INSERT 0 1
+
+=== #8 (line 10)
+insert into t values (4, 'text <b/> more<!--c--><?pi x?><![CDATA[<]]>', '{"<c/>","d"}');
+--
+tag: INSERT 0 1
+
+=== #9 (line 11)
+select * from t order by id;
+--
+columns: id (int4 23) | x (? 142) | xs (? 143)
+row: 1 | "<a k=\"1\">t &amp; u</a>" | {<b/>,plain,NULL}
+row: 2 | <r/> | {}
+row: 3 | NULL | NULL
+row: 4 | text <b/> more<!--c--><?pi x?><![CDATA[<]]> | {<c/>,d}
+tag: SELECT 4
+
+=== #10 (line 12)
+select 'ok'::xml, ''::xml, '<?xml version="1.1" encoding="latin1" standalone="yes"?><a/>'::xml;
+--
+columns: xml (? 142) | xml (? 142) | xml (? 142)
+row: ok | "" | "<?xml version=\"1.1\" standalone=\"yes\"?><a/>"
+tag: SELECT 1
+
+=== #11 (line 13)
+select '<a>'::xml;
+--
+ERROR 2200N invalid XML content [position 8]
+
+=== #12 (line 14)
+select '<a></b>'::xml;
+--
+ERROR 2200N invalid XML content [position 8]
+
+=== #13 (line 15)
+select '<a k="1" k="2"/>'::xml;
+--
+ERROR 2200N invalid XML content [position 8]
+
+=== #14 (line 16)
+select '<a>&nope;</a>'::xml;
+--
+ERROR 2200N invalid XML content [position 8]
+
+=== #15 (line 17)
+select '<?xml version="1.0"?'::xml;
+--
+ERROR 2200N invalid XML content: invalid XML declaration [position 8]
+
+=== #16 (line 18)
+insert into t values (5, '<a', null);
+--
+ERROR 2200N invalid XML content [position 26]
+
+=== #17 (line 19)
+select pg_typeof(x), pg_typeof(xs) from t where id = 1;
+--
+columns: pg_typeof (? 2206) | pg_typeof (? 2206)
+row: xml | xml[]
+tag: SELECT 1
+
+=== #18 (line 20)
+select oid, typname, typarray, typlen, typcategory from pg_type where typname in ('xml', '_xml') order by oid;
+--
+columns: oid (oid 26) | typname (name 19) | typarray (oid 26) | typlen (int2 21) | typcategory (char 18)
+row: 142 | xml | 143 | -1 | U
+row: 143 | _xml | 0 | -1 | A
+tag: SELECT 2
+
+=== #19 (line 21)
+select column_name, data_type, udt_name from information_schema.columns where table_schema = 'xml_type' and table_name = 't' order by ordinal_position;
+--
+columns: column_name (name 19) | data_type (varchar 1043) | udt_name (name 19)
+row: id | integer | int4
+row: x | xml | xml
+row: xs | ARRAY | _xml
+tag: SELECT 3
+
+=== #20 (line 22)
+select format_type(142, null), format_type(143, null), 'xml[]'::regtype;
+--
+columns: format_type (text 25) | format_type (text 25) | regtype (? 2206)
+row: xml | xml[] | xml[]
+tag: SELECT 1
+
+=== #21 (line 23)
+select x::text, x::varchar(3), x::char(30) from t where id = 1;
+--
+columns: x (text 25) | x (varchar 1043) | x (bpchar 1042)
+row: "<a k=\"1\">t &amp; u</a>" | "<a " | "<a k=\"1\">t &amp; u</a>        "
+tag: SELECT 1
+
+=== #22 (line 24)
+select 'abc'::text::xml;
+--
+columns: xml (? 142)
+row: abc
+tag: SELECT 1
+
+=== #23 (line 25)
+select '<a>'::text::xml;
+--
+ERROR 2200N invalid XML content
+
+=== #24 (line 26)
+select cast(x as xml) from t where id = 2;
+--
+columns: x (? 142)
+row: <r/>
+tag: SELECT 1
+
+=== #25 (line 27)
+create table s(v text, w varchar(5));
+--
+tag: CREATE TABLE
+
+=== #26 (line 28)
+insert into s values ('<a/>'::xml, '<b/>'::xml);
+--
+tag: INSERT 0 1
+
+=== #27 (line 29)
+select * from s;
+--
+columns: v (text 25) | w (varchar 1043)
+row: <a/> | <b/>
+tag: SELECT 1
+
+=== #28 (line 30)
+insert into s(w) values ('<long/>'::xml);
+--
+ERROR 22001 value too long for type character varying(5)
+
+=== #29 (line 31)
+insert into t(id, x) values (6, 'abc'::text);
+--
+ERROR 42804 column "x" is of type xml but expression is of type text [position 33]
+
+=== #30 (line 32)
+select 1::xml;
+--
+ERROR 42846 cannot cast type integer to xml [position 9]
+
+=== #31 (line 33)
+select '<a/>'::xml::bytea;
+--
+ERROR 42846 cannot cast type xml to bytea [position 19]
+
+=== #32 (line 34)
+select '<a/>'::xml::jsonb;
+--
+ERROR 42846 cannot cast type xml to jsonb [position 19]
+
+=== #33 (line 35)
+select x || '<b/>' from t where id = 1;
+--
+columns: ?column? (text 25)
+row: "<a k=\"1\">t &amp; u</a><b/>"
+tag: SELECT 1
+
+=== #34 (line 36)
+select length(x) from t where id = 1;
+--
+ERROR 42883 function length(xml) does not exist [position 8]
+
+=== #35 (line 37)
+select '<a/>'::xml = '<a/>'::xml;
+--
+ERROR 42883 operator does not exist: xml = xml [position 20]
+
+=== #36 (line 38)
+select * from t where x = '<a/>';
+--
+ERROR 42883 operator does not exist: xml = unknown [position 25]
+
+=== #37 (line 39)
+select * from t where x in ('<a/>'::xml);
+--
+ERROR 42883 operator does not exist: xml = xml [position 25]
+
+=== #38 (line 40)
+select * from t order by x;
+--
+ERROR 42883 could not identify an ordering operator for type xml [position 26]
+
+=== #39 (line 41)
+select distinct x from t;
+--
+ERROR 42883 could not identify an equality operator for type xml [position 17]
+
+=== #40 (line 42)
+select x, count(*) from t group by x;
+--
+ERROR 42883 could not identify an equality operator for type xml [position 36]
+
+=== #41 (line 43)
+select count(distinct x) from t;
+--
+ERROR 42883 could not identify an equality operator for type xml [position 23]
+
+=== #42 (line 44)
+select x from t union select x from t;
+--
+ERROR 42883 could not identify an equality operator for type xml [position 8]
+
+=== #43 (line 45)
+select max(x) from t;
+--
+ERROR 42883 function max(xml) does not exist [position 8]
+
+=== #44 (line 46)
+select xs = xs from t;
+--
+ERROR 42883 could not identify an equality operator for type xml
+
+=== #45 (line 47)
+select distinct xs from t;
+--
+ERROR 42883 could not identify an equality operator for type xml[] [position 17]
+
+=== #46 (line 48)
+create index on t (x);
+--
+ERROR 42704 data type xml has no default operator class for access method "btree"
+
+=== #47 (line 49)
+create unique index on t (x);
+--
+ERROR 42704 data type xml has no default operator class for access method "btree"
+
+=== #48 (line 50)
+create index on t using hash (x);
+--
+ERROR 42704 data type xml has no default operator class for access method "hash"
+
+=== #49 (line 51)
+create table u(x xml primary key);
+--
+ERROR 42704 data type xml has no default operator class for access method "btree"
+
+=== #50 (line 52)
+create table u(x xml unique);
+--
+ERROR 42704 data type xml has no default operator class for access method "btree"
+
+=== #51 (line 53)
+select count(x), count(*) from t;
+--
+columns: count (int8 20) | count (int8 20)
+row: 3 | 4
+tag: SELECT 1
+
+=== #52 (line 54)
+select unnest(xs) from t where id = 1;
+--
+columns: unnest (? 142)
+row: <b/>
+row: plain
+row: NULL
+tag: SELECT 3
+
+=== #53 (line 55)
+select array_agg(x order by id) from t where id < 3;
+--
+columns: array_agg (? 143)
+row: "{\"<a k=\\\"1\\\">t &amp; u</a>\",<r/>}"
+tag: SELECT 1
+
+=== #54 (line 56)
+select array_length(xs, 1), xs[1], xs[1:2] from t where id = 1;
+--
+columns: array_length (int4 23) | xs (? 142) | xs (? 143)
+row: 3 | <b/> | {<b/>,plain}
+tag: SELECT 1
+
+=== #55 (line 57)
+analyze t;
+--
+tag: ANALYZE
+
+=== #56 (line 58)
+select attname, avg_width > 0, n_distinct from pg_stats where schemaname = 'xml_type' and tablename = 't' order by attname;
+--
+columns: attname (name 19) | ?column? (bool 16) | n_distinct (float4 700)
+row: id | t | -1
+row: x | t | 0
+row: xs | t | 0
+tag: SELECT 3
+
+=== #57 (line 59)
+update t set x = '<new/>' where id = 3 returning *;
+--
+columns: id (int4 23) | x (? 142) | xs (? 143)
+row: 3 | <new/> | NULL
+tag: UPDATE 1
+
+=== #58 (line 60)
+prepare p(xml) as select $1, pg_typeof($1);
+--
+tag: PREPARE
+
+=== #59 (line 61)
+execute p('<p/>');
+--
+columns: ?column? (? 142) | pg_typeof (? 2206)
+row: <p/> | xml
+tag: SELECT 1
+
+=== #60 (line 62)
+execute p('<p');
+--
+ERROR 2200N invalid XML content [position 11]
+
+=== #61 (line 63)
+show xmloption;
+--
+columns: xmloption (text 25)
+row: content
+tag: SHOW
+
+=== #62 (line 64)
+set xmloption = document;
+--
+tag: SET
+
+=== #63 (line 65)
+show xmloption;
+--
+columns: xmloption (text 25)
+row: document
+tag: SHOW
+
+=== #64 (line 66)
+select 'abc'::xml;
+--
+ERROR 2200M invalid XML document [position 8]
+
+=== #65 (line 67)
+select '<a/><b/>'::xml;
+--
+ERROR 2200M invalid XML document [position 8]
+
+=== #66 (line 68)
+select '<a/>'::xml;
+--
+columns: xml (? 142)
+row: <a/>
+tag: SELECT 1
+
+=== #67 (line 69)
+set xml option content;
+--
+tag: SET
+
+=== #68 (line 70)
+select 'abc'::xml;
+--
+columns: xml (? 142)
+row: abc
+tag: SELECT 1
+
+=== #69 (line 71)
+set xmloption = 'bogus';
+--
+ERROR 22023 invalid value for parameter "xmloption": "bogus"
+
+=== #70 (line 72)
+show xmlbinary;
+--
+columns: xmlbinary (text 25)
+row: base64
+tag: SHOW
+
+=== #71 (line 73)
+set xmlbinary = hex;
+--
+tag: SET
+
+=== #72 (line 74)
+show xmlbinary;
+--
+columns: xmlbinary (text 25)
+row: hex
+tag: SHOW
+
+=== #73 (line 75)
+set xmlbinary = base32;
+--
+ERROR 22023 invalid value for parameter "xmlbinary": "base32"
+
+=== #74 (line 76)
+reset xmlbinary;
+--
+tag: RESET
