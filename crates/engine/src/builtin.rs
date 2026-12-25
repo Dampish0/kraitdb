@@ -51,6 +51,8 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
     match &b.kind {
         Kind::Case { whens,else_result } => return agreed(whens.iter().map(|w| &w.1).chain(else_result.as_deref())),
         Kind::Coalesce(args) | Kind::Extreme { args,.. } => return agreed(args.iter()),
+        Kind::Once { test,.. } => return wire(test),
+        Kind::Held(_,seen) => return *seen,
         _ => {}
     }
     let name = match &b.kind { Kind::Call(name,_) => name.as_str(), _ => return None };

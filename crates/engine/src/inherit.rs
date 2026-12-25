@@ -58,13 +58,14 @@ pub(super) fn laid(lens: &Lens, full: &Row, seen: Row) -> Row {
 fn inner(b: &mut Bound) -> Vec<&mut Bound> {
     use Kind::*;
     match &mut b.kind {
-        Extra(_) | Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | OuterAgg(_) | WireColumn(..) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
+        Extra(_) | Held(..) | Param(_) | Const(_) | NumericLiteral(_) | Agg(_) | OuterAgg(_) | WireColumn(..) | Column(_) | ArrayQuery(_) | Scalar(_) | Exists(_) => Vec::new(),
         Stable(operand,_) | TypeOf(operand) | Quantified { left: operand, .. } | Cast { operand, .. } | Neg(operand) | Not(operand)
         | IsNull { operand, .. } | IsBool { operand, .. } => vec![&mut **operand],
         Arith(_, a, b) | Cmp(_, a, b) | Pow(a, b) | Concat(a, b) | And(a, b) | Or(a, b)
-        | Distinct { left: a, right: b, .. } | NullIf { test: a, value: b } | Quantify { left: a, array: b, .. } => vec![&mut **a, &mut **b],
+        | Distinct { left: a, right: b, .. } | NullIf { value: a, other: b } | Quantify { left: a, array: b, .. } => vec![&mut **a, &mut **b],
         Grouping(args) | Call(_, args) | User(_, args) | Func(_, args) | Coalesce(args) | InList { tests: args, .. }
         | Rows { left: args, .. } | Extreme { args, .. } => args.iter_mut().collect(),
+        Once { values, test } => values.iter_mut().chain(std::iter::once(&mut **test)).collect(),
         Like { operand, pattern, escape, .. } => {
             let mut v = vec![&mut **operand, &mut **pattern];
             if let Some(e) = escape { v.push(&mut **e); }

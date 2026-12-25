@@ -134,3 +134,15 @@ SELECT oid_mixed('{5}', '{1}');
 DROP FUNCTION oid_mixed(oid, oid[]);
 DROP FUNCTION class_mixed(regclass[], regclass);
 DROP SCHEMA declared_oids CASCADE;
+-- pg_dump orders what it writes by a query of this shape, whose first column must stay an oid.
+SET search_path = public;
+CREATE TABLE union_oids (i int PRIMARY KEY);
+CREATE VIEW union_view AS SELECT i FROM union_oids;
+SELECT classid, refclassid FROM pg_depend WHERE refobjid = 'union_oids'::regclass AND deptype = 'n' UNION ALL SELECT 'pg_opfamily'::regclass AS classid, refclassid FROM pg_depend WHERE false UNION ALL SELECT 'pg_opfamily'::regclass, 1::oid ORDER BY 1, 2;
+SELECT 5::oid AS a UNION ALL SELECT 'pg_class'::regclass ORDER BY 1;
+SELECT 'pg_class'::regclass AS a UNION ALL SELECT 5::oid ORDER BY 1;
+SELECT 'pg_class'::regclass AS a UNION ALL SELECT 5 UNION ALL SELECT 1247::oid ORDER BY 1;
+SELECT 1247 AS a UNION ALL SELECT 'pg_class'::regclass UNION ALL SELECT 5::oid ORDER BY 1;
+VALUES (1247::oid), ('pg_class'::regclass), ('pg_type'::regclass);
+DROP VIEW union_view;
+DROP TABLE union_oids;

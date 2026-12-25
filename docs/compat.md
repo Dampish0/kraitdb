@@ -119,6 +119,7 @@ Known differences, kept out of those files:
 | pg_attribute system columns (ctid, xmin, ...) | listed | absent (the columns themselves are readable) |
 | LATERAL inside a parenthesized join | sees the tables left of the whole join | sees those inside the parentheses |
 | More than 500 `UNION`s in a chain, 128 queries nested in each other, or nested expressions over 5,000 operators deep in total | accepted while its stack allows | 54001; a VALUES list has no such limit |
+| A select-list sub-query repeated through `GROUP BY`, `ORDER BY` or `WITH RECURSIVE`, nested until its copies hold more than 4,096 queries | accepted | 54001 |
 | `ALTER COLUMN TYPE` of a partitioned table's column that a foreign key references | changes both | 0A000 |
 | Domain NOT NULL as a pg_constraint row | `NOT NULL` row | absent |
 | tzdata | as built | host files under `--timezone-dir` |

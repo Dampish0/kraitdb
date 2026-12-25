@@ -821,3 +821,79 @@ DROP SCHEMA declared_oids CASCADE;
 --
 notice: NOTICE 00000 drop cascades to 13 other objects
 tag: DROP SCHEMA
+
+=== #125 (line 138)
+SET search_path = public;
+--
+tag: SET
+
+=== #126 (line 139)
+CREATE TABLE union_oids (i int PRIMARY KEY);
+--
+tag: CREATE TABLE
+
+=== #127 (line 140)
+CREATE VIEW union_view AS SELECT i FROM union_oids;
+--
+tag: CREATE VIEW
+
+=== #128 (line 141)
+SELECT classid, refclassid FROM pg_depend WHERE refobjid = 'union_oids'::regclass AND deptype = 'n' UNION ALL SELECT 'pg_opfamily'::regclass AS classid, refclassid FROM pg_depend WHERE false UNION ALL SELECT 'pg_opfamily'::regclass, 1::oid ORDER BY 1, 2;
+--
+columns: classid (oid 26) | refclassid (oid 26)
+row: 2618 | 1259
+row: 2753 | 1
+tag: SELECT 2
+
+=== #129 (line 142)
+SELECT 5::oid AS a UNION ALL SELECT 'pg_class'::regclass ORDER BY 1;
+--
+columns: a (oid 26)
+row: 5
+row: 1259
+tag: SELECT 2
+
+=== #130 (line 143)
+SELECT 'pg_class'::regclass AS a UNION ALL SELECT 5::oid ORDER BY 1;
+--
+columns: a (? 2205)
+row: 5
+row: pg_class
+tag: SELECT 2
+
+=== #131 (line 144)
+SELECT 'pg_class'::regclass AS a UNION ALL SELECT 5 UNION ALL SELECT 1247::oid ORDER BY 1;
+--
+columns: a (? 2205)
+row: 5
+row: pg_type
+row: pg_class
+tag: SELECT 3
+
+=== #132 (line 145)
+SELECT 1247 AS a UNION ALL SELECT 'pg_class'::regclass UNION ALL SELECT 5::oid ORDER BY 1;
+--
+columns: a (? 2205)
+row: 5
+row: pg_type
+row: pg_class
+tag: SELECT 3
+
+=== #133 (line 146)
+VALUES (1247::oid), ('pg_class'::regclass), ('pg_type'::regclass);
+--
+columns: column1 (oid 26)
+row: 1247
+row: 1259
+row: 1247
+tag: SELECT 3
+
+=== #134 (line 147)
+DROP VIEW union_view;
+--
+tag: DROP VIEW
+
+=== #135 (line 148)
+DROP TABLE union_oids;
+--
+tag: DROP TABLE
