@@ -261,7 +261,7 @@ Such a failure inside a savepoint ends the whole transaction: after
 ROLLBACK TO SAVEPOINT every statement gets `40001` again, where PostgreSQL
 sometimes lets the transaction go on.
 
-The [isolation runner](../tests/isolation/run.py) matched all 7,212
+The [isolation runner](../tests/isolation/run.py) matched all 7,214
 steps in 771 schedules recorded on PostgreSQL 17.11, including
 sequences, MERGE against concurrent writers, upserts in both orders under RC and RR, 13 SERIALIZABLE/SSI
 schedules, transaction IDs and wait events. The admission test also
