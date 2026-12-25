@@ -172,7 +172,9 @@ select nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nofn(nof
 select make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => make_interval(days => nofn(1)))))))))))));
 create function same(pe) returns pe language sql as $$ select $1 $$;
 select ((((((((((((((((((((((((p).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).first from pe p;
-select same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(p)))))))))))))))))))))))) from pe p;
+select same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(p))))))))))))))))))))))))::text from pe p;
+select ((p).first).nope from pe p;
+select 1, ((p).same).nope from pe p;
 select ((((((((((((((((((((((((p).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).nope from pe p;
 -- setup
 drop schema record_functions cascade;

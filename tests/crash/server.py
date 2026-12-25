@@ -953,7 +953,7 @@ def bulk(root):
     count = "select count(*), sum(id), count(distinct pad) from big"
     big_rows = [["20000", str(20000 * 20001 // 2), "2"]]
     base_rows = [["8000", str(8000 * 8001 // 2), "1"]]
-    restore = "delete from big where id > 8000; update big set pad=repeat('a',200); vacuum big"
+    restore = "delete from big where id > 8000; update big set pad=repeat('a',200)"
     with server(root, env={"RATTLEDB_SNAPSHOT_BYTES": "32000000", "RATTLEDB_SNAPSHOT_CHECK": "1"},
                 buffers="1000"), \
             connect() as c, connect() as o:
@@ -964,9 +964,11 @@ def bulk(root):
         query(c, "insert into big select g, repeat('b',200) from generate_series(8001,20000) g")
         assert query(c, count).rows == big_rows
         query(c, restore)
+        query(c, "vacuum big")
         query(c, "update big set pad=repeat('c',600)")
         assert query(c, count).rows == base_rows
         query(c, restore)
+        query(c, "vacuum big")
         # Inside a block: earlier private changes and savepoints survive
         # the switch, and a later savepoint still rolls back.
         query(c, "begin; update small set v=1 where k=1; savepoint a; update small set v=9 where k=2", "T")
@@ -982,9 +984,11 @@ def bulk(root):
         assert query(o, count).rows == big_rows
         assert query(o, "select k,v from small order by k").rows == [["1","1"],["2","0"]]
         query(c, restore)
+        query(c, "vacuum big")
         query(c, "begin; update small set v=2 where k=2; update big set pad=repeat('f',600); commit")
         assert query(o, count).rows == base_rows
         query(c, restore)
+        query(c, "vacuum big")
         # REPEATABLE READ keeps its cut and is not capped.
         query(c, "begin isolation level repeatable read; select count(*) from small", "T")
         query(o, "update small set v=3 where k=1")
@@ -993,6 +997,7 @@ def bulk(root):
         query(c, "commit")
         assert query(o, count).rows == big_rows
         query(c, restore)
+        query(c, "vacuum big")
         # Other writers keep working while and after a large set switches.
         query(c, "begin; insert into big select g, repeat('h',200) from generate_series(8001,20000) g", "T")
         o._send(b"Q", b"update small set v=7 where k=1\0")
@@ -1002,6 +1007,7 @@ def bulk(root):
         assert query(o, count).rows == big_rows
         # Ordinary small private writes still run after the bulk commits.
         query(c, restore)
+        query(c, "vacuum big")
         query(c, "begin; update small set v=8 where k=1", "T")
         query(o, "update small set v=8 where k=2")
         query(c, "commit")

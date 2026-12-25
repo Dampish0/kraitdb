@@ -51,6 +51,19 @@ fn result_mismatch(detail: String) -> SqlError {
     SqlError::new("42P13","return type mismatch in function declared to return record".to_string()).with_detail(detail)
 }
 
+/// Where the value starts that fields and elements are taken from, one after
+/// the other. Errors about any of them point there, as in PostgreSQL.
+pub(crate) fn origin(e: &sql::Expr) -> usize {
+    let mut e = e;
+    while let ExprKind::Function { name,args,.. } = &e.kind {
+        match args.first() {
+            Some(from) if name.starts_with("#field") || name.starts_with("#get") => e = from,
+            _ => break,
+        }
+    }
+    e.position
+}
+
 impl Engine {
     /// The fields that a column definition list names.
     pub(crate) fn definition_fields(&self,definitions: &[(sql::Ident,sql::TypeName)]) -> Result<Vec<rows::Field>,SqlError> {

@@ -1796,7 +1796,7 @@ impl<'a> Binder<'a> {
         if let Some(path) = name.strip_prefix("#put\0") { return self.put(path, args, at); }
         if let (Some(field), [arg]) = (name.strip_prefix("#field"), args) {
             let mut row = self.bind(arg)?;
-            row.pos = arg.position;
+            row.pos = crate::record_call::origin(arg);
             let again = if self.callable_as_field(field) { Some(row.clone()) } else { None };
             return match (self.field(row, field), again) {
                 (Err(missing), Some(row)) => self.field_call(row,field,at)?.ok_or(missing),

@@ -974,18 +974,28 @@ row: ada
 tag: SELECT 1
 
 === #166 (line 175)
-select same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(p)))))))))))))))))))))))) from pe p;
+select same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(same(p))))))))))))))))))))))))::text from pe p;
 --
-columns: same (? 45080)
+columns: same (text 25)
 row: "(ada,byron)"
 tag: SELECT 1
 
 === #167 (line 176)
+select ((p).first).nope from pe p;
+--
+ERROR 42809 column notation .nope applied to type text, which is not a composite type [position 10]
+
+=== #168 (line 177)
+select 1, ((p).same).nope from pe p;
+--
+ERROR 42703 column "nope" not found in data type pe [position 13]
+
+=== #169 (line 178)
 select ((((((((((((((((((((((((p).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).same).nope from pe p;
 --
 ERROR 42703 column "nope" not found in data type pe [position 32]
 
-=== #168 (line 178)
+=== #170 (line 180)
 -- setup
 drop schema record_functions cascade;
 --
