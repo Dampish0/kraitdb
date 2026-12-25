@@ -126,6 +126,12 @@ scalar, ARRAY and LATERAL subqueries over tables, views and CTEs. A subquery
 whose WHERE calls a volatile or user-defined function, that locks rows, or
 whose rows need more than 128 MB is still read for every outer row.
 
+Tables in a FROM list are joined in the written order, with one exception: with
+three or more and no LATERAL among them, `join.rs` `linked` takes the next table
+that an equality in WHERE links to those already joined. `FROM a, b, c WHERE
+a.x = c.x AND c.y = b.y` thus never pairs all rows of `a` and `b`. Explicit JOINs
+keep their order, no statistics are used, and EXPLAIN shows the written order.
+
 ## SELECT INTO
 
 `SELECT ... INTO [TEMP | UNLOGGED] [TABLE] t ...` is `CREATE TABLE t AS SELECT`

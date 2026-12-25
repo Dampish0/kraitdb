@@ -37,6 +37,9 @@ row policies follow a rename too.
 Other shapes print the original SELECT, with renamed inputs written as
 `table AS alias(old, names)`. Column dependencies use conservative
 identifier matching. Rebinding checks the original input and routine OIDs.
+Date, time, interval and `bytea` constants print in the session's `DateStyle`,
+`IntervalStyle`, `TimeZone` and `bytea_output`, in views, defaults, checks and
+index expressions alike; what is stored doesn't depend on them.
 See [privileges through views](roles.md#privileges-through-views).
 A view that shows system columns such as `ctid` can't be written.
 Security barriers and rewrite rules are unsupported.

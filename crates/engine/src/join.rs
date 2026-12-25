@@ -1584,8 +1584,98 @@ fn passing(engine: &Execution, rows: Vec<Row>, skip: usize, terms: &[&Bound]) ->
 /// columns are there; the caller still has to apply all of it.
 pub(super) fn scan(engine: &Execution, inputs: &[Input], outer: &[Value], filter: Option<&Bound>, ahead: usize) -> Result<Vec<Row>, SqlError> {
     let total = inputs.iter().fold(ahead,|n,i| n.saturating_add(i.width));
-    let mut terms: Vec<(&Bound,usize,usize)> = access::terms(filter).into_iter().filter(|t| quiet(t))
-        .filter_map(|t| span(t).map(|(a,b)| (t,a,b))).filter(|t| t.1 >= ahead && t.2 < total).collect();
+    let terms: Vec<&Bound> = access::terms(filter).into_iter()
+        .filter(|t| quiet(t) && span(t).map_or(false,|(a,b)| a >= ahead && b < total)).collect();
+    let written: Vec<&Input> = inputs.iter().collect();
+    let Some(order) = linked(inputs,&terms,ahead) else { return joined(engine,&written,outer,&terms,ahead); };
+    // Where each column is meanwhile.
+    let mut places: Vec<usize> = (0..total).collect();
+    let mut taken = Vec::new();
+    let mut next = ahead;
+    for &n in &order {
+        let Some(input) = inputs.get(n) else { continue; };
+        let start = inputs.iter().take(n).fold(ahead,|n,i| n.saturating_add(i.width));
+        for place in places.iter_mut().skip(start).take(input.width) {
+            *place = next;
+            next = next.saturating_add(1);
+        }
+        taken.push(input);
+    }
+    let elsewhere: Vec<Bound> = terms.iter().filter_map(|t| {
+        let mut t = (*t).clone();
+        relocate(&mut t,&places).then_some(t)
+    }).collect();
+    let mut rows = joined(engine,&taken,outer,&elsewhere.iter().collect::<Vec<_>>(),ahead)?;
+    for row in &mut rows {
+        engine.engine.check_cancel()?;
+        let mut back = Vec::with_capacity(total);
+        for &place in &places {
+            back.push(row.get_mut(place).map_or(Value::Null,|v| std::mem::replace(v,Value::Null)));
+        }
+        *row = back;
+    }
+    Ok(rows)
+}
+
+/// The order to join `inputs` in when the written one would pair all rows of
+/// two inputs although another input has an equality with what is there:
+/// `FROM a, b, c WHERE a.x = c.x AND c.y = b.y`. `None` for the written one.
+fn linked(inputs: &[Input], terms: &[&Bound], ahead: usize) -> Option<Vec<usize>> {
+    // What is lateral reads the inputs before it, at their places.
+    if inputs.len() < 3 || inputs.iter().any(|i| i.first.lateral() || i.steps.iter().any(|s| s.right.lateral())) { return None; }
+    let input_of = |b: &Bound| -> Option<usize> {
+        let (low,high) = span(b)?;
+        let mut end = ahead;
+        for (n,input) in inputs.iter().enumerate() {
+            let start = end;
+            end = end.saturating_add(input.width);
+            if low < end { return (low >= start && high < end).then_some(n); }
+        }
+        None
+    };
+    let mut links = Vec::new();
+    for t in terms {
+        if let Kind::Cmp(bind::CmpOp::Eq,a,b) = &t.kind {
+            if let (true,Some(x),Some(y)) = (a.ty == b.ty,input_of(a),input_of(b)) { links.push((x,y)); }
+        }
+    }
+    let mut order = vec![0];
+    while order.len() < inputs.len() {
+        let mut next = None;
+        for n in 0..inputs.len() {
+            if order.contains(&n) { continue; }
+            if links.iter().any(|&(x,y)| x == n && order.contains(&y) || y == n && order.contains(&x)) { next = Some(n); break; }
+            if next.is_none() { next = Some(n); }
+        }
+        order.push(next?);
+    }
+    if order.iter().enumerate().all(|(i,&n)| i == n) { None } else { Some(order) }
+}
+
+/// Make a `quiet` expression read its columns at their new places. False
+/// if it can't.
+fn relocate(b: &mut Bound, places: &[usize]) -> bool {
+    match &mut b.kind {
+        Kind::Const(_) | Kind::Param(_) | Kind::Stable(..) => true,
+        Kind::Column(i) | Kind::WireColumn(i,_) => match places.get(*i) {
+            Some(&place) => { *i = place; true }
+            None => false,
+        },
+        Kind::Cmp(_,x,y) | Kind::And(x,y) | Kind::Or(x,y) | Kind::Distinct { left: x, right: y, .. } =>
+            relocate(x,places) && relocate(y,places),
+        Kind::Not(x) | Kind::IsNull { operand: x, .. } | Kind::IsBool { operand: x, .. } | Kind::Cast { operand: x, .. } => relocate(x,places),
+        Kind::InList { tests, .. } => {
+            for t in tests { if !relocate(t,places) { return false; } }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// `scan` in the order given, with the `terms` that are `quiet` and read
+/// only columns of `inputs`.
+fn joined(engine: &Execution, inputs: &[&Input], outer: &[Value], terms: &[&Bound], ahead: usize) -> Result<Vec<Row>, SqlError> {
+    let mut terms: Vec<(&Bound,usize,usize)> = terms.iter().filter_map(|t| span(t).map(|(a,b)| (*t,a,b))).collect();
     let mut rows = vec![vec![Value::Null; ahead]];
     let mut left = ahead;
     for (i, input) in inputs.iter().enumerate() {

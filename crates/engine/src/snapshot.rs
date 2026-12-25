@@ -115,7 +115,7 @@ impl Engine {
 
 /// Words that can change durable state directly, through row locks or
 /// through dynamic SQL. Matching is lexical, so a column with the same
-/// name also routes through the installer.
+/// name can also route through the installer.
 const EFFECTS: &[&str] = &["insert","update","delete","merge","truncate","create","drop","alter",
     "grant","revoke","comment","refresh","lock","share","vacuum","analyze","reindex","cluster",
     "execute","call","do","copy","notify","listen","unlisten","nextval","setval","pg_switch_wal","pg_create_restore_point","pg_promote",
@@ -127,7 +127,19 @@ const CALLS: &[&str] = &["nextval","setval","pg_switch_wal","pg_create_restore_p
     "pg_drop_replication_slot",
     "lo_creat","lo_create","lo_from_bytea","lo_import","lo_put","lo_truncate","lo_truncate64","lo_unlink","lowrite"];
 
-fn words(text: &str) -> Option<BTreeSet<String>> {
+/// The members of `EFFECTS` that act only as the first word of a statement.
+/// Inside a query they are names, such as a column called `comment`.
+const STATEMENTS: &[&str] = &["truncate","create","drop","alter","grant","revoke","comment","refresh","lock","vacuum","analyze",
+    "reindex","cluster","execute","call","do","copy","notify","listen","unlisten"];
+
+/// The first words of statements that contain no other statement than the
+/// data-modifying ones in a WITH list.
+const QUERIES: &[&str] = &["select","with","values","table","insert","update","delete","merge","copy","lock","declare"];
+
+fn words(text: &str) -> Option<BTreeSet<String>> { scan(text).map(|(words,_)| words) }
+
+/// Every word of a text, and the one that its statement begins with.
+fn scan(text: &str) -> Option<(BTreeSet<String>,String)> {
     use sql::lexer::TokenKind;
     let tokens = sql::lexer::tokenize(text).ok()?;
     let is = |n: usize, word: &str| matches!(tokens.get(n).map(|t| &t.kind), Some(TokenKind::Word { text, .. }) if text == word);
@@ -135,13 +147,22 @@ fn words(text: &str) -> Option<BTreeSet<String>> {
     let options = if !is(0,"explain") { 0 }
         else if is(1,"analyze") || is(1,"analyse") { 2 }
         else { tokens.iter().position(|t| matches!(t.kind,TokenKind::RParen)).unwrap_or(0) };
-    Some(tokens.into_iter().enumerate().filter_map(|(n,t)| match t.kind {
+    // The options in parentheses are over where the statement begins.
+    let listed = is(0,"explain") && matches!(tokens.get(1).map(|t| &t.kind),Some(TokenKind::LParen));
+    let first = tokens.iter().skip(if listed { options } else { 0 }).find_map(|t| match &t.kind {
+        TokenKind::Word { text, .. } if !matches!(text.as_str(),"explain" | "analyze" | "analyse" | "verbose") => Some(text.clone()),
+        _ => None,
+    }).unwrap_or_default();
+    Some((tokens.into_iter().enumerate().filter_map(|(n,t)| match t.kind {
         TokenKind::Word { text, .. } if n >= options || !matches!(text.as_str(),"analyze" | "analyse") => Some(text),
         _ => None,
-    }).collect())
+    }).collect(),first))
 }
 
 fn effect_word(w: &str) -> bool { EFFECTS.contains(&w) }
+
+/// Whether a word of a query can reach a write.
+fn query_effect(w: &str) -> bool { effect_word(w) && !STATEMENTS.contains(&w) }
 
 fn unqualified(name: &str) -> String { name.rsplit('.').next().unwrap_or(name).to_string() }
 
@@ -205,7 +226,7 @@ impl Schema {
         for t in db.tables.values() {
             if let Some(view) = &t.view {
                 let (all,direct) = match words(&view.source) {
-                    Some(w) => { let d = w.iter().any(|x| effect_word(x)); (w,d) }
+                    Some(w) => { let d = w.iter().any(|x| query_effect(x)); (w,d) }
                     None => (BTreeSet::new(),true),
                 };
                 nodes.push((unqualified(&t.name),all,direct));
@@ -227,7 +248,7 @@ impl Schema {
         }
         // Policies name their functions by pins.
         let policy = |c: &policies::Clause| match words(&c.src) {
-            Some(w) => c.calls.iter().filter_map(|id| db.objects.functions.get(id)).any(|f| names.contains(&unqualified(&f.name))) || w.iter().any(|x| effect_word(x) || names.contains(x) || names.contains(&db.called_name(x))),
+            Some(w) => c.calls.iter().filter_map(|id| db.objects.functions.get(id)).any(|f| names.contains(&unqualified(&f.name))) || w.iter().any(|x| query_effect(x) || names.contains(x) || names.contains(&db.called_name(x))),
             None => true,
         };
         // An operator or a cast runs its function without naming it, so an
@@ -251,8 +272,8 @@ impl Effects {
     /// setval are safe on the private path too, and so is ON CONFLICT ...
     /// DO (a DO statement is not a data statement and never gets here).
     pub fn private_safe(&self,source:&str) -> bool {
-        !self.global && words(source).map_or(false, |w| !w.is_empty() && !w.iter().any(|x|
-            self.names.contains(x) || self.written.contains(x) || (effect_word(x) && !matches!(x.as_str(),"insert"|"update"|"delete"|"merge"|"copy"|"share"|"lock"|"nextval"|"setval"|"do"))))
+        !self.global && scan(source).map_or(false, |(w,first)| !w.is_empty() && !w.iter().any(|x|
+            self.names.contains(x) || self.written.contains(x) || ((if QUERIES.contains(&first.as_str()) { query_effect(x) } else { effect_word(x) }) && !matches!(x.as_str(),"insert"|"update"|"delete"|"merge"|"copy"|"share"|"lock"|"nextval"|"setval"|"do"))))
     }
 
     /// Decide before evaluating anything whether a statement can run on a
@@ -267,8 +288,10 @@ impl Effects {
                 if let Some(&safe) = cache.get(source) { return safe; }
             }
         }
-        let safe = match words(source) {
-            Some(w) => !w.is_empty() && !w.iter().any(|x| effect_word(x) || self.names.contains(x)),
+        let safe = match scan(source) {
+            // COPY and LOCK contain no other statement, but act themselves.
+            Some((w,first)) => !w.is_empty() && !STATEMENTS.contains(&first.as_str()) && !w.iter().any(|x|
+                (if QUERIES.contains(&first.as_str()) { query_effect(x) } else { effect_word(x) }) || self.names.contains(x)),
             None => false,
         };
         if cacheable {

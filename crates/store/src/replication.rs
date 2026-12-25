@@ -155,7 +155,7 @@ impl Store {
         s.horizon = end;
         db.pool.set_redo_lsn(end);
         if let Some(at) = checkpoint {
-            for &rel in s.heaps.keys() { db.pool.files().sync(rel)?; }
+            db.pool.sync_files(&|rel| s.heaps.contains_key(&rel))?;
             db.sync_base()?;
             // The commit time covers the whole installed range, which
             // recovery always rescans from this checkpoint.

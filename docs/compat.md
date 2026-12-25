@@ -63,14 +63,17 @@ The frameworks' own test suites run twice on the same machine with the same
 settings, once against PostgreSQL 17 and once against rattleDB. A gap is a
 test that passes on PostgreSQL and not on rattleDB. Measured 2026-12-25.
 SQLAlchemy ran its `dialect/postgresql`, `sql`, `orm`, `engine` and `base`
-tests; Django ran everything.
+tests; Django ran everything; Prisma ran its PostgreSQL tests.
 
 | Suite | PostgreSQL passes | rattleDB passes of those |
 |---|---:|---:|
 | SQLAlchemy 2.1.10 | 33,110 | 33,107 |
 | Django 6.1.4 | 14,293 | 14,280 |
+| Prisma 7.10.1 | 1,338 | 1,237 |
 
-Most of the gaps need collations rattleDB doesn't have: `en_US` and the ICU
+Three quarters of the gaps in Prisma come from the missing `xml` type.
+
+Most of the gaps in the other two need collations rattleDB doesn't have: `en_US` and the ICU
 ones (2 in SQLAlchemy, 7 in Django). The others are a type lookup on a
 materialized view, a foreign data wrapper, two extension tests, the order
 of ties in `ORDER BY field[1]`, the line count of a UNION's EXPLAIN and one

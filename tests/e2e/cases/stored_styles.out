@@ -1,0 +1,181 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+create table ss_t(id int, a interval default 'P3Y', b timestamptz default '2020-01-02 03:04:05+00', c date default '2020-01-02', d interval default '3 years'::interval, e interval[] default '{P3Y,NULL}', f timestamp default '2020-01-02 03:04:05', g time default '03:04', h bytea default '\x0102', i text default 'P3Y', check (a > '1 day'));
+--
+tag: CREATE TABLE
+
+=== #2 (line 3)
+create view ss_v as select '1 day'::interval as x, date '2020-02-03' as y, '\x01'::bytea as z, a from ss_t where a > '2 days' and c > '2020-01-05';
+--
+tag: CREATE VIEW
+
+=== #3 (line 4)
+create index ss_i on ss_t(id) where c > '2020-01-05';
+--
+tag: CREATE INDEX
+
+=== #4 (line 5)
+select attname, pg_get_expr(adbin, adrelid) from pg_attrdef join pg_attribute on attrelid = adrelid and attnum = adnum where adrelid = 'ss_t'::regclass order by attnum;
+--
+columns: attname (name 19) | pg_get_expr (text 25)
+row: a | '3 years'::interval
+row: b | '2020-01-02 03:04:05+00'::timestamp with time zone
+row: c | '2020-01-02'::date
+row: d | '3 years'::interval
+row: e | "'{\"3 years\",NULL}'::interval[]"
+row: f | '2020-01-02 03:04:05'::timestamp without time zone
+row: g | '03:04:00'::time without time zone
+row: h | "'\\x0102'::bytea"
+row: i | 'P3Y'::text
+tag: SELECT 9
+
+=== #5 (line 6)
+set timezone = 'America/New_York';
+--
+tag: SET
+
+=== #6 (line 7)
+set intervalstyle = 'iso_8601';
+--
+tag: SET
+
+=== #7 (line 8)
+set datestyle = 'sql, dmy';
+--
+tag: SET
+
+=== #8 (line 9)
+set bytea_output = 'escape';
+--
+tag: SET
+
+=== #9 (line 10)
+select attname, pg_get_expr(adbin, adrelid) from pg_attrdef join pg_attribute on attrelid = adrelid and attnum = adnum where adrelid = 'ss_t'::regclass order by attnum;
+--
+columns: attname (name 19) | pg_get_expr (text 25)
+row: a | 'P3Y'::interval
+row: b | '01/01/2020 22:04:05 EST'::timestamp with time zone
+row: c | '02/01/2020'::date
+row: d | 'P3Y'::interval
+row: e | '{P3Y,NULL}'::interval[]
+row: f | '02/01/2020 03:04:05'::timestamp without time zone
+row: g | '03:04:00'::time without time zone
+row: h | "'\\001\\002'::bytea"
+row: i | 'P3Y'::text
+tag: SELECT 9
+
+=== #10 (line 11)
+select column_name, column_default from information_schema.columns where table_name = 'ss_t' order by ordinal_position;
+--
+columns: column_name (name 19) | column_default (varchar 1043)
+row: id | NULL
+row: a | 'P3Y'::interval
+row: b | '01/01/2020 22:04:05 EST'::timestamp with time zone
+row: c | '02/01/2020'::date
+row: d | 'P3Y'::interval
+row: e | '{P3Y,NULL}'::interval[]
+row: f | '02/01/2020 03:04:05'::timestamp without time zone
+row: g | '03:04:00'::time without time zone
+row: h | "'\\001\\002'::bytea"
+row: i | 'P3Y'::text
+tag: SELECT 10
+
+=== #11 (line 12)
+select pg_get_viewdef('ss_v');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT 'P1D'::interval AS x,\n    '03/02/2020'::date AS y,\n    '\\001'::bytea AS z,\n    a\n   FROM ss_t\n  WHERE ((a > 'P2D'::interval) AND (c > '05/01/2020'::date));"
+tag: SELECT 1
+
+=== #12 (line 13)
+select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'ss_t'::regclass;
+--
+columns: pg_get_constraintdef (text 25)
+row: CHECK ((a > 'P1D'::interval))
+tag: SELECT 1
+
+=== #13 (line 14)
+select pg_get_indexdef('ss_i'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX ss_i ON public.ss_t USING btree (id) WHERE (c > '05/01/2020'::date)
+tag: SELECT 1
+
+=== #14 (line 16)
+insert into ss_t(id) values (1);
+--
+tag: INSERT 0 1
+
+=== #15 (line 17)
+select a, c, f, h from ss_t;
+--
+columns: a (? 1186) | c (date 1082) | f (timestamp 1114) | h (bytea 17)
+row: P3Y | 02/01/2020 | 02/01/2020 03:04:05 | "\\001\\002"
+tag: SELECT 1
+
+=== #16 (line 18)
+set intervalstyle = 'sql_standard';
+--
+tag: SET
+
+=== #17 (line 19)
+set datestyle = 'german';
+--
+tag: SET
+
+=== #18 (line 20)
+select pg_get_expr(adbin, adrelid) from pg_attrdef where adrelid = 'ss_t'::regclass order by adnum;
+--
+columns: pg_get_expr (text 25)
+row: '3-0'::interval
+row: '01.01.2020 22:04:05 EST'::timestamp with time zone
+row: '02.01.2020'::date
+row: '3-0'::interval
+row: '{3-0,NULL}'::interval[]
+row: '02.01.2020 03:04:05'::timestamp without time zone
+row: '03:04:00'::time without time zone
+row: "'\\001\\002'::bytea"
+row: 'P3Y'::text
+tag: SELECT 9
+
+=== #19 (line 21)
+reset intervalstyle;
+--
+tag: RESET
+
+=== #20 (line 22)
+reset datestyle;
+--
+tag: RESET
+
+=== #21 (line 23)
+reset timezone;
+--
+tag: RESET
+
+=== #22 (line 24)
+reset bytea_output;
+--
+tag: RESET
+
+=== #23 (line 25)
+select a, c, f, h from ss_t;
+--
+columns: a (? 1186) | c (date 1082) | f (timestamp 1114) | h (bytea 17)
+row: 3 years | 2020-01-02 | 2020-01-02 03:04:05 | "\\x0102"
+tag: SELECT 1
+
+=== #24 (line 26)
+select pg_get_viewdef('ss_v');
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT '1 day'::interval AS x,\n    '2020-02-03'::date AS y,\n    '\\x01'::bytea AS z,\n    a\n   FROM ss_t\n  WHERE ((a > '2 days'::interval) AND (c > '2020-01-05'::date));"
+tag: SELECT 1
+
+=== #25 (line 27)
+drop table ss_t cascade;
+--
+notice: NOTICE 00000 drop cascades to view ss_v
+tag: DROP TABLE

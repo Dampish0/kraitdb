@@ -491,6 +491,16 @@ impl<'a> Printer<'a> {
         Some(())
     }
 
+    /// A date, time, interval or bytea literal as this session writes such a
+    /// value: a stored one has the default styles. `None` for other types.
+    fn styled(&self, ty: u32, s: &str) -> Option<String> {
+        let ty = super::resolve::plain(ty)?;
+        let of = ty.element().unwrap_or(ty);
+        if !matches!(of,Type::Date | Type::Timestamp | Type::Timestamptz | Type::Interval | Type::Bytea) { return None; }
+        let value = types::parse_text(ty,s).ok()?;
+        self.db.settings.format(&value)
+    }
+
     /// A literal: `label` below 0 leaves its type out, and above 0 has it
     /// always.
     fn constant(&mut self, e: &Node, label: i8) -> Option<()> {
@@ -500,7 +510,11 @@ impl<'a> Printer<'a> {
                 16 => { self.put(s); false }
                 23 if !s.starts_with('-') => { self.put(s); false }
                 1700 if s.starts_with(|c: char| c.is_ascii_digit()) && s.contains(['.','e','E']) => { self.put(s); e.typmod >= 0 }
-                _ => { self.put(&literal(s)); e.ty != UNKNOWN }
+                _ => {
+                    let shown = self.styled(e.ty,s);
+                    self.put(&literal(shown.as_deref().unwrap_or(s)));
+                    e.ty != UNKNOWN
+                }
             },
             _ => return None,
         };
