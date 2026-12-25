@@ -321,7 +321,7 @@ impl Engine {
             "pg_extension" => {
                 rows.push(&[("oid",id(13667)),("extname",text("plpgsql")),("extowner",id(10)),("extnamespace",id(11)),("extrelocatable",B(false)),("extversion",text("1.0"))]);
                 for (n,(oid,version)) in self.objects.statistics.extensions.iter() {
-                    rows.push(&[("oid",id(*oid)),("extname",text(n)),("extowner",id(10)),("extnamespace",id(2200)),("extrelocatable",B(true)),("extversion",text(version))]);
+                    rows.push(&[("oid",id(*oid)),("extname",text(n)),("extowner",id(10)),("extnamespace",id(self.extension_schema(n))),("extrelocatable",B(true)),("extversion",text(version))]);
                 }
             }
             "pg_available_extensions" | "pg_available_extension_versions" => self.available_extension_rows(&mut rows),

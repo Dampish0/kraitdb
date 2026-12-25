@@ -43,6 +43,7 @@ nothing of it is stored.
 | 122 | Security invoker view envelope followed by the relation definition |
 | 123 | Column type extension followed by the base table version |
 | 158 | The same, when a column has a built-in domain (`oid`, `name`, `reg*`) |
+| 159 | Schema of an extension outside `public` (name, schema OID), version 1. Written only then: a server without it refuses the directory. See [extensions](extensions.md#schemas) |
 | 124 | Enum definition and changes |
 | 125 | Domain definition and changes |
 | 126 | Composite definition |

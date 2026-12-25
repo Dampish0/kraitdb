@@ -151,10 +151,14 @@ fn accepts(from: Type, to: Type) -> Option<u32> {
 /// function takes these arguments. A stored expression that is rebound
 /// without a session was checked when it was written.
 pub(crate) fn call(binder: &mut Binder, name: &str, args: &mut Vec<Bound>, at: usize) -> Result<Option<Bound>, SqlError> {
-    if binder.engine.map_or(true, |db| db.extension_installed(HSTORE)) {
+    let (space, name) = crate::extension_schemas::split(name);
+    if let (Some(s), Some(db)) = (space, binder.engine) {
+        if !db.extension_function_in(s, name).map_err(|e| e.or_at(at))? { return Ok(None); }
+    }
+    if binder.engine.map_or(true, |db| db.extension_reached(HSTORE, space)) {
         if let Some(found) = crate::hstore_ext::record_call(binder, name, args, at)? { return Ok(Some(found)); }
     }
-    let installed = |ext: &str| binder.engine.map_or(true, |db| db.extension_installed(ext));
+    let installed = |ext: &str| binder.engine.map_or(true, |db| db.extension_reached(ext, space));
     if PGP.contains(&name) && installed(CRYPTO) {
         return Err(SqlError::at("0A000", format!("function {} is not supported: rattleDB has no OpenPGP", name), at));
     }
@@ -337,8 +341,9 @@ fn cipher(name: &str) -> Result<aes::Mode, SqlError> {
 
 /// Binds a pg_trgm operator on two strings, or `None` if it isn't one here.
 pub(crate) fn operator(binder: &mut Binder, symbol: &str, l: &Bound, r: &Bound, at: usize) -> Result<Option<Bound>, SqlError> {
+    let (space, symbol) = crate::extension_schemas::operator_parts(symbol);
     let Some(position) = OPERATORS.iter().position(|&o| o == symbol) else { return Ok(None) };
-    if !l.ty.is_text() || !r.ty.is_text() || !binder.engine.map_or(true, |db| db.extension_installed(TRGM)) {
+    if !l.ty.is_text() || !r.ty.is_text() || !binder.engine.map_or(true, |db| db.extension_reached(TRGM, space)) {
         return Ok(None);
     }
     let ret = if position < 5 { Type::Bool } else { Type::Float4 };
@@ -468,7 +473,11 @@ fn signature(f: &Routine) -> String {
 fn provides(ext: &str, ty: Type) -> bool {
     let oid = ty.element().unwrap_or(ty).oid();
     ext == "citext" && oid == 15500 || ext == HSTORE && oid == 15502
+        || ext == crate::tablefunc::NAME && crate::tablefunc::provides(ty)
 }
+
+/// Whether an object with this OID can be an extension's function.
+pub(crate) fn member(oid: u32) -> bool { OIDS.contains(&oid) || crate::tablefunc::OIDS.contains(&oid) }
 
 /// An object that holds back `DROP EXTENSION`.
 pub(super) struct Dependent {
@@ -491,12 +500,13 @@ fn used(ext: &str, e: &sql::Expr) -> Option<String> {
     while let Some(e) = pending.pop() {
         match &e.kind {
             ExprKind::Function { name, args, .. } => {
+                let name = crate::extension_schemas::split(name).1;
                 // The names of citext's functions are also those of built-in ones.
                 let found = routines().into_iter().filter(|f| f.ext == ext && ext != CITEXT && f.name == name)
                     .max_by_key(|f| f.args.len() == args.len());
                 if let Some(f) = found { return Some(signature(&f)); }
             }
-            ExprKind::Cast { type_name, .. } if (ext == "citext" || ext == HSTORE) && type_name.name.trim_end_matches("[]") == ext =>
+            ExprKind::Cast { type_name, .. } if (ext == "citext" || ext == HSTORE) && type_name.name.trim_end_matches("[]").rsplit('.').next() == Some(ext) =>
                 return Some(format!("type {}", ext)),
             ExprKind::Binary { op, left, right } if ext == TRGM => {
                 // `%` is also modulo: only beside a string literal is it surely ours.
@@ -530,6 +540,13 @@ fn mentioned(ext: &str, text: &str) -> Option<String> {
                 if (ext == "citext" || ext == HSTORE) && w == ext { return Some(format!("type {}", ext)); }
                 previous = Some(w);
             }
+            TokenKind::LParen if ext == crate::tablefunc::NAME => {
+                let rest = tokens.get(n.saturating_add(1)..).unwrap_or(&[]);
+                if let Some(found) = previous.and_then(|w| crate::tablefunc::signature(w, arguments(rest))) {
+                    return Some(found);
+                }
+                previous = None;
+            }
             TokenKind::LParen => {
                 if let Some(f) = previous.and_then(|w| routines().into_iter().find(|f| f.ext == ext && ext != CITEXT && f.name == w)) {
                     return Some(signature(&f));
@@ -540,6 +557,22 @@ fn mentioned(ext: &str, text: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// How many arguments a call has, from the tokens after its parenthesis.
+fn arguments(tokens: &[sql::lexer::Token]) -> usize {
+    use sql::lexer::TokenKind;
+    let (mut depth, mut commas) = (0usize, 0usize);
+    for t in tokens {
+        match t.kind {
+            TokenKind::LParen => depth = depth.saturating_add(1),
+            TokenKind::RParen if depth == 0 => break,
+            TokenKind::RParen => depth = depth.saturating_sub(1),
+            TokenKind::Comma if depth == 0 => commas = commas.saturating_add(1),
+            _ => {}
+        }
+    }
+    commas.saturating_add(1)
 }
 
 impl Engine {
@@ -577,7 +610,8 @@ impl Engine {
                     let line = format!("column {} of table {} depends on type {}{}", c.name, shown, ext, array);
                     out.push((t.oid, found_in(line, column.clone(), 3)));
                 }
-                if let Some(what) = c.default.as_ref().and_then(|e| used(ext, e)) {
+                // What goes with a column that is dropped is not reported.
+                if let Some(what) = c.default.as_ref().filter(|_| !provides(ext, c.ty)).and_then(|e| used(ext, e)) {
                     let line = format!("default value for column {} of table {} depends on {}", c.name, shown, what);
                     let drop = format!("ALTER TABLE IF EXISTS {} ALTER COLUMN {} DROP DEFAULT", table, quote(&c.name));
                     out.push((t.oid, found_in(line, drop, 2)));
@@ -589,7 +623,9 @@ impl Engine {
             }
             for rule in &t.rules {
                 if let constraints::Test::Check(e) = &rule.test {
-                    if let Some(what) = used(ext, e) {
+                    let goes = self.bound_check(t, e).is_ok_and(|b| constraints::references(&b).iter()
+                        .any(|&n| t.columns.get(n).is_some_and(|c| provides(ext, c.ty))));
+                    if let Some(what) = used(ext, e).filter(|_| !goes) {
                         let line = format!("constraint {} on table {} depends on {}", rule.name, shown, what);
                         let drop = format!("ALTER TABLE IF EXISTS {} DROP CONSTRAINT IF EXISTS {} CASCADE",
                             table, quote(&rule.name));
@@ -643,6 +679,21 @@ impl Engine {
                 _ => {}
             }
         }
+        // Policies and trigger conditions, which hold their text.
+        for (&oid, p) in &self.sec().policies {
+            let Some(what) = p.clauses().into_iter().find_map(|c| mentioned(ext, &c.src)) else { continue; };
+            let Some(t) = self.tables.values().find(|t| t.oid == p.table) else { continue; };
+            let line = format!("policy {} on table {} depends on {}", p.name, self.reg_name(2205, t.oid), what);
+            let drop = format!("DROP POLICY IF EXISTS {} ON {}", quote(&p.name), qualified(t.schema, &t.name));
+            out.push((oid, found_in(line, drop, 1)));
+        }
+        for (&oid, (g, _)) in &self.objects.triggers {
+            let Some(what) = mentioned(ext, &g.condition) else { continue; };
+            let Some(t) = self.tables.values().find(|t| t.oid == g.table_oid) else { continue; };
+            let line = format!("trigger {} on table {} depends on {}", g.name, self.reg_name(2205, t.oid), what);
+            let drop = format!("DROP TRIGGER IF EXISTS {} ON {}", quote(&g.name), qualified(t.schema, &t.name));
+            out.push((oid, found_in(line, drop, 1)));
+        }
         out.sort_by_key(|d| d.0);
         out.into_iter().map(|d| d.1).collect()
     }
@@ -670,12 +721,13 @@ impl Engine {
 
     /// pg_proc rows of installed extensions' functions, all in `public`.
     pub(super) fn extension_routine_rows(&self, rows: &mut system::Rows) -> Result<(), SqlError> {
+        self.tablefunc_routine_rows(rows);
         for (oid, f) in (FIRST_OID..).zip(routines()) {
             if !self.extension_installed(f.ext) { continue; }
             let text = |s: &str| Value::Text(s.to_string());
             let id = |n: u32| Value::Int8(i64::from(n));
             let args: Vec<_> = f.args.iter().map(|t| t.oid().to_string()).collect();
-            rows.push(&[("oid", id(oid)), ("proname", text(f.name)), ("pronamespace", id(2200)), ("proowner", id(10)),
+            rows.push(&[("oid", id(oid)), ("proname", text(f.name)), ("pronamespace", id(self.extension_schema(f.ext))), ("proowner", id(10)),
                 ("prolang", id(13)), ("prokind", text("f")), ("prorettype", id(f.ret.oid())),
                 ("proargtypes", system::vector(Type::Int8, &args.join(" "))),
                 ("pronargs", Value::Int4(i32::try_from(f.args.len()).unwrap_or(0))), ("pronargdefaults", Value::Int4(0)),
@@ -689,17 +741,17 @@ impl Engine {
 
     /// `pg_get_function_result` and `..._arguments` of an extension function.
     pub(super) fn extension_definition(&self, oid: u32, kind: &str) -> Option<String> {
+        if crate::tablefunc::OIDS.contains(&oid) { return self.tablefunc_definition(oid, kind); }
         let at = usize::try_from(oid.checked_sub(FIRST_OID)?).ok()?;
         let f = routines().into_iter().nth(at)?;
         if !self.extension_installed(f.ext) { return None; }
+        // uuid-ossp's two-argument functions declare their names.
+        let args = if f.ext == UUID && f.args.len() == 2 { "namespace uuid, name text".to_string() }
+            else { f.args.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ") };
         match kind {
             "pg_get_function_result" => Some(f.ret.name().to_string()),
-            "pg_get_function_arguments" | "pg_get_function_identity_arguments" =>
-            {
-                // uuid-ossp's two-argument functions declare their names.
-                if f.ext == UUID && f.args.len() == 2 { return Some("namespace uuid, name text".to_string()); }
-                Some(f.args.iter().map(|t| t.name()).collect::<Vec<_>>().join(", "))
-            }
+            "pg_get_function_arguments" | "pg_get_function_identity_arguments" => Some(args),
+            "pg_get_functiondef" => Some(self.extension_source(f.ext, f.name, f.ret.name(), &args, f.name, f.volatility, true)),
             _ => None,
         }
     }
@@ -721,7 +773,7 @@ impl Engine {
         for (oid, name, category, element, array, len, input, output) in [
             (ty, ext, category, 0, array, -1, input.as_str(), output.as_str()),
             (array, plural, "A", ty, 0, -1, "array_in", "array_out")] {
-            rows.push(&[("oid", id(oid)), ("typname", text(name)), ("typnamespace", id(2200)), ("typowner", id(10)),
+            rows.push(&[("oid", id(oid)), ("typname", text(name)), ("typnamespace", id(self.extension_schema(ext))), ("typowner", id(10)),
                 ("typlen", Value::Int4(len)), ("typbyval", B(false)), ("typtype", text("b")),
                 ("typcategory", text(category)), ("typisdefined", B(true)), ("typdelim", text(",")),
                 ("typrelid", id(0)), ("typelem", id(element)), ("typarray", id(array)), ("typalign", text("i")),
@@ -730,5 +782,47 @@ impl Engine {
                 ("typndims", Value::Int4(0)), ("typdefault", N)]);
         }
         }
+    }
+}
+
+impl crate::Engine {
+    /// Name and argument types of an installed extension's function, by OID.
+    pub(crate) fn extension_routine(&self, oid: u32) -> Option<(&'static str, &'static str, Vec<u32>)> {
+        let at = |first: u32| oid.checked_sub(first).and_then(|n| usize::try_from(n).ok());
+        let oids = |args: &[Type]| args.iter().map(|t| t.oid()).collect();
+        if let Some(f) = at(crate::tablefunc::FIRST_OID).and_then(|n| crate::tablefunc::routines().into_iter().nth(n)) {
+            return self.extension_installed(crate::tablefunc::NAME).then(|| (crate::tablefunc::NAME, f.name, oids(f.args)));
+        }
+        let f = at(FIRST_OID).and_then(|n| routines().into_iter().nth(n))?;
+        self.extension_installed(f.ext).then(|| (f.ext, f.name, oids(f.args)))
+    }
+
+    /// The extension function that `regprocedure` reads in `name(types)`.
+    pub(crate) fn extension_procedure(&self, space: Option<&str>, name: &str, wanted: &[u32]) -> Option<u32> {
+        let count = |n: usize| u32::try_from(n).ok();
+        let table = count(crate::tablefunc::routines().len())?;
+        let others = count(routines().len())?;
+        (crate::tablefunc::FIRST_OID..).take(usize::try_from(table).ok()?)
+            .chain((FIRST_OID..).take(usize::try_from(others).ok()?))
+            .find(|&oid| self.extension_routine(oid).is_some_and(|(ext, own, args)|
+                own == name && args == wanted && self.extension_reached(ext, space)))
+    }
+
+    /// The installed extension function a call with these argument types
+    /// takes, as (arguments, result), for view text.
+    pub(crate) fn extension_signature(&self, name: &str, given: &[u32]) -> Option<(&'static str, Vec<u32>, u32)> {
+        let table = crate::tablefunc::routines().into_iter().map(|f| (crate::tablefunc::NAME, f.name, f.args, match f.gives {
+            crate::tablefunc::Gives::Numbers => Type::Float8.oid(),
+            _ => 2249,
+        }));
+        let others = routines().into_iter().map(|f| (f.ext, f.name, f.args, f.ret.oid()));
+        table.chain(others)
+            .filter(|f| f.1 == name && f.2.len() == given.len() && self.extension_installed(f.0))
+            .map(|f| {
+                let exact = f.2.iter().zip(given).filter(|(a, g)| a.oid() == **g).count();
+                (exact, f.0, f.2.iter().map(|t| t.oid()).collect::<Vec<u32>>(), f.3)
+            })
+            .max_by_key(|f| f.0)
+            .map(|f| (f.1, f.2, f.3))
     }
 }

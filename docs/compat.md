@@ -418,6 +418,5 @@ keep the length and precision of the type's attributes; a cast such as
 ## Extensions
 
 [Extensions](extensions.md#differences-from-postgresql) lists what each
-built-in extension provides and where it differs: objects live in `public`
-only, pgcrypto has no OpenPGP, DES or Blowfish ciphers, and pg_trgm has no
-GiST class.
+built-in extension provides and where it differs: pgcrypto has no OpenPGP, DES or Blowfish ciphers, and pg_trgm's
+`gist_trgm_ops` orders no results by distance.

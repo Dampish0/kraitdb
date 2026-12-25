@@ -1438,6 +1438,17 @@ impl<'a> Binder<'a> {
 
     pub(super) fn builtin_binary(&mut self, op: &BinaryOp, l: Bound, r: Bound, at: usize, pos: usize)
         -> Result<Bound, SqlError> {
+        // A comparison or pattern written with an extension's schema is bound as
+        // the plain operator. The other extension operators check the schema
+        // where they are bound.
+        let plain;
+        let op = match op {
+            BinaryOp::Other(s) => match crate::extension_schemas::typed_operator(self.engine, s, l.ty, r.ty) {
+                Some(local) => { plain = crate::operator_call::binary_op(local); &plain }
+                None => op,
+            },
+            _ => op,
+        };
         let cmp = |c: CmpOp| Some(c);
         let comparison = match op {
             BinaryOp::Eq => cmp(CmpOp::Eq),
@@ -2193,8 +2204,17 @@ impl<'a> Binder<'a> {
             let b = bound.pop().ok_or_else(crate::scalar::bad)?;
             return Ok(Bound::new(Kind::TypeOf(Box::new(b)),Type::Text,pos));
         }
+        let (space,local) = crate::extension_schemas::split(name);
+        if !star && !aggregate && !over && crate::tablefunc::is_name(local)
+            && self.engine.map_or(true,|db| db.extension_reached(crate::tablefunc::NAME,space)) {
+            if let Some(found) = crate::tablefunc::find(local,&bound) {
+                let (f,ty) = crate::tablefunc::in_list(self,found,bound,at)?;
+                return self.set_target(f,ty,pos);
+            }
+        }
         let outputs = crate::srf::has_outputs(name);
-        if crate::srf::supported(name) || outputs {
+        if crate::srf::supported(name) || outputs || space.is_some() && crate::hstore_ext::SETS.contains(&local)
+            && self.engine.map_or(false,|db| db.extension_reached("hstore",space)) {
             let (mut f,cols) = crate::srf::resolve(self,name,bound,name,at)?;
             let ty = match cols.as_slice() {
                 [one] if !outputs => one.ty,

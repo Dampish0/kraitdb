@@ -93,14 +93,14 @@ impl Engine {
     /// A stored check, bound to evaluate it. Only the database knows a range
     /// type's constructor or the fields of a composite value.
     pub(super) fn bound_check(&self,t: &Table,expr: &sql::Expr) -> Result<Bound,SqlError> {
-        check(t,expr,None).or_else(|_| check(t,expr,Some(self)))
+        check(t,expr,None).or_else(|_| self.as_stored(|| check(t,expr,Some(self))))
     }
 
     /// `bound_check` of the constraint `oid`, for the rows of a table.
     fn row_check(&self,oid: u32,t: &Table,expr: &sql::Expr) -> Result<Bound,SqlError> {
-        if self.engine_checks.try_borrow().map_or(false,|known| known.contains(&oid)) { return check(t,expr,Some(self)); }
+        if self.engine_checks.try_borrow().map_or(false,|known| known.contains(&oid)) { return self.as_stored(|| check(t,expr,Some(self))); }
         check(t,expr,None).or_else(|_| {
-            let bound = check(t,expr,Some(self))?;
+            let bound = self.as_stored(|| check(t,expr,Some(self)))?;
             // Binding with the database works for any check, so an entry
             // that outlives its constraint costs nothing.
             if let Ok(mut known) = self.engine_checks.try_borrow_mut() { known.insert(oid); }

@@ -1,0 +1,1073 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+DROP VIEW IF EXISTS tf_v1, tf_v2, tf_v3;
+--
+notice: NOTICE 00000 view "tf_v1" does not exist, skipping
+notice: NOTICE 00000 view "tf_v2" does not exist, skipping
+notice: NOTICE 00000 view "tf_v3" does not exist, skipping
+tag: DROP VIEW
+
+=== #2 (line 3)
+DROP TABLE IF EXISTS tf, tf_types, tf_cat, tf_tree, tf_key, tf_loop, tf_uses;
+--
+notice: NOTICE 00000 table "tf" does not exist, skipping
+notice: NOTICE 00000 table "tf_types" does not exist, skipping
+notice: NOTICE 00000 table "tf_cat" does not exist, skipping
+notice: NOTICE 00000 table "tf_tree" does not exist, skipping
+notice: NOTICE 00000 table "tf_key" does not exist, skipping
+notice: NOTICE 00000 table "tf_loop" does not exist, skipping
+notice: NOTICE 00000 table "tf_uses" does not exist, skipping
+tag: DROP TABLE
+
+=== #3 (line 4)
+DROP DOMAIN IF EXISTS tf_name;
+--
+notice: NOTICE 00000 type "tf_name" does not exist, skipping
+tag: DROP DOMAIN
+
+=== #4 (line 5)
+DROP EXTENSION IF EXISTS tablefunc CASCADE;
+--
+notice: NOTICE 00000 extension "tablefunc" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #5 (line 6)
+DROP ROLE IF EXISTS tf_user;
+--
+notice: NOTICE 00000 role "tf_user" does not exist, skipping
+tag: DROP ROLE
+
+=== #6 (line 7)
+SELECT * FROM crosstab('select 1,2,3') AS t(r int, a int);
+--
+ERROR 42883 function crosstab(unknown) does not exist [position 15]
+
+=== #7 (line 8)
+SELECT name, version, trusted, relocatable, comment FROM pg_available_extension_versions WHERE name = 'tablefunc';
+--
+columns: name (name 19) | version (text 25) | trusted (bool 16) | relocatable (bool 16) | comment (text 25)
+row: tablefunc | 1.0 | t | t | functions that manipulate whole tables, including crosstab
+tag: SELECT 1
+
+=== #8 (line 9)
+CREATE EXTENSION tablefunc;
+--
+tag: CREATE EXTENSION
+
+=== #9 (line 10)
+CREATE EXTENSION IF NOT EXISTS tablefunc;
+--
+notice: NOTICE 42710 extension "tablefunc" already exists, skipping
+tag: CREATE EXTENSION
+
+=== #10 (line 11)
+SELECT proname, pg_get_function_arguments(oid), pg_get_function_result(oid), provolatile, proisstrict, proretset, prorows, prosrc FROM pg_proc WHERE proname ~ '^(crosstab|connectby|normal_rand)' ORDER BY proname, pronargs, prosrc;
+--
+columns: proname (name 19) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25) | provolatile (char 18) | proisstrict (bool 16) | proretset (bool 16) | prorows (float4 700) | prosrc (text 25)
+row: connectby | text, text, text, text, integer | SETOF record | s | t | t | 1000 | connectby_text
+row: connectby | text, text, text, text, integer, text | SETOF record | s | t | t | 1000 | connectby_text
+row: connectby | text, text, text, text, text, integer | SETOF record | s | t | t | 1000 | connectby_text_serial
+row: connectby | text, text, text, text, text, integer, text | SETOF record | s | t | t | 1000 | connectby_text_serial
+row: crosstab | text | SETOF record | s | t | t | 1000 | crosstab
+row: crosstab | text, integer | SETOF record | s | t | t | 1000 | crosstab
+row: crosstab | text, text | SETOF record | s | t | t | 1000 | crosstab_hash
+row: crosstab2 | text | SETOF tablefunc_crosstab_2 | s | t | t | 1000 | crosstab
+row: crosstab3 | text | SETOF tablefunc_crosstab_3 | s | t | t | 1000 | crosstab
+row: crosstab4 | text | SETOF tablefunc_crosstab_4 | s | t | t | 1000 | crosstab
+row: normal_rand | integer, double precision, double precision | SETOF double precision | v | t | t | 1000 | normal_rand
+tag: SELECT 11
+
+=== #11 (line 12)
+SELECT oid::regprocedure::text FROM pg_proc WHERE proname LIKE 'crosstab%' ORDER BY 1;
+--
+columns: oid (text 25)
+row: crosstab(text)
+row: crosstab(text,integer)
+row: crosstab(text,text)
+row: crosstab2(text)
+row: crosstab3(text)
+row: crosstab4(text)
+tag: SELECT 6
+
+=== #12 (line 13)
+SELECT typname, typtype, typcategory, typrelid <> 0 FROM pg_type WHERE typname LIKE '%tablefunc%' ORDER BY 1;
+--
+columns: typname (name 19) | typtype (char 18) | typcategory (char 18) | ?column? (bool 16)
+row: _tablefunc_crosstab_2 | b | A | f
+row: _tablefunc_crosstab_3 | b | A | f
+row: _tablefunc_crosstab_4 | b | A | f
+row: tablefunc_crosstab_2 | c | C | t
+row: tablefunc_crosstab_3 | c | C | t
+row: tablefunc_crosstab_4 | c | C | t
+tag: SELECT 6
+
+=== #13 (line 14)
+SELECT c.relname, c.relkind, a.attname, a.atttypid::regtype::text FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid WHERE c.relname LIKE 'tablefunc%' AND a.attnum > 0 ORDER BY 1, a.attnum;
+--
+columns: relname (name 19) | relkind (char 18) | attname (name 19) | atttypid (text 25)
+row: tablefunc_crosstab_2 | c | row_name | text
+row: tablefunc_crosstab_2 | c | category_1 | text
+row: tablefunc_crosstab_2 | c | category_2 | text
+row: tablefunc_crosstab_3 | c | row_name | text
+row: tablefunc_crosstab_3 | c | category_1 | text
+row: tablefunc_crosstab_3 | c | category_2 | text
+row: tablefunc_crosstab_3 | c | category_3 | text
+row: tablefunc_crosstab_4 | c | row_name | text
+row: tablefunc_crosstab_4 | c | category_1 | text
+row: tablefunc_crosstab_4 | c | category_2 | text
+row: tablefunc_crosstab_4 | c | category_3 | text
+row: tablefunc_crosstab_4 | c | category_4 | text
+tag: SELECT 12
+
+=== #14 (line 17)
+CREATE TABLE tf (rowid text, attribute text, val text);
+--
+tag: CREATE TABLE
+
+=== #15 (line 18)
+INSERT INTO tf VALUES ('test1','att1','val1'),('test1','att2','val2'),('test1','att3','val3'),('test1','att4','val4'),('test2','att1','val5'),('test2','att2','val6'),('test2','att3','val7'),(NULL,'att1','x'),(NULL,'att2','y'),('test3','att1',NULL);
+--
+tag: INSERT 0 10
+
+=== #16 (line 19)
+SELECT * FROM crosstab('select rowid,attribute,val from tf order by 1,2') AS t(r text, a text, b text, c text);
+--
+columns: r (text 25) | a (text 25) | b (text 25) | c (text 25)
+row: test1 | val1 | val2 | val3
+row: test2 | val5 | val6 | val7
+row: test3 | NULL | NULL | NULL
+row: NULL | x | y | NULL
+tag: SELECT 4
+
+=== #17 (line 20)
+SELECT * FROM crosstab('select rowid,attribute,val from tf order by 1,2', 2) AS t(r text, a text);
+--
+columns: r (text 25) | a (text 25)
+row: test1 | val1
+row: test2 | val5
+row: test3 | NULL
+row: NULL | x
+tag: SELECT 4
+
+=== #18 (line 21)
+SELECT * FROM crosstab('select rowid,attribute,val from tf') AS t(r text, a text);
+--
+columns: r (text 25) | a (text 25)
+row: test1 | val1
+row: test2 | val5
+row: NULL | x
+row: test3 | NULL
+tag: SELECT 4
+
+=== #19 (line 22)
+SELECT * FROM crosstab2('select rowid,attribute,val from tf order by 1,2');
+--
+columns: row_name (text 25) | category_1 (text 25) | category_2 (text 25)
+row: test1 | val1 | val2
+row: test2 | val5 | val6
+row: test3 | NULL | NULL
+row: NULL | x | y
+tag: SELECT 4
+
+=== #20 (line 23)
+SELECT * FROM crosstab3('select rowid,attribute,val from tf order by 1,2');
+--
+columns: row_name (text 25) | category_1 (text 25) | category_2 (text 25) | category_3 (text 25)
+row: test1 | val1 | val2 | val3
+row: test2 | val5 | val6 | val7
+row: test3 | NULL | NULL | NULL
+row: NULL | x | y | NULL
+tag: SELECT 4
+
+=== #21 (line 24)
+SELECT * FROM crosstab4('select rowid,attribute,val from tf order by 1,2');
+--
+columns: row_name (text 25) | category_1 (text 25) | category_2 (text 25) | category_3 (text 25) | category_4 (text 25)
+row: test1 | val1 | val2 | val3 | val4
+row: test2 | val5 | val6 | val7 | NULL
+row: test3 | NULL | NULL | NULL | NULL
+row: NULL | x | y | NULL | NULL
+tag: SELECT 4
+
+=== #22 (line 25)
+SELECT crosstab2('select rowid,attribute,val from tf order by 1,2')::text;
+--
+columns: crosstab2 (text 25)
+row: "(test1,val1,val2)"
+row: "(test2,val5,val6)"
+row: "(test3,,)"
+row: "(,x,y)"
+tag: SELECT 4
+
+=== #23 (line 26)
+SELECT (crosstab2('select rowid,attribute,val from tf order by 1,2')).category_2;
+--
+columns: category_2 (text 25)
+row: val2
+row: val6
+row: NULL
+row: y
+tag: SELECT 4
+
+=== #24 (line 27)
+SELECT pg_typeof(x)::text, x::text FROM crosstab2('select rowid,attribute,val from tf order by 1,2') x;
+--
+columns: pg_typeof (text 25) | x (text 25)
+row: tablefunc_crosstab_2 | "(test1,val1,val2)"
+row: tablefunc_crosstab_2 | "(test2,val5,val6)"
+row: tablefunc_crosstab_2 | "(test3,,)"
+row: tablefunc_crosstab_2 | "(,x,y)"
+tag: SELECT 4
+
+=== #25 (line 28)
+SELECT row('a','b','c')::tablefunc_crosstab_2::text, '(a,,b)'::tablefunc_crosstab_2::text;
+--
+columns: row (text 25) | text (text 25)
+row: "(a,b,c)" | "(a,,b)"
+tag: SELECT 1
+
+=== #26 (line 29)
+SELECT * FROM crosstab('select 1; select rowid,attribute,val from tf order by 1,2') AS t(r text, a text);
+--
+columns: r (text 25) | a (text 25)
+row: test1 | val1
+row: test2 | val5
+row: test3 | NULL
+row: NULL | x
+tag: SELECT 4
+
+=== #27 (line 30)
+SELECT * FROM crosstab('values (''a'',''b'',''c'')') AS t(r text, a text);
+--
+columns: r (text 25) | a (text 25)
+row: a | c
+tag: SELECT 1
+
+=== #28 (line 31)
+SELECT * FROM crosstab('') AS t(r text, a text);
+--
+columns: r (text 25) | a (text 25)
+tag: SELECT 0
+
+=== #29 (line 32)
+SELECT * FROM crosstab(NULL) AS t(r text, a text);
+--
+columns: r (text 25) | a (text 25)
+tag: SELECT 0
+
+=== #30 (line 33)
+SELECT * FROM crosstab('select rowid,attribute,val from tf order by 1,2') WITH ORDINALITY AS t(a, b);
+--
+ERROR 42601 a column definition list is required for functions returning "record" [position 15]
+
+=== #31 (line 34)
+SELECT * FROM crosstab('select rowid,attribute,val from tf order by 1,2');
+--
+ERROR 42601 a column definition list is required for functions returning "record" [position 15]
+
+=== #32 (line 35)
+SELECT * FROM crosstab2('select rowid,attribute,val from tf') AS t(r text);
+--
+ERROR 42601 a column definition list is redundant for a function returning a named composite type [position 68]
+
+=== #33 (line 36)
+SELECT * FROM crosstab(1) AS t(r text, a text);
+--
+ERROR 42883 function crosstab(integer) does not exist [position 15]
+
+=== #34 (line 37)
+SELECT crosstab('select rowid,attribute,val from tf');
+--
+ERROR 0A000 function returning record called in context that cannot accept type record
+
+=== #35 (line 38)
+SELECT * FROM crosstab('select rowid,attribute from tf') AS t(r text, a text);
+--
+ERROR 22023 invalid crosstab source data query
+
+=== #36 (line 39)
+SELECT * FROM crosstab2('select rowid,attribute,val,1 from tf');
+--
+ERROR 22023 invalid crosstab source data query
+
+=== #37 (line 40)
+SELECT * FROM crosstab('select rowid,attribute,val from tf') AS t(r text);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #38 (line 41)
+SELECT * FROM crosstab('select rowid,attribute,val from tf') AS t(r int, a text);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #39 (line 42)
+SELECT * FROM crosstab('select rowid,attribute,val from tf') AS t(r text, a int);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #40 (line 43)
+SELECT * FROM crosstab('select rowid,attribute,val from tf') AS t(r text, a text, b int);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #41 (line 44)
+SELECT * FROM crosstab('select rowid,attribute,val from tf') AS t(r varchar, a text);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #42 (line 45)
+SELECT * FROM crosstab('select rowid,attribute,val from tf where false') AS t(r text);
+--
+columns: r (text 25)
+tag: SELECT 0
+
+=== #43 (line 46)
+SELECT * FROM crosstab('select * from tf_nosuch') AS t(r text, a text);
+--
+ERROR 42P01 relation "tf_nosuch" does not exist
+
+=== #44 (line 49)
+SELECT * FROM crosstab('update tf set val = val') AS t(r text, a text);
+--
+ERROR 0A000 UPDATE is not allowed in a non-volatile function
+
+=== #45 (line 50)
+SELECT * FROM crosstab('create table tf_new(a int)') AS t(r text, a text);
+--
+ERROR 0A000 CREATE TABLE is not allowed in a non-volatile function
+
+=== #46 (line 51)
+SELECT * FROM crosstab('select rowid,attribute,val from tf for update') AS t(r text, a text);
+--
+ERROR 0A000 SELECT FOR UPDATE is not allowed in a non-volatile function
+
+=== #47 (line 52)
+SELECT * FROM crosstab('with z as (delete from tf returning *) select * from z') AS t(r text, a text);
+--
+ERROR 0A000 SELECT is not allowed in a non-volatile function
+
+=== #48 (line 54)
+BEGIN;
+--
+tag: BEGIN
+transaction status: T
+
+=== #49 (line 55)
+INSERT INTO tf VALUES ('zz','att1','new');
+--
+tag: INSERT 0 1
+transaction status: T
+
+=== #50 (line 56)
+SELECT * FROM crosstab('select rowid,attribute,val from tf where rowid = ''zz''') AS t(r text, a text);
+--
+columns: r (text 25) | a (text 25)
+row: zz | new
+tag: SELECT 1
+transaction status: T
+
+=== #51 (line 57)
+ROLLBACK;
+--
+tag: ROLLBACK
+
+=== #52 (line 58)
+SELECT * FROM crosstab('select rowid,attribute,val from tf where rowid = ''zz''') AS t(r text, a text);
+--
+columns: r (text 25) | a (text 25)
+tag: SELECT 0
+
+=== #53 (line 61)
+CREATE TABLE tf_types (r varchar(3), cat text, v numeric(10,2), w varchar(3));
+--
+tag: CREATE TABLE
+
+=== #54 (line 62)
+INSERT INTO tf_types VALUES ('a','x',1.55,'abc');
+--
+tag: INSERT 0 1
+
+=== #55 (line 63)
+SELECT * FROM crosstab('select r,cat,v from tf_types') AS t(r varchar, a numeric);
+--
+columns: r (varchar 1043) | a (numeric 1700)
+row: a | 1.55
+tag: SELECT 1
+
+=== #56 (line 64)
+SELECT * FROM crosstab('select r,cat,v from tf_types') AS t(r varchar(3), a numeric(10,2));
+--
+columns: r (varchar 1043) | a (numeric 1700)
+row: a | 1.55
+tag: SELECT 1
+
+=== #57 (line 65)
+SELECT * FROM crosstab('select r,cat,v from tf_types') AS t(r varchar(5), a numeric);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #58 (line 66)
+SELECT * FROM crosstab('select r,cat,v from tf_types') AS t(r varchar, a numeric(10,0));
+--
+ERROR 42804 invalid crosstab return type
+
+=== #59 (line 67)
+SELECT * FROM crosstab('select r,cat,w::varchar from tf_types') AS t(r varchar, a varchar(1));
+--
+ERROR 42804 invalid crosstab return type
+
+=== #60 (line 68)
+SELECT * FROM crosstab('select r,cat,w from tf_types', 'select ''x''') AS t(r text, a varchar(1));
+--
+ERROR 22001 value too long for type character varying(1)
+
+=== #61 (line 69)
+CREATE DOMAIN tf_name AS text;
+--
+tag: CREATE DOMAIN
+
+=== #62 (line 70)
+SELECT * FROM crosstab('select r::text,cat,w::text from tf_types') AS t(r tf_name, a text);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #63 (line 73)
+CREATE TABLE tf_cat (r int, extra text, cat int, v int);
+--
+tag: CREATE TABLE
+
+=== #64 (line 74)
+INSERT INTO tf_cat VALUES (1,'e1',10,100),(1,'e1',20,200),(1,'e1',30,300),(2,'e2',20,210),(2,'e2',99,999),(2,NULL,NULL,5),(NULL,'n',10,1),(NULL,'n',20,2),(3,'e3',10,NULL);
+--
+tag: INSERT 0 9
+
+=== #65 (line 75)
+SELECT * FROM crosstab('select * from tf_cat order by 1,3', 'values (10),(20),(30)') AS t(r int, extra text, c10 int, c20 int, c30 int);
+--
+columns: r (int4 23) | extra (text 25) | c10 (int4 23) | c20 (int4 23) | c30 (int4 23)
+row: 1 | e1 | 100 | 200 | 300
+row: 2 | e2 | NULL | 210 | NULL
+row: 3 | e3 | NULL | NULL | NULL
+row: NULL | n | 1 | 2 | NULL
+tag: SELECT 4
+
+=== #66 (line 76)
+SELECT * FROM crosstab('select r,cat,v from tf_cat order by 1,2', 'values (10),(20)') AS t(r text, a text, b numeric);
+--
+columns: r (text 25) | a (text 25) | b (numeric 1700)
+row: 1 | 100 | 200
+row: 2 | NULL | 210
+row: 3 | NULL | NULL
+row: NULL | 1 | 2
+tag: SELECT 4
+
+=== #67 (line 77)
+SELECT * FROM crosstab('select r,cat,v from tf_cat', 'values (10),(20)') AS t(r int, a int);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #68 (line 78)
+SELECT * FROM crosstab('select r,cat,v from tf_cat', 'values (10),(20)') AS t(r int, a int, b int, c int);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #69 (line 79)
+SELECT * FROM crosstab('select r,cat,v from tf_cat', 'values (10),(10)') AS t(r int, a int, b int);
+--
+ERROR 42710 duplicate category name
+
+=== #70 (line 80)
+SELECT * FROM crosstab('select r,cat,v from tf_cat', 'values (null::int),(10)') AS t(r int, a int, b int);
+--
+ERROR 22004 crosstab category value must not be null
+
+=== #71 (line 81)
+SELECT * FROM crosstab('select r,cat,v from tf_cat', 'select 1,2') AS t(r int, a int);
+--
+ERROR 22023 invalid crosstab categories query
+
+=== #72 (line 82)
+SELECT * FROM crosstab('select r,cat,v from tf_cat', 'select 1 where false') AS t(r int, a int);
+--
+ERROR 21000 crosstab categories query must return at least one row
+
+=== #73 (line 83)
+SELECT * FROM crosstab('select r,cat from tf_cat', 'values (10)') AS t(r int, a int);
+--
+ERROR 22023 invalid crosstab source data query
+
+=== #74 (line 84)
+SELECT * FROM crosstab('select r,cat,v from tf_cat where false', 'values (10)') AS t(r int, a int);
+--
+columns: r (int4 23) | a (int4 23)
+tag: SELECT 0
+
+=== #75 (line 85)
+SELECT * FROM crosstab('select r,cat,v from tf_cat where false', 'select 1 where false') AS t(r int, a int);
+--
+columns: r (int4 23) | a (int4 23)
+tag: SELECT 0
+
+=== #76 (line 86)
+SELECT * FROM crosstab('select r,cat,v from tf_cat where false', 'select null') AS t(r int, a int);
+--
+ERROR 22004 crosstab category value must not be null
+
+=== #77 (line 87)
+SELECT * FROM crosstab('select r,cat,v from tf_cat order by 1,2', 'values (10)') AS t(r int, a boolean);
+--
+ERROR 22P02 invalid input syntax for type boolean: "100"
+
+=== #78 (line 88)
+SELECT * FROM crosstab('select r,cat,v from tf_cat', NULL) AS t(r int, a int);
+--
+columns: r (int4 23) | a (int4 23)
+tag: SELECT 0
+
+=== #79 (line 89)
+SELECT * FROM crosstab('select r,cat,v from tf_cat', 'values (10)') AS t(r int);
+--
+ERROR 42804 invalid crosstab return type
+
+=== #80 (line 90)
+SELECT * FROM crosstab('select r,cat,v from tf_cat', 'update tf_cat set v = v') AS t(r int, a int);
+--
+ERROR 0A000 UPDATE is not allowed in a non-volatile function
+
+=== #81 (line 93)
+CREATE TABLE tf_tree (k text, p text, pos int);
+--
+tag: CREATE TABLE
+
+=== #82 (line 94)
+INSERT INTO tf_tree VALUES ('row1',NULL,0),('row2','row1',2),('row3','row1',1),('row4','row2',1),('row5','row2',0),('row6','row4',0),('row7','row3',0),('row8','row6',0),('row9','row5',0),(NULL,'row2',9);
+--
+tag: INSERT 0 10
+
+=== #83 (line 95)
+SELECT * FROM connectby('tf_tree','k','p','row2',0,'~') AS t(k text, p text, l int, b text);
+--
+columns: k (text 25) | p (text 25) | l (int4 23) | b (text 25)
+row: row2 | NULL | 0 | row2
+row: row4 | row2 | 1 | row2~row4
+row: row6 | row4 | 2 | row2~row4~row6
+row: row8 | row6 | 3 | row2~row4~row6~row8
+row: row5 | row2 | 1 | row2~row5
+row: row9 | row5 | 2 | row2~row5~row9
+tag: SELECT 6
+
+=== #84 (line 96)
+SELECT * FROM connectby('tf_tree','k','p','row2',0) AS t(k text, p text, l int);
+--
+columns: k (text 25) | p (text 25) | l (int4 23)
+row: row2 | NULL | 0
+row: row4 | row2 | 1
+row: row6 | row4 | 2
+row: row8 | row6 | 3
+row: row5 | row2 | 1
+row: row9 | row5 | 2
+tag: SELECT 6
+
+=== #85 (line 97)
+SELECT * FROM connectby('tf_tree','k','p','pos','row2',0,'/') AS t(k text, p text, l int, b text, s int);
+--
+columns: k (text 25) | p (text 25) | l (int4 23) | b (text 25) | s (int4 23)
+row: row2 | NULL | 0 | row2 | 1
+row: row5 | row2 | 1 | row2/row5 | 2
+row: row9 | row5 | 2 | row2/row5/row9 | 3
+row: row4 | row2 | 1 | row2/row4 | 4
+row: row6 | row4 | 2 | row2/row4/row6 | 5
+row: row8 | row6 | 3 | row2/row4/row6/row8 | 6
+tag: SELECT 6
+
+=== #86 (line 98)
+SELECT * FROM connectby('tf_tree','k','p','pos','row1',2) AS t(k text, p text, l int, s int);
+--
+columns: k (text 25) | p (text 25) | l (int4 23) | s (int4 23)
+row: row1 | NULL | 0 | 1
+row: row3 | row1 | 1 | 2
+row: row7 | row3 | 2 | 3
+row: row2 | row1 | 1 | 4
+row: row5 | row2 | 2 | 5
+row: row4 | row2 | 2 | 6
+tag: SELECT 6
+
+=== #87 (line 99)
+SELECT * FROM connectby('tf_tree','k','p','nosuch',0) AS t(k text, p text, l int);
+--
+columns: k (text 25) | p (text 25) | l (int4 23)
+row: nosuch | NULL | 0
+tag: SELECT 1
+
+=== #88 (line 100)
+SELECT * FROM connectby('tf_tree','k','p','row2',-1) AS t(k text, p text, l int);
+--
+columns: k (text 25) | p (text 25) | l (int4 23)
+row: row2 | NULL | 0
+row: row4 | row2 | 1
+row: row6 | row4 | 2
+row: row8 | row6 | 3
+row: row5 | row2 | 1
+row: row9 | row5 | 2
+tag: SELECT 6
+
+=== #89 (line 101)
+SELECT * FROM connectby('tf_tree','k','p',NULL,0) AS t(k text, p text, l int);
+--
+columns: k (text 25) | p (text 25) | l (int4 23)
+tag: SELECT 0
+
+=== #90 (line 102)
+SELECT * FROM connectby('tf_tree t','k','p','row6',0,'') AS t(k text, p text, l int, b text);
+--
+columns: k (text 25) | p (text 25) | l (int4 23) | b (text 25)
+row: row6 | NULL | 0 | row6
+row: row8 | row6 | 1 | row6row8
+tag: SELECT 2
+
+=== #91 (line 103)
+SELECT * FROM connectby('(select * from tf_tree) q','k','p','row6',0) AS t(k text, p text, l int);
+--
+columns: k (text 25) | p (text 25) | l (int4 23)
+row: row6 | NULL | 0
+row: row8 | row6 | 1
+tag: SELECT 2
+
+=== #92 (line 104)
+SELECT connectby('tf_tree','k','p','row2',0);
+--
+ERROR 0A000 materialize mode required, but it is not allowed in this context
+
+=== #93 (line 105)
+SELECT * FROM connectby('tf_tree','k','p','row2',0);
+--
+ERROR 42601 a column definition list is required for functions returning "record" [position 15]
+
+=== #94 (line 106)
+SELECT * FROM connectby('tf_tree','k','p','row2') AS t(k text, p text, l int);
+--
+ERROR 42883 function connectby(unknown, unknown, unknown, unknown) does not exist [position 15]
+
+=== #95 (line 107)
+SELECT * FROM connectby('tf_tree','k','p','row2',0) AS t(k text, p text);
+--
+ERROR 42804 invalid connectby return type
+
+=== #96 (line 108)
+SELECT * FROM connectby('tf_tree','k','p','row2',0) AS t(k text, p text, l int, b text);
+--
+ERROR 42804 invalid connectby return type
+
+=== #97 (line 109)
+SELECT * FROM connectby('tf_tree','k','p','row2',0,'~') AS t(k text, p text, l int);
+--
+ERROR 42804 invalid connectby return type
+
+=== #98 (line 110)
+SELECT * FROM connectby('tf_tree','k','p','row2',0) AS t(k text, p int, l int);
+--
+ERROR 42804 invalid connectby return type
+
+=== #99 (line 111)
+SELECT * FROM connectby('tf_tree','k','p','row2',0) AS t(k int, p int, l int);
+--
+ERROR 22P02 invalid input syntax for type integer: "row2"
+
+=== #100 (line 112)
+SELECT * FROM connectby('tf_tree','k','p','row2',0) AS t(k text, p text, l text);
+--
+ERROR 42804 invalid connectby return type
+
+=== #101 (line 113)
+SELECT * FROM connectby('tf_tree','k','p','row2',0,'~') AS t(k text, p text, l int, b int);
+--
+ERROR 42804 invalid connectby return type
+
+=== #102 (line 114)
+SELECT * FROM connectby('tf_tree','k','p','pos','row2',0) AS t(k text, p text, l int, s text);
+--
+ERROR 42804 invalid connectby return type
+
+=== #103 (line 115)
+SELECT * FROM connectby('tf_tree','k','p','pos','row2',0,'~') AS t(k text, p text, l int, b text, s text);
+--
+ERROR 42804 invalid connectby return type
+
+=== #104 (line 116)
+SELECT * FROM connectby('tf_nosuch','k','p','1',0) AS t(k int, p int, l int);
+--
+ERROR 42P01 relation "tf_nosuch" does not exist
+
+=== #105 (line 117)
+CREATE TABLE tf_key (k int, p int);
+--
+tag: CREATE TABLE
+
+=== #106 (line 118)
+INSERT INTO tf_key VALUES (1,NULL),(2,1),(3,1),(4,2);
+--
+tag: INSERT 0 4
+
+=== #107 (line 119)
+SELECT * FROM connectby('tf_key','k','p','01',0) AS t(k int, p int, l int);
+--
+columns: k (int4 23) | p (int4 23) | l (int4 23)
+row: 1 | NULL | 0
+row: 2 | 1 | 1
+row: 4 | 2 | 2
+row: 3 | 1 | 1
+tag: SELECT 4
+
+=== #108 (line 120)
+SELECT * FROM connectby('tf_key','k','p','1',0) AS t(k bigint, p bigint, l int);
+--
+ERROR 42804 invalid connectby return type
+
+=== #109 (line 121)
+SELECT * FROM connectby('tf_key','k','p','1',0) AS t(k int, p text, l int);
+--
+ERROR 42804 invalid connectby return type
+
+=== #110 (line 122)
+SELECT * FROM connectby('tf_key','k','p','abc',0) AS t(k int, p int, l int);
+--
+ERROR 22P02 invalid input syntax for type integer: "abc"
+
+=== #111 (line 123)
+CREATE TABLE tf_loop (k int, p int);
+--
+tag: CREATE TABLE
+
+=== #112 (line 124)
+INSERT INTO tf_loop VALUES (2,1),(3,2),(1,3);
+--
+tag: INSERT 0 3
+
+=== #113 (line 125)
+SELECT * FROM connectby('tf_loop','k','p','1',0) AS t(k int, p int, l int);
+--
+ERROR 42P19 infinite recursion detected
+
+=== #114 (line 126)
+SELECT * FROM connectby('tf_loop','k','p','1',2) AS t(k int, p int, l int);
+--
+columns: k (int4 23) | p (int4 23) | l (int4 23)
+row: 1 | NULL | 0
+row: 2 | 1 | 1
+row: 3 | 2 | 2
+tag: SELECT 3
+
+=== #115 (line 127)
+SELECT * FROM connectby('tf_loop','k','p','1',3) AS t(k int, p int, l int);
+--
+ERROR 42P19 infinite recursion detected
+
+=== #116 (line 128)
+SELECT * FROM connectby('tf_loop','k','p','1',0,'~') AS t(k int, p int, l int, b text);
+--
+ERROR 42P19 infinite recursion detected
+
+=== #117 (line 131)
+SELECT count(*), bool_and(x IS NOT NULL) FROM normal_rand(1000, 5, 3) x;
+--
+columns: count (int8 20) | bool_and (bool 16)
+row: 1000 | t
+tag: SELECT 1
+
+=== #118 (line 132)
+SELECT * FROM normal_rand(3, 5, 0);
+--
+columns: normal_rand (float8 701)
+row: 5
+row: 5
+row: 5
+tag: SELECT 3
+
+=== #119 (line 133)
+SELECT normal_rand(2, 7, 0);
+--
+columns: normal_rand (float8 701)
+row: 7
+row: 7
+tag: SELECT 2
+
+=== #120 (line 134)
+SELECT count(*) FROM normal_rand(0, 5, 3);
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #121 (line 135)
+SELECT * FROM normal_rand(NULL, 5, 3);
+--
+columns: normal_rand (float8 701)
+tag: SELECT 0
+
+=== #122 (line 136)
+SELECT * FROM normal_rand(-1, 5, 3);
+--
+ERROR 22023 number of rows cannot be negative
+
+=== #123 (line 137)
+SELECT * FROM normal_rand(2::bigint, 0, 0);
+--
+ERROR 42883 function normal_rand(bigint, integer, integer) does not exist [position 15]
+
+=== #124 (line 138)
+SELECT * FROM normal_rand(1, 0, 0) AS t(a float8);
+--
+ERROR 42601 a column definition list is only allowed for functions returning "record" [position 41]
+
+=== #125 (line 141)
+CREATE VIEW tf_v1 AS SELECT * FROM crosstab('select rowid,attribute,val from tf order by 1,2') AS t(r text, a text, b text);
+--
+tag: CREATE VIEW
+
+=== #126 (line 142)
+CREATE VIEW tf_v2 AS SELECT * FROM crosstab2('select rowid,attribute,val from tf order by 1,2');
+--
+tag: CREATE VIEW
+
+=== #127 (line 143)
+CREATE VIEW tf_v3 AS SELECT * FROM connectby('tf_key','k','p','1',0) AS t(k int, p int, l int), normal_rand(1,0,0);
+--
+tag: CREATE VIEW
+
+=== #128 (line 144)
+SELECT pg_get_viewdef('tf_v1'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT r,\n    a,\n    b\n   FROM crosstab('select rowid,attribute,val from tf order by 1,2'::text) t(r text, a text, b text);"
+tag: SELECT 1
+
+=== #129 (line 145)
+SELECT pg_get_viewdef('tf_v2'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT row_name,\n    category_1,\n    category_2\n   FROM crosstab2('select rowid,attribute,val from tf order by 1,2'::text) crosstab2(row_name, category_1, category_2);"
+tag: SELECT 1
+
+=== #130 (line 146)
+SELECT pg_get_viewdef('tf_v3'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT t.k,\n    t.p,\n    t.l,\n    normal_rand.normal_rand\n   FROM connectby('tf_key'::text, 'k'::text, 'p'::text, '1'::text, 0) t(k integer, p integer, l integer),\n    normal_rand(1, (0)::double precision, (0)::double precision) normal_rand(normal_rand);"
+tag: SELECT 1
+
+=== #131 (line 147)
+SELECT * FROM tf_v1;
+--
+columns: r (text 25) | a (text 25) | b (text 25)
+row: test1 | val1 | val2
+row: test2 | val5 | val6
+row: test3 | NULL | NULL
+row: NULL | x | y
+tag: SELECT 4
+
+=== #132 (line 148)
+SELECT * FROM tf_v2;
+--
+columns: row_name (text 25) | category_1 (text 25) | category_2 (text 25)
+row: test1 | val1 | val2
+row: test2 | val5 | val6
+row: test3 | NULL | NULL
+row: NULL | x | y
+tag: SELECT 4
+
+=== #133 (line 149)
+SELECT * FROM tf_v3;
+--
+columns: k (int4 23) | p (int4 23) | l (int4 23) | normal_rand (float8 701)
+row: 1 | NULL | 0 | 0
+row: 2 | 1 | 1 | 0
+row: 4 | 2 | 2 | 0
+row: 3 | 1 | 1 | 0
+tag: SELECT 4
+
+=== #134 (line 150)
+CREATE TABLE tf_uses (c tablefunc_crosstab_2);
+--
+tag: CREATE TABLE
+
+=== #135 (line 151)
+INSERT INTO tf_uses VALUES ('(a,b,c)');
+--
+tag: INSERT 0 1
+
+=== #136 (line 152)
+SELECT c::text, (c).category_1 FROM tf_uses;
+--
+columns: c (text 25) | category_1 (text 25)
+row: "(a,b,c)" | b
+tag: SELECT 1
+
+=== #137 (line 153)
+DROP TYPE tablefunc_crosstab_2;
+--
+ERROR 2BP01 cannot drop type tablefunc_crosstab_2 because extension tablefunc requires it
+
+=== #138 (line 154)
+DROP EXTENSION tablefunc;
+--
+ERROR 2BP01 cannot drop extension tablefunc because other objects depend on it
+
+=== #139 (line 155)
+DROP TABLE tf_uses;
+--
+tag: DROP TABLE
+
+=== #140 (line 156)
+DROP EXTENSION tablefunc;
+--
+ERROR 2BP01 cannot drop extension tablefunc because other objects depend on it
+
+=== #141 (line 157)
+DROP EXTENSION tablefunc CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 3 other objects
+tag: DROP EXTENSION
+
+=== #142 (line 158)
+SELECT relname FROM pg_class WHERE relname LIKE 'tf\_v%' OR relname LIKE 'tablefunc%';
+--
+columns: relname (name 19)
+tag: SELECT 0
+
+=== #143 (line 159)
+SELECT * FROM normal_rand(1, 0, 0);
+--
+ERROR 42883 function normal_rand(integer, integer, integer) does not exist [position 15]
+
+=== #144 (line 160)
+SELECT 'x'::tablefunc_crosstab_2;
+--
+ERROR 42704 type "tablefunc_crosstab_2" does not exist [position 13]
+
+=== #145 (line 163)
+CREATE ROLE tf_user;
+--
+tag: CREATE ROLE
+
+=== #146 (line 164)
+GRANT CREATE ON SCHEMA public TO tf_user;
+--
+tag: GRANT
+
+=== #147 (line 165)
+SET ROLE tf_user;
+--
+tag: SET
+
+=== #148 (line 166)
+CREATE EXTENSION tablefunc;
+--
+ERROR 42501 permission denied to create extension "tablefunc"
+
+=== #149 (line 167)
+RESET ROLE;
+--
+tag: RESET
+
+=== #150 (line 168)
+CREATE EXTENSION tablefunc;
+--
+tag: CREATE EXTENSION
+
+=== #151 (line 169)
+SET ROLE tf_user;
+--
+tag: SET
+
+=== #152 (line 170)
+SELECT * FROM crosstab('select rowid,attribute,val from tf') AS t(r text, a text);
+--
+ERROR 42501 permission denied for table tf
+
+=== #153 (line 171)
+SELECT * FROM connectby('tf_tree','k','p','row2',0) AS t(k text, p text, l int);
+--
+ERROR 42501 permission denied for table tf_tree
+
+=== #154 (line 172)
+DROP EXTENSION tablefunc;
+--
+ERROR 42501 must be owner of extension tablefunc
+
+=== #155 (line 173)
+RESET ROLE;
+--
+tag: RESET
+
+=== #156 (line 175)
+CREATE TABLE tf_two (k text, p text);
+--
+tag: CREATE TABLE
+
+=== #157 (line 176)
+SELECT * FROM connectby('tf_two where false union select ''c''::text, ''elsewhere''::text --','k','p','a',1) AS t(k text, p text, l int);
+--
+columns: k (text 25) | p (text 25) | l (int4 23)
+row: a | NULL | 0
+row: c | elsewhere | 1
+tag: SELECT 2
+
+=== #158 (line 177)
+SELECT * FROM connectby('tf_two where false union select ''c''::text, null::text --','k','p','a',1) AS t(k text, p text, l int);
+--
+columns: k (text 25) | p (text 25) | l (int4 23)
+row: a | NULL | 0
+row: c | NULL | 1
+tag: SELECT 2
+
+=== #159 (line 179)
+SELECT * FROM crosstab('select 1; drop table tf_two') AS t(a int, b int);
+--
+ERROR 0A000 DROP TABLE is not allowed in a non-volatile function
+
+=== #160 (line 180)
+SELECT * FROM crosstab('select 1; truncate tf_two') AS t(a int, b int);
+--
+ERROR 0A000 TRUNCATE TABLE is not allowed in a non-volatile function
+
+=== #161 (line 181)
+SELECT * FROM crosstab('select 1; create or replace view tf_v as select 1') AS t(a int, b int);
+--
+ERROR 0A000 CREATE VIEW is not allowed in a non-volatile function
+
+=== #162 (line 182)
+SELECT * FROM crosstab('select 1;  delete from tf_two') AS t(a int, b int);
+--
+ERROR 0A000 DELETE is not allowed in a non-volatile function
+
+=== #163 (line 183)
+DROP TABLE tf_two;
+--
+tag: DROP TABLE
+
+=== #164 (line 184)
+DROP EXTENSION tablefunc;
+--
+tag: DROP EXTENSION
+
+=== #165 (line 185)
+DROP TABLE tf, tf_types, tf_cat, tf_tree, tf_key, tf_loop;
+--
+tag: DROP TABLE
+
+=== #166 (line 186)
+DROP DOMAIN tf_name;
+--
+tag: DROP DOMAIN
+
+=== #167 (line 187)
+REVOKE CREATE ON SCHEMA public FROM tf_user;
+--
+tag: REVOKE
+
+=== #168 (line 188)
+DROP ROLE tf_user;
+--
+tag: DROP ROLE

@@ -228,6 +228,9 @@ pub(super) fn load(tx: &Txn, cancel: Option<&std::sync::atomic::AtomicBool>) -> 
             }
         }
     }
+    if objects.statistics.extensions.contains_key(crate::tablefunc::NAME) {
+        crate::tablefunc::register(&mut objects.types,objects.statistics.placed.get(crate::tablefunc::NAME).map_or(2200,|p| p.1));
+    }
     objects.link(&tables,&spaces)?;
     let security = &mut objects.security;
     security.database = tx.space();

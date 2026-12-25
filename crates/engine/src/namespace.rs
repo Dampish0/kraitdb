@@ -205,7 +205,10 @@ impl Engine {
             members.sort_by(|a,b| a.oid.cmp(&b.oid));
             let functions: Vec<_> = self.objects.functions.iter().filter(|(_,f)| f.schema == id)
                 .map(|(&oid,_)| oid).collect();
-            let types: Vec<_> = self.objects.types.iter().filter(|(_,t)| t.schema == id).map(|(&oid,_)| oid).collect();
+            // An extension's row types go when it does.
+            let types: Vec<_> = self.objects.types.iter().filter(|(oid,t)| t.schema == id && !crate::extensions::member(**oid))
+                .map(|(&oid,_)| oid).collect();
+            let extensions = self.extensions_in(id);
             let sequences:Vec<_> = self.objects.sequences.values().filter(|s| s.schema==id).cloned().collect();
             // Each member, with what else it brings the dependents of.
             let mut labels: Vec<(u32,String,Vec<u32>)> = members.iter().map(|t| {
@@ -240,6 +243,7 @@ impl Engine {
                 .filter(|(_,s)| s.schema == id && !members.iter().any(|t| t.oid == s.table))
                 .map(|(k,s)| (k.clone(),s.oid,format!("statistics object {}",self.statistics_label(s)))).collect();
             for (_,oid,label) in &extended { labels.push((*oid,label.clone(),Vec::new())); }
+            for (extension,record) in &extensions { labels.push((*record,format!("extension {}",extension),Vec::new())); }
             labels.sort_by(|a,b| a.0.cmp(&b.0));
             // Typed tables of other schemas go with their types.
             let typed: Vec<(u32,u32)> = self.tables_of_types(&types).into_iter()
@@ -260,6 +264,12 @@ impl Engine {
                     }
                 }
                 self.report_typed(&typed,&mut found);
+                // What uses an extension of this schema goes with it.
+                for (extension,_) in &extensions {
+                    for d in self.extension_dependents(extension) {
+                        if let Some((object,on)) = d.line.split_once(" depends on ") { found.add(object.to_string(),on); }
+                    }
+                }
                 for t in &members {
                     for c in self.heirs(t).into_iter().filter(|c| c.schema != id) {
                         found.add(format!("table {}",self.reg_name(2205,c.oid)),&format!("table {}",self.reg_name(2205,t.oid)));
@@ -267,6 +277,10 @@ impl Engine {
                 }
                 let root = format!("schema {}",name);
                 found.finish(cascade,if names.len() == 1 { Some(root.as_str()) } else { None },&mut result)?;
+                if !extensions.is_empty() {
+                    let dropped: Vec<String> = extensions.iter().map(|e| e.0.clone()).collect();
+                    self.extension(false,&dropped,false,None,true)?;
+                }
                 let ids: Vec<u32> = sequences.iter().map(|s| s.id).chain(functions.iter().chain(&types).copied()).collect();
                 let dependents = self.dependents_of(&ids,&gone)?;
                 self.remove_dependents(dependents)?;

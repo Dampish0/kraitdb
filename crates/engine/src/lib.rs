@@ -143,6 +143,8 @@ mod search_documents;
 mod typed_tables;
 mod search_triggers;
 mod extensions;
+mod tablefunc;
+mod extension_schemas;
 mod geometry;
 mod ranges_user;
 mod held;

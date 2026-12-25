@@ -306,7 +306,7 @@ impl Engine {
     pub(super) fn type_name(&self,ty: Type) -> String {
         let id = ty.element().unwrap_or(ty).oid();
         let suffix = if ty.element().is_some() { "[]" } else { "" };
-        match self.type_label(id).filter(|_| matches!(ty.element().unwrap_or(ty),Type::Named(_))) {
+        match self.type_label(id).filter(|_| matches!(ty.element().unwrap_or(ty),Type::Named(_) | Type::Citext | Type::Hstore)) {
             Some(name) => format!("{}{}",name,suffix),
             None => ty.name().to_string(),
         }
@@ -314,6 +314,7 @@ impl Engine {
 
     pub(super) fn type_label(&self,oid: u32) -> Option<String> {
         if let Some(name) = builtin_domains::label(oid) { return Some(name.to_string()); }
+        if let Some(name) = self.extension_type_label(oid) { return Some(name); }
         if oid >= 16384 {
             if let Some(t) = self.tables.of(oid) {
                 return Some(if self.visible(oid) { quote(&t.name) }
@@ -343,6 +344,7 @@ impl Engine {
             4191 => Some(self.collation_label(oid)).filter(|s| !s.is_empty()),
             24 => system::proc_line(oid).and_then(|l| l.split('|').nth(1)).or_else(|| methods::handler_name(oid)).or_else(|| crate::search_triggers::name(oid))
                 .or_else(|| system::text_search_function(oid)).map(quote)
+                .or_else(|| self.extension_routine(oid).map(|f| self.extension_shown(f.0,f.1)))
                 .or_else(|| self.objects.functions.get(&oid).map(|f|
                     if self.function_visible(oid) { quote(&f.name) }
                     else { format!("{}.{}",quote(self.space_name(f.schema)),quote(&f.name)) })),
@@ -355,6 +357,10 @@ impl Engine {
     fn procedure_name(&self,oid: u32) -> Option<String> {
         if let Some(f) = self.objects.functions.get(&oid) {
             return Some(self.signature(&self.reg_name(24,oid),&f.args));
+        }
+        if let Some((ext,name,args)) = self.extension_routine(oid) {
+            let types: Vec<String> = args.iter().map(|&t| self.reg_name(2206,t)).collect();
+            return Some(format!("{}({})",self.extension_shown(ext,name),types.join(",")));
         }
         let (name,args,..) = aggregates::builtin_line(oid)?;
         let types: Vec<String> = args.iter().map(|&t| self.reg_name(2206,t)).collect();
@@ -449,7 +455,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "pg_get_functiondef" if db.objects.aggregates.contains_key(&oid) => return Err(SqlError::new("42809",
             format!("\"{}\" is an aggregate function",db.objects.functions.get(&oid).map_or("",|f| f.name.as_str())))),
         "pg_get_functiondef"|"pg_get_function_identity_arguments"|"pg_get_function_result"|"pg_get_function_arguments"
-            if db.objects.functions.contains_key(&oid) || crate::extensions::OIDS.contains(&oid) =>
+            if db.objects.functions.contains_key(&oid) || crate::extensions::member(oid) =>
             db.function_definition(oid,name).map_or(N,S),
         "pg_get_function_result"|"pg_get_function_arguments" => {
             let mut f = fields(metadata::PROCS,oid).unwrap_or("").split('|');

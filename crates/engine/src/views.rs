@@ -352,6 +352,11 @@ impl Engine {
         Ok((value,frame.seen))
     }
 
+    /// Whether a stored definition is being bound again.
+    pub(super) fn rebinding(&self) -> bool {
+        self.bindings.try_borrow().map_or(false,|slot| slot.as_ref().map_or(false,|b| b.expected.is_some()))
+    }
+
     pub(super) fn pinned(&self) -> Result<Option<u32>,SqlError> {
         let slot=self.bindings.try_borrow().map_err(|_|invalid())?;
         if let Some(b)=slot.as_ref() {

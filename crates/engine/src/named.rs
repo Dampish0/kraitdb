@@ -70,7 +70,14 @@ pub(super) fn stored_type(t: &sql::TypeName) -> Result<(Type,Option<usize>,u32),
         let (ty,domain) = pin.value(t.dimensions > 0);
         return Ok((ty,pin.base.and_then(|b| b.1),domain));
     }
-    resolve_type(t).map(|(ty,m)| (ty,m,0))
+    // The schema of an extension's type was checked when the text was written,
+    // and the extension may have moved since.
+    let local = t.name.rsplit_once('.').map(|p| p.1)
+        .filter(|n| matches!(n.trim_end_matches("[]"), "citext" | "hstore"));
+    match local {
+        Some(name) => resolve_type(&sql::TypeName { name: name.to_string(), ..t.clone() }),
+        None => resolve_type(t),
+    }.map(|(ty,m)| (ty,m,0))
 }
 
 /// Deeper nesting of types in one value or definition is refused.
@@ -350,7 +357,8 @@ impl Engine {
         }
         // A range type's constructor needs the database, even in a stored
         // default.
-        bind_default(c,None).or_else(|e| if e.code == "42883" { bind_default(c,Some(self)) } else { Err(e) })
+        bind_default(c,None).or_else(|e| if e.code != "42883" { Err(e) }
+            else { self.as_stored(|| bind_default(c,Some(self))) })
     }
 
     /// The fields of a composite type or of a relation's row type.
@@ -368,21 +376,25 @@ impl Engine {
     }
 
     /// Whether `ty` is that of an extension that is not installed.
-    fn hidden(&self,ty:Type) -> bool {
+    fn hidden(&self,ty:Type,space:Option<&str>) -> bool {
         let ext = match ty.element().unwrap_or(ty) {
             Type::Citext => "citext",
             Type::Hstore => "hstore",
             _ => return false,
         };
-        !self.extension_installed(ext)
+        !self.extension_reached(ext,space)
     }
 
     /// A built-in type by name. An extension's type is one only while the
     /// extension is installed, so that until then the name is free.
     pub(super) fn plain_type(&self,t:&sql::TypeName) -> Option<(Type,Option<usize>)> {
-        let (ty,m) = resolve_type(t).ok()?;
-        let hidden = self.hidden(ty);
-        (!hidden).then_some((ty,m))
+        let written = t.name.split_once('.')
+            .filter(|(_,local)| matches!(local.trim_end_matches("[]"),"citext" | "hstore"));
+        let (ty,m) = match written {
+            Some((_,local)) => resolve_type(&sql::TypeName { name: local.to_string(),..t.clone() }),
+            None => resolve_type(t),
+        }.ok()?;
+        (!self.hidden(ty,written.map(|w| w.0))).then_some((ty,m))
     }
 
     pub(super) fn expression_type(&self,t:&sql::TypeName) -> Result<(Type,Option<usize>,u32),SqlError> {
@@ -423,7 +435,7 @@ impl Engine {
             self.known_schema(&n).map_err(|e| e.or_at(t.position))?;
         }
         resolve_type(t).and_then(|(ty,m)| {
-            if !self.hidden(ty) { return Ok((ty,m,0)); }
+            if !self.hidden(ty,None) { return Ok((ty,m,0)); }
             Err(SqlError::at("42704",format!("type \"{}\" does not exist",t.name),t.position))
         })
     }
@@ -454,11 +466,18 @@ impl Engine {
     }
 
     pub(super) fn type_ddl(&mut self,n: &QualifiedName,a: &TypeAction,src: &str) -> Result<QueryResult,SqlError> {
+        if matches!(a,TypeAction::Owner(..)) && self.named_oid(n).is_ok_and(crate::tablefunc::member_type) {
+            return Err(SqlError::new("0A000",format!("altering type {} of an extension is not supported",n.name)));
+        }
         if let TypeAction::Owner(role,domain) = a {
             let id = self.named_oid(n)?;
             let schema = self.objects.types.get(&id).ok_or_else(invalid)?.schema;
             self.change_owner(id,"type",&n.name,role,schema)?;
             return Ok(QueryResult::command(if *domain { "ALTER DOMAIN" } else { "ALTER TYPE" }.to_string()));
+        }
+        if self.named_oid(n).is_ok_and(crate::tablefunc::member_type) && !matches!(a,TypeAction::Enum(_) | TypeAction::Composite(_)
+            | TypeAction::Domain(..) | TypeAction::Range(_)) {
+            return Err(SqlError::new("0A000",format!("altering type {} of an extension is not supported",n.name)));
         }
         let create = matches!(a,TypeAction::Enum(_) | TypeAction::Composite(_) | TypeAction::Domain(..) | TypeAction::Range(_));
         let domain = matches!(a,TypeAction::Domain(..) | TypeAction::AlterDomain(_)
@@ -616,6 +635,7 @@ impl Engine {
                 }
             };
             self.require_owner(id,"type",&name)?;
+            self.not_a_member(id)?;
             if !ids.contains(&id) { ids.push(id); }
         }
         let root = match ids.as_slice() { [id] => Some(format!("type {}",self.reg_name(2206,*id))), _ => None };

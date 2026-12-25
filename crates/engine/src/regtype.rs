@@ -28,9 +28,14 @@ impl Engine {
         let (name,array) = t.name.strip_suffix("[]").map_or((t.name.as_str(),false),|n| (n,true));
         // Only a quoted name keeps capitals, and it names no built-in type.
         let plain = !name.bytes().any(|b| b.is_ascii_uppercase());
-        let extension = match name.strip_prefix("public.").unwrap_or(name) {
-            "hstore" if self.extension_installed("hstore") => Some(if array { Type::Hstore.array() } else { Type::Hstore }),
-            "citext" if self.extension_installed("citext") => Some(if array { Type::Citext.array() } else { Type::Citext }),
+        let (space,local) = name.split_once('.').map_or((None,name),|(s,n)| (Some(s),n));
+        let (local,listed) = match local {
+            "_hstore" | "_citext" => (local.trim_start_matches('_'),true),
+            _ => (local,array),
+        };
+        let extension = match local {
+            "hstore" if self.extension_reached("hstore",space) => Some(if listed { Type::Hstore.array() } else { Type::Hstore }),
+            "citext" if self.extension_reached("citext",space) => Some(if listed { Type::Citext.array() } else { Type::Citext }),
             _ => None,
         };
         if let Some(ty) = extension { return Ok(Some((ty.oid(),-1))); }

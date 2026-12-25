@@ -230,8 +230,8 @@ impl Engine {
                     // bootstrap namespace, never the firing session's path.
                     let mut db=self.schema().0;
                     db.stack=self.stack;
-                    Some(db.bind_when(from,t,None)?.0)
-                } else { Some(self.bind_when(from,t,Some(&t.bindings))?.0) };
+                    Some(db.as_stored(|| db.bind_when(from,t,None))?.0)
+                } else { Some(self.as_stored(|| self.bind_when(from,t,Some(&t.bindings)))?.0) };
             let mut t = t.clone();
             if t.table_oid != table.oid { handed.insert(t.name.clone()); }
             t.table_oid = table.oid;

@@ -16,7 +16,7 @@ pub const VERSION: &str = "1.11";
 /// Extensions CREATE EXTENSION can install: name, version, trusted (a
 /// non-superuser with CREATE on the database may install it).
 /// A function, as a longer constant table would need constant evaluation.
-pub fn available() -> [(&'static str, &'static str, bool, &'static str); 11] {[
+pub fn available() -> [(&'static str, &'static str, bool, &'static str); 12] {[
     ("bloom", "1.0", false, "bloom access method - signature file based index"),
     ("btree_gin", "1.3", true, "support for indexing common datatypes in GIN"),
     ("btree_gist", "1.7", true, "support for indexing common datatypes in GiST"),
@@ -26,6 +26,7 @@ pub fn available() -> [(&'static str, &'static str, bool, &'static str); 11] {[
     ("hstore", "1.8", true, "data type for storing sets of (key, value) pairs"),
     ("pg_trgm", "1.6", true, "text similarity measurement and index searching based on trigrams"),
     ("pgcrypto", "1.3", true, "cryptographic functions"),
+    ("tablefunc", "1.0", true, "functions that manipulate whole tables, including crosstab"),
     ("unaccent", "1.1", true, "text search dictionary that removes accents"),
     ("uuid-ossp", "1.1", true, "generate universally unique identifiers (UUIDs)"),
 ]}

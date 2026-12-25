@@ -29,6 +29,10 @@ fn populating(binder: &mut Binder, mut args: Vec<Bound>, ty: Type, at: usize) ->
 /// Binds an operator with an hstore operand, or `None` if this is not one.
 pub(crate) fn operator(binder: &mut Binder, symbol: &str, l: &Bound, r: &Bound, at: usize) -> Res<Option<Bound>> {
     use Type::{Bool, Hstore as H, Text, Unknown as U};
+    let (space, symbol) = crate::extension_schemas::operator_parts(symbol);
+    if (l.ty == H || r.ty == H) && !binder.engine.map_or(true, |db| db.extension_reached("hstore", space)) {
+        return Ok(None);
+    }
     if symbol == "#=" && binder.composite(l.ty) && matches!(r.ty, H | U) {
         let ty = l.ty;
         return populating(binder, vec![l.clone(), r.clone()], ty, at);

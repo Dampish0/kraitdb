@@ -144,7 +144,7 @@ impl Engine {
             S::AlterSequence(..) => "ALTER SEQUENCE",
             S::Sequence { alter, .. } => if *alter { "ALTER SEQUENCE" } else { "CREATE SEQUENCE" },
             S::DropSequence(_) => "DROP SEQUENCE",
-            S::Extension { create, .. } => if *create { "CREATE EXTENSION" } else { "DROP EXTENSION" },
+            S::Extension { create, alter, .. } => if *alter { "ALTER EXTENSION" } else if *create { "CREATE EXTENSION" } else { "DROP EXTENSION" },
             _ => return None,
         };
         Some(tag.to_string())

@@ -1,6 +1,6 @@
 # Extensions
 
-`CREATE EXTENSION [IF NOT EXISTS] name [SCHEMA public] [VERSION v]` installs
+`CREATE EXTENSION [IF NOT EXISTS] name [[WITH] SCHEMA s] [VERSION v]` installs
 one of the built-in extensions below. There are no extension files or shared
 libraries: the code is part of the server, and installing only makes it
 visible. Any other name gives `0A000 extension "x" is not available`.
@@ -16,6 +16,7 @@ visible. Any other name gives `0A000 extension "x" is not available`.
 | `pg_stat_statements` ([statistics](statistics.md#pg_stat_statements)) | 1.11 | no (superuser) |
 | `pg_trgm` | 1.6 | yes |
 | `pgcrypto` | 1.3 | yes |
+| `tablefunc` | 1.0 | yes |
 | `unaccent` | 1.1 | yes |
 | `uuid-ossp` | 1.1 | yes |
 
@@ -31,8 +32,25 @@ generated columns, check constraints, indexes, views, functions, domains or
 composite types use what the extension provides.
 
 `pg_extension`, `pg_available_extensions`, `pg_available_extension_versions`
-and, for the functions of installed extensions, `pg_proc` describe them. All
-objects are in `public`.
+and, for the functions of installed extensions, `pg_proc` describe them.
+
+## Schemas
+
+Without `SCHEMA`, an extension goes into the first schema of `search_path`
+(`3F000` if there is none). Its functions, types, operators and operator
+classes are found through `search_path` or by qualified name, including
+`OPERATOR(s.%)` and `s.gin_trgm_ops`, and naming the schema of a function
+needs `USAGE` on it. Stored views, defaults, constraints and indexes keep
+working when the extension moves.
+
+`ALTER EXTENSION x SET SCHEMA s` moves one (`plpgsql` can't: `0A000`), and
+`ALTER EXTENSION x UPDATE [TO v]` reports that the only version is installed
+(`22023` for another). `DROP SCHEMA` lists the extensions of the schema and
+`CASCADE` drops them.
+
+The schema of an extension outside `public` is catalog tag 159, so a server
+without it refuses such a directory. With every extension in `public` there
+is no such record.
 
 ## uuid-ossp
 
@@ -101,9 +119,44 @@ A GIN index with `gin_trgm_ops` serves `LIKE`, `ILIKE`, `=`, `%`, `<%` and
 `<<%` against a constant. A pattern that fixes no trigram (`'%ab%'`) is read
 sequentially.
 
+## tablefunc
+
+`normal_rand`, `crosstab(text)`, `crosstab(text, int)`,
+`crosstab(text, text)`, `crosstab2`, `crosstab3` and `crosstab4` with their
+row types `tablefunc_crosstab_2` to `_4`, and `connectby` in its six forms.
+
+The queries in the arguments run as the caller, in the caller's transaction,
+and count as reads of their tables. Only `SELECT` runs; another command gives
+`0A000`. `crosstab` and `connectby` need a column definition list, whose types
+and modifiers have to match what the query returns. They are for `FROM`: in a
+select list they give `0A000`, as in PostgreSQL.
+
+`connectby` stops with `42P19` on a loop in the data, and with `54001` below
+5,000 levels when `max_depth` doesn't stop it first. The rows it keeps count
+against the query's memory.
+
+`tests/e2e/cases/ext_tablefunc.sql` records PostgreSQL 17's answers.
+
+Where it differs:
+
+- An error inside an argument query carries no `QUERY` or `LINE` of its own.
+- A domain over a column of the argument query is not seen, so a column
+  definition with a domain type never matches.
+- The row types can't be renamed, altered or given another owner (`0A000`).
+- A function of your own with the name and arguments of one of these can be
+  created, and is the one called; PostgreSQL gives `42723`.
+
 ## Differences from PostgreSQL
 
-- Every object is in `public`; another `SCHEMA` is refused with `0A000`.
+- Where an extension's schema is not on `search_path`, `=` and the other
+  comparisons of `citext` still ignore case; PostgreSQL compares as `text`.
+  Error messages for operators used there can differ.
+- `pg_stat_statements`' views answer to their unqualified names wherever the
+  extension is.
+- `pg_get_functiondef` of an extension function gives the function's own name
+  as its C symbol, which in PostgreSQL can differ. `pg_get_indexdef` prints
+  an extension's operator class without its schema.
+- `pg_opclass` and `pg_operator` rows are not moved with an extension.
 - `DROP EXTENSION ... CASCADE` drops the views, indexes, constraints, column
   defaults, columns, routines and domains that use the extension, as far as
   `DROP EXTENSION` finds them (below). The notice lists these objects, not the
@@ -132,5 +185,6 @@ sequentially.
   it cannot be told from modulo.
 - `SELECT set_limit(x), show_limit()` shows the threshold from before the call.
 - `'a' <-> 'b'`, with both sides untyped, is `42883`, not `42725`.
-- `ALTER EXTENSION` and `pg_depend` rows for members are absent, and `\dx+`
-  lists nothing.
+- `ALTER EXTENSION ... ADD`/`DROP` and `pg_depend` rows for members are
+  absent, and `\dx+` lists nothing. Every extension belongs to the bootstrap
+  superuser, so only a superuser alters or drops one.

@@ -870,7 +870,7 @@ fn beside_readers(stmt: &Statement) -> bool {
     match stmt {
         Statement::CreateTable(_) | Statement::Temporary(..) | Statement::TableAs(..) | Statement::CreateIndex(_) |
         Statement::CreateSchema(..) | Statement::Comment(..) | Statement::Call(_) |
-        Statement::Sequence { alter: false, .. } | Statement::Extension { create: true, .. } => true,
+        Statement::Sequence { alter: false, .. } | Statement::Extension { create: true, .. } | Statement::Extension { alter: true, .. } => true,
         Statement::View(v) => !v.replace,
         Statement::Routine(src) => !matches!(sql::rule_command(src),
             Ok(Some(sql::RuleCommand::Create(_) | sql::RuleCommand::Drop { .. } | sql::RuleCommand::Rename { .. }))),
