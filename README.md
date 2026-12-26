@@ -19,15 +19,22 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#features">Features</a> ·
   <a href="#compatibility">Compatibility</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#architecture">Architecture</a> ·
   <a href="#roadmap">Roadmap</a> ·
-  <a href="#documentation">Documentation</a>
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 ---
 
-rattleDB speaks the PostgreSQL wire protocol and SQL dialect, so you can connect with `psql` and use `pg_dump`, `pgbench` and `pg_basebackup` as they are. It shares no code with PostgreSQL. The parser, storage engine, write-ahead log, replication and TLS are all new, and the build links the server only after the whole program, standard library included, is proved memory safe.
+rattleDB speaks the PostgreSQL wire protocol and SQL dialect, so existing drivers, ORMs and tools such as `psql` connect to it unchanged. It isn't a fork or an extension. The parser, storage engine, write-ahead log, replication and TLS are all new code.
+
+- **Proved memory safe.** The build links the server only after the whole program, standard library included, is proved free of undefined behavior. [What the proofs cover](#what-the-proofs-cover)
+- **Measured against PostgreSQL.** Tests replay results recorded from a real PostgreSQL 17 server, and the test suites of Django, Rails, Prisma and SQLAlchemy run on both. [Results](#compatibility)
+- **A complete server.** Transactions up to `SERIALIZABLE`, crash recovery, streaming replication, point-in-time recovery, roles and row-level security. [Features](#features)
+- **One static binary.** It has no dependencies, not even libc.
 
 > [!WARNING]
 > **rattleDB is alpha software.** Use it for evaluation and testing, and don't store data you can't afford to lose. On-disk formats may still change between releases, and native TLS has not had an independent security review.
@@ -52,9 +59,9 @@ psql -h 127.0.0.1 -U postgres
 ./rdb 127.0.0.1:5432 -c "SELECT version()"
 ```
 
-On Windows, set `PGCLIENTENCODING=UTF8` for `psql`: it asks for the encoding of its console, and this version speaks only [UTF8, LATIN1 and SQL_ASCII](docs/protocol.md#client-encoding).
-
 The server creates a new cluster in an empty or missing data directory and recovers an existing one. Stop it with Ctrl+C, and it writes a checkpoint before it exits.
+
+On Windows, set `PGCLIENTENCODING=UTF8` before you start `psql`. This version speaks only [UTF8, LATIN1 and SQL_ASCII](docs/protocol.md#client-encoding).
 
 <details>
 <summary><b>See a session</b>: JSON, a GIN index, window functions and EXPLAIN from <code>psql</code></summary>
@@ -100,6 +107,30 @@ postgres=# EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE item @> '{"sku": 42}';
 
 To run it in Docker, follow the [container guide](docs/container.md). The image is built `FROM scratch`, runs as a non-root user and starts only with access rules in place.
 
+## Compatibility
+
+PostgreSQL 17.11 is the reference. A suite's total counts what PostgreSQL itself passes on the same machine.
+
+| Application test suite | Tests that also pass on rattleDB | Share |
+|---|---:|---:|
+| [SQLAlchemy 2.1.10](docs/compat.md#orm-test-suites): PostgreSQL dialect, SQL, ORM and engine | 33,107 of 33,110 | 99.99% |
+| [Django 6.1.4](docs/compat.md#orm-test-suites): full suite | 14,280 of 14,293 | 99.91% |
+| [Rails 8.1.4.1 Active Record](docs/compat.md#orm-test-suites): PostgreSQL tests | 10,148 of 10,158 | 99.90% |
+| [Prisma 7.10.1](docs/compat.md#orm-test-suites): PostgreSQL tests | 1,281 of 1,338 | 95.74% |
+
+SQLAlchemy and Django ran on 0.2.0-alpha, Rails and Prisma on 0.3.0-alpha.
+
+| rattleDB's own suite, recorded from PostgreSQL | Result on `main` |
+|---|---:|
+| [Compatibility corpus](docs/compat.md) | 3,911 of 3,919 statements match |
+| [End-to-end SQL](tests/e2e), documented deviations included | 23,829 of 23,829 statements |
+| [Concurrent schedules](tests/isolation) | 781 of 781 |
+| Wire protocol transcripts | 524 of 524 |
+
+The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge. The [compatibility report](docs/compat.md) lists the known differences.
+
+**Known problem in 0.3.0-alpha:** `pg_dump` can stop with a serialization error (`40001`) while other sessions write. Take dumps while nothing writes, or use `pg_basebackup`.
+
 ## Features
 
 | Area | What works today |
@@ -118,25 +149,6 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | **Observability** | [`ANALYZE`, automatic too, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
 
 This table describes `main`. The [release notes](https://github.com/Dampish0/rattledb/releases) list what each release contains.
-
-## Compatibility
-
-PostgreSQL 17.11 is the reference. Expected results are recorded from a real PostgreSQL server and replayed against rattleDB.
-
-| Suite | Result on `main` |
-|---|---|
-| [Compatibility corpus](docs/compat.md) | 3,911 of 3,919 statements match |
-| [End-to-end SQL](tests/e2e) | 23,829 of 23,829 statements pass, including documented deviations |
-| Wire protocol | 524 of 524 transcripts pass |
-| [Isolation](tests/isolation) | 781 of 781 concurrent schedules match |
-| [SQLAlchemy 2.1.10](docs/compat.md#orm-test-suites) PostgreSQL dialect, SQL, ORM and engine tests | 33,107 of the 33,110 that PostgreSQL passes |
-| [Django 6.1.4](docs/compat.md#orm-test-suites) full test suite | 14,280 of the 14,293 that PostgreSQL passes |
-| [Prisma 7.10.1](docs/compat.md#orm-test-suites) PostgreSQL tests | 1,281 of the 1,338 that PostgreSQL passes |
-| [Rails 8.1.4.1 Active Record](docs/compat.md#orm-test-suites) PostgreSQL tests | 10,148 of the 10,158 that PostgreSQL passes |
-
-The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
-
-The [compatibility report](docs/compat.md) lists the known differences.
 
 ## Architecture
 
@@ -160,7 +172,7 @@ Today each connection has its own thread and queries run one row at a time. The 
 
 ### What the proofs cover
 
-Rattle is Anthropic's Rust-like language with formal verification. Every rattleDB release build is proved free of undefined behavior, such as out-of-bounds access, use-after-free and data races.
+Rattle is Anthropic's Rust-like language with formal verification. Every rattleDB release is proved free of undefined behavior, such as out-of-bounds access, use-after-free and data races.
 
 For two small pieces the build also proves what they compute: the CRC32C checksum matches its textbook definition for every input, and the row address at the end of a B-tree key decodes to what was encoded. [Functional proofs](docs/proofs.md) states each claim and what it leaves out.
 
@@ -225,11 +237,14 @@ The first build also proves the standard library, which takes several minutes. T
 
 ## Documentation
 
-| Topic | Guides |
+The [documentation index](docs/README.md) lists every guide. Good places to start:
+
+| If you want to | Read |
 |---|---|
-| **Operate** | [Running a server](docs/operations.md) · [Authentication](docs/auth.md) · [Settings](docs/settings.md) · [Backup and recovery](docs/backup.md) · [Replication](docs/replication.md) · [Container](docs/container.md) · [TLS](docs/tls.md) · [TLS proxy](docs/tls-proxy.md) · [Statistics](docs/statistics.md) |
-| **Develop** | [Queries](docs/query.md) · [Data changes](docs/dml.md) · [Indexes](docs/indexes.md) · [Full-text search](docs/search.md) · [PL/pgSQL](docs/plpgsql.md) · [Functions](docs/builtins.md) · [Protocol](docs/protocol.md) · [Compatibility](docs/compat.md) |
-| **Internals** | [Design](docs/DESIGN.md) · [Storage](docs/storage.md) · [WAL](docs/wal.md) · [MVCC](docs/mvcc.md) · [Locks](docs/locks.md) · [Catalog](docs/catalog.md) · [Cryptography](docs/crypto.md) · [Functional proofs](docs/proofs.md) |
+| Run a server | [Running a server](docs/operations.md) · [Authentication](docs/auth.md) · [Container](docs/container.md) · [Settings](docs/settings.md) |
+| Keep data safe | [Backup and recovery](docs/backup.md) · [Replication](docs/replication.md) |
+| Port an application | [Compatibility report](docs/compat.md) · [Queries](docs/query.md) · [Extensions](docs/extensions.md) |
+| Understand the code | [Design](docs/DESIGN.md) · [Transactions](docs/mvcc.md) · [Storage](docs/storage.md) · [Functional proofs](docs/proofs.md) |
 
 ## Contributing
 

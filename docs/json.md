@@ -1,4 +1,4 @@
-# JSON integration
+# JSON
 
 `//crates/json` is a pure library. It has no SQL registration. Fallible
 operations return `Result<T, types::SqlError>`. Preserve SQL NULL outside

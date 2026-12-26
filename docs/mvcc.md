@@ -1,4 +1,4 @@
-# M3 concurrent transactions
+# Concurrent transactions (MVCC)
 
 A primary can answer a SELECT while another connection has an open
 write transaction. The answer contains all edits through one committed

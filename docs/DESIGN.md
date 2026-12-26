@@ -1,6 +1,6 @@
 # rattleDB design
 
-Status: draft, 2026-12-19
+Status: the design for version 1.0, begun 2026-12-19 and reviewed 2026-12-26. Paragraphs marked **As built** say where today's server differs. The [feature guides](README.md) describe what it does now.  
 Toolchain: Rattle at upstream commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, compiler SHA-256 `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`
 
 ## 1. What rattleDB is
@@ -19,7 +19,7 @@ rattleDB is not a fork, a port or a wrapper of PostgreSQL. It shares no code wit
 
 ### Non-goals (for now)
 
-- Bit-for-bit compatibility with PostgreSQL's on-disk format, its extensions (PostGIS, etc.), PL/pgSQL, or its C extension API.
+- PostgreSQL's on-disk format or its C extension API. Extensions written in C, such as PostGIS, can't be loaded; rattleDB brings [its own versions](extensions.md) of common ones.
 - Platforms other than x86-64 Linux, since Rattle supports only that.
 - Distributed transactions or sharding across nodes. rattleDB is a single primary with replicas.
 - Being a drop-in for every PostgreSQL feature. The supported subset is measured in [compat.md](compat.md) and tracked by tests.
@@ -95,6 +95,8 @@ $RATTLEDB_DATA/
   krait.pid
 ```
 
+**As built**: the server takes its settings from [flags, environment variables and SQL](settings.md) instead of `rattledb.conf`. [Storage](storage.md), [the log](wal.md) and [the catalog](catalog.md) list the real files and formats.
+
 ### 4.2 Pages
 
 - Fixed 8 KiB pages (PostgreSQL's size, which keeps `pg_relation_size` and planner intuitions familiar).
@@ -119,18 +121,19 @@ Tables are heaps of slotted pages, as in PostgreSQL, addressed by a tuple ID (pa
 - B+trees with variable-length keys, prefix truncation in inner nodes, and leaf sibling links for range scans.
 - Concurrency through optimistic lock coupling on top of the latches in §4.3.
 - Unique and non-unique indexes, multi-column keys, `ASC`/`DESC`, and `NULLS FIRST`/`LAST`.
-- Later: hash indexes, and partial and expression indexes.
+- Partial, expression and covering indexes.
+
+**As built**: all of the above but the optimistic latches, and hash, GIN, GiST, SP-GiST and BRIN [index methods](indexes.md) as well.
 
 ## 5. Transactions and MVCC
 
 ### 5.1 Isolation targets and current implementation
 
-[Wave 1](mvcc.md) implements concurrent snapshot reads on a primary.
-Each connection owns its execution state and acquires one committed
-catalog and row image for a statement or transaction. The bridge keeps
-the existing store, WAL and physical replication formats. A FIFO queue
-admits one physical writer. DDL waits for conflicting schema pins.
-The remaining parts of this section describe the longer-term design.
+**As built**: every statement or transaction reads one committed snapshot of
+the catalog and the rows, so readers don't wait for writers. Writers change
+private copies under [row and table locks](locks.md), and one installer at a
+time makes a commit visible. [Concurrent transactions](mvcc.md) describes it
+in detail. The rest of this section is the longer-term design.
 
 The isolation targets are as follows.
 
@@ -141,13 +144,12 @@ The isolation targets are as follows.
 | `REPEATABLE READ` | One snapshot per transaction (snapshot isolation) |
 | `SERIALIZABLE` | Predicate-locking SSI (`crates/store/src/ssi.rs`) tracks read/write dependencies and aborts with SQLSTATE `40001` on dangerous structures. |
 
-Wave 1 supports `SAVEPOINT` and `ROLLBACK TO`. Wave 2 will add row-level
-locks (`SELECT ... FOR UPDATE/SHARE`) and a wait-for graph to detect
-deadlocks and abort a victim with SQLSTATE `40P01`.
+Savepoints, row locks (`SELECT ... FOR UPDATE/SHARE`) and deadlock detection
+with SQLSTATE `40P01` work as in PostgreSQL.
 
 ### 5.2 Implementation (how it differs from PostgreSQL)
 
-> **Superseded.** The undo-chain design below was the day-one plan. The plan of record is now one ordered history of committed decisions with snapshot images (`docs/moon/PLAN.md` on the `w13-moon` branch); [wave 1](mvcc.md) is its first step. This section is kept for its goals: no `VACUUM` pauses, 64-bit IDs, one pure visibility function.
+> **Superseded.** The undo-chain design below was the day-one plan. The plan of record is now one ordered history of committed decisions with snapshot images (`docs/moon/PLAN.md` on the `w13-moon` branch); [today's implementation](mvcc.md) is its first step. This section is kept for its goals: no `VACUUM` pauses, 64-bit IDs, one pure visibility function.
 
 PostgreSQL keeps every row version in the heap and relies on `VACUUM` to remove dead ones, which causes bloat and unpredictable latency. The original plan was:
 
@@ -169,6 +171,8 @@ PostgreSQL keeps every row version in the heap and relies on `VACUUM` to remove 
 - **Torn writes**: every page has a checksum. The first change to a page after a checkpoint logs a full page image, as PostgreSQL's `full_page_writes` does.
 - **Recovery time is a goal in itself**: a crash should cost seconds, not minutes, because a panic takes the whole server down (§2).
 
+**As built**: each commit still calls `fdatasync` on its own. Group commit is the first part of M4. [The log](wal.md) has the record formats and the recovery steps.
+
 ## 7. Front end
 
 ### 7.1 Wire protocol
@@ -186,6 +190,8 @@ Protocol v3, as specified in PostgreSQL's documentation:
 
 ### 7.2 Authentication
 
+**As built**: [access rules](auth.md) in the format of `pg_hba.conf`, with `trust`, `password`, `md5` and `SCRAM-SHA-256`. The original order of work was:
+
 - `trust` and `password` (cleartext) first, configured through a `rattledb_hba.conf` like PostgreSQL's `pg_hba.conf`.
 - `SCRAM-SHA-256` next, since it is the default in modern PostgreSQL clients. SHA-256, HMAC and PBKDF2 are implemented in rattleDB and checked against the RFC test vectors. Later they can be proved against a specification.
 
@@ -200,13 +206,15 @@ Protocol v3, as specified in PostgreSQL's documentation:
 
 ### 7.4 TLS
 
-There is no TLS library to call without voiding proofs. The plan, in order:
+There is no TLS library to call without voiding proofs. All three steps below are done; the [native implementation](tls.md) stays experimental until it has had an independent review.
 
 1. Reply `N` to `SSLRequest` (TLS not available). Clients with `sslmode=prefer`, the libpq default, continue in plaintext.
 2. Document running a TLS-terminating proxy (stunnel, HAProxy) in front of rattleDB.
 3. Later, a native TLS 1.3 implementation in Rattle. This is a large project in its own right and a natural verification target.
 
 ## 8. Execution
+
+**As built**: operators work one row at a time and expressions are evaluated as trees. The vectorized design below is part of M4.
 
 - **Vectorized, batch-at-a-time operators**: each `next()` returns a batch of up to 1,024 rows in columnar vectors with a selection mask. This costs little to design in now and is expensive to retrofit later, and it is where Rattle's `Simd<T, N>` pays off (filters, hashing, aggregation).
 - **Operators**: sequential and index scans, filter, projection, nested-loop / hash / merge join, hash and sorted aggregation, sort (external when it exceeds `work_mem`), limit, set operations, window functions (later).
@@ -223,6 +231,8 @@ Since a panic or stack overflow kills every session (§2):
 4. **Fast restart**: a supervisor (systemd, or the container runtime) restarts `rattled`. Recovery time is a tracked metric. Replicas take over if the primary keeps failing (§10).
 
 ## 10. Availability and replication
+
+**As built**: everything below but automatic failover. See [replication](replication.md) and [backup](backup.md).
 
 - **Physical streaming replication**: replicas connect with the replication protocol, receive WAL as it is written, and replay it continuously. Replicas serve read-only queries (hot standby).
 - **Synchronous replication** as an option: a commit waits until N replicas have flushed its WAL (`synchronous_standby_names`).
@@ -254,11 +264,12 @@ Tests still matter as much as proofs: proofs cover what we specify, and tests ca
 
 ## 12. Testing
 
-- **sqllogictest**: rattleDB runs a sqllogictest harness, starting with the public corpus filtered to supported features, and compares results with a real PostgreSQL.
-- **PostgreSQL regression tests**: a curated subset adapted for rattleDB.
-- **Driver matrix**: connection and basic-use tests with `psql`, libpq, JDBC, psycopg, asyncpg, pgx and node-postgres.
+- **Recorded SQL**: statements whose results were recorded on a real PostgreSQL 17 are replayed against rattleDB ([end-to-end cases](../tests/e2e) and the [compatibility corpus](../tests/regress)).
+- **ORM test suites**: SQLAlchemy, Django, Prisma and Rails, each run against PostgreSQL and rattleDB ([results](compat.md#orm-test-suites)).
+- **Concurrency**: [schedules](../tests/isolation) of several sessions, recorded the same way.
+- **Client tools**: `psql`, `pg_dump`, `pgbench` and `pg_basebackup` run [unmodified](../tests/clients). A wider driver matrix is planned.
 - **Crash testing**: a loop that runs a workload, kills `rattled` with `SIGKILL` at random points, restarts, and checks invariants (no lost commits, no visible uncommitted data, indexes match tables).
-- **Fuzzing**: protocol messages and SQL text. Rattle has no fuzzing tooling yet, so rattleDB includes a simple mutation fuzzer.
+- **Fuzzing**: random changes and queries compare indexed tables with unindexed copies, also across crashes. Random protocol messages and SQL text are planned.
 - **Benchmarks**: `pgbench` (TPC-B-like), sysbench OLTP, and a TPC-C-like workload, always compared against PostgreSQL (and pgrust) on the same machine. The harness is planned in `docs/moon/BENCH.md` on the `w13-moon` branch; no results directory exists yet.
 
 ## 13. Repository layout

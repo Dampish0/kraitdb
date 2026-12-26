@@ -1,4 +1,4 @@
-# M3 B+tree indexes
+# B+tree indexes
 
 Depend on `//crates/btree`. The library exports the items below at its root.
 Fallible calls return `Result<T, types::SqlError>`. Share one `Arc<Btree>` per

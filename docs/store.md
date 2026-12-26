@@ -1,4 +1,4 @@
-# M2 durable store
+# Durable store
 
 Depend on `//crates/store` and `//crates/types`. All fallible calls return
 `Result<T, types::SqlError>`. The table gives the success type.
