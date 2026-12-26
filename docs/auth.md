@@ -1,4 +1,4 @@
-# Authentication in rattled
+# Authentication
 
 **Without `--hba FILE`, rattled warns at startup and trusts the supplied identity of every connection.** Supplying `--users` alone leaves trust enabled. With an HBA file, the first matching rule decides access. An empty file denies every connection.
 

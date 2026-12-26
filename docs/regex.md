@@ -1,4 +1,4 @@
-# Pattern matching in rattleDB
+# Pattern matching
 
 The regex crate uses std and types. It has no SQL or server dependency.
 The executor handles SQL NULL propagation, overload selection and set-returning rows.

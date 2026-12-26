@@ -1,4 +1,4 @@
-# Protocol v3
+# Wire protocol
 
 Startup, authentication and parameter status are described in [auth.md](auth.md).
 After startup, a session handles simple Query and the extended protocol on

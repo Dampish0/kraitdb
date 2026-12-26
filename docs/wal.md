@@ -1,4 +1,4 @@
-# M2 write-ahead log
+# Write-ahead log
 
 ## Positions and ownership
 

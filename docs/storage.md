@@ -1,4 +1,4 @@
-# M2 storage
+# Pages, heap files and the buffer pool
 
 Depend on `//crates/storage`. Fallible operations return `Result<T, types::SqlError>`.
 The table below gives the success type. Blocks and slots start at zero.

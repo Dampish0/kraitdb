@@ -1,4 +1,4 @@
-# Numeric integration
+# Numeric values
 
 The Bazel target `//crates/numeric` exports `Numeric`, `Aggregate` and
 `Accumulator`. The library uses std and `types::SqlError`. It has no SQL
