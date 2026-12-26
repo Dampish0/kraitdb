@@ -61,27 +61,30 @@ are in [inheritance.md](inheritance.md#differences).
 
 The frameworks' own test suites run twice on the same machine with the same
 settings, once against PostgreSQL 17 and once against rattleDB. A gap is a
-test that passes on PostgreSQL and not on rattleDB. Measured 2026-12-25.
-SQLAlchemy ran its `dialect/postgresql`, `sql`, `orm`, `engine` and `base`
-tests; Django ran everything; Prisma and Rails ran their
-PostgreSQL tests.
+test that passes on PostgreSQL and not on rattleDB. SQLAlchemy and Django
+ran on 0.2.0-alpha on 2026-12-25, Prisma and Rails on 0.3.0-alpha on
+2026-12-26. SQLAlchemy ran its `dialect/postgresql`, `sql`, `orm`, `engine`
+and `base` tests, Django everything, Prisma and Rails their PostgreSQL tests.
 
 | Suite | PostgreSQL passes | rattleDB passes of those |
 |---|---:|---:|
 | SQLAlchemy 2.1.10 | 33,110 | 33,107 |
 | Django 6.1.4 | 14,293 | 14,280 |
-| Prisma 7.10.1 | 1,338 | 1,237 |
-| Rails 8.1.4.1 Active Record | 10,158 | 10,137 |
+| Prisma 7.10.1 | 1,338 | 1,281 |
+| Rails 8.1.4.1 Active Record | 10,158 | 10,148 |
 
-Three quarters of the gaps in Prisma came from the missing `xml` type, which
-was added after this run ([XML](xml.md)).
+Of the 57 gaps in Prisma, 55 have one cause: its `typedSql` generator cannot
+read the parameters and results of an enum type (`incorrect binary data
+format`). One expects updated rows in the order of insertion, without an
+`ORDER BY`, and one creates a row with a `citext` column.
 
-Of the 21 gaps in Rails, 15 need a missing feature: `xml` (5), `ltree` (4) and
-foreign tables (6). Three hang until they time out: they change the schema of
-one database while a transaction that did the same in a second database is
-still open, and rattleDB lets [one such transaction](locks.md#what-runs-privately)
-run at a time on the whole server. The others write to `pg_depend`, cast to
-`anyarray`, and go on after a serialization failure inside a savepoint.
+Of the 10 gaps in Rails, 6 need foreign tables. Two block themselves until
+something ends one of their sessions: they change the schema of one database
+while a transaction that did the same in a second database is still open, and
+rattleDB lets [one such transaction](locks.md#what-runs-privately) run at a
+time on the whole server. The run ended the idle session after two minutes;
+one of the two then passed, and counts as a gap. The others write to
+`pg_depend` and go on after a serialization failure inside a savepoint.
 
 Most of the gaps in SQLAlchemy and Django need collations rattleDB doesn't
 have: `en_US` and the ICU ones (2 in SQLAlchemy, 7 in Django). The others are
