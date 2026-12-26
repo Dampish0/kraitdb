@@ -22,6 +22,9 @@ pub(crate) fn operator_parts(symbol: &str) -> (Option<&str>, &str) {
     symbol.rsplit_once('.').map_or((None, symbol), |(s, n)| (Some(s), n))
 }
 
+/// The type behind a built-in or extension type's oid, or unknown.
+fn engine_type(oid: u32) -> Type { Type::extended(oid).or_else(|| Type::scalar(oid)).unwrap_or(Type::Unknown) }
+
 /// The extension whose operator `symbol` is over operands of these type oids.
 /// citext's comparisons and patterns and hstore's equality are bound as the
 /// built-in operators, but are the extension's where a schema is written.
@@ -32,7 +35,12 @@ pub(crate) fn member_operator(symbol: &str, left: Option<u32>, right: u32) -> Op
         && (right == ty || right == unknown);
     let text = |t: u32| t == unknown || t == Type::Text.oid() || t == Type::Varchar.oid();
     let either = left == hstore || right == hstore;
+    let ours = |t: u32| (Type::Ltree.oid()..Type::Ltree.oid().saturating_add(6)).contains(&t);
     match symbol {
+        "=" | "<>" | "<" | "<=" | ">" | ">=" if both(Type::Ltree.oid()) => Some("ltree"),
+        // `ltree[] || ltree` is the arrays' own operator.
+        _ if (ours(left) || ours(right)) && crate::ltree_ext::OPERATORS.contains(&symbol) =>
+            crate::ltree_ext::signature(symbol, engine_type(left), engine_type(right)).map(|_| "ltree"),
         "=" | "<>" if both(hstore) => Some("hstore"),
         "=" | "<>" | "<" | "<=" | ">" | ">=" if both(citext) => Some("citext"),
         "~" | "~*" | "!~" | "!~*" | "~~" | "~~*" | "!~~" | "!~~*"
@@ -52,6 +60,12 @@ pub(crate) fn operator_types(symbol: &str, left: Option<u32>, right: u32) -> Opt
     let (bool_, text) = (Type::Bool.oid(), Type::Text.oid());
     let texts = Type::Text.array().oid();
     let (args, result) = match ext {
+        "ltree" => {
+            match crate::ltree_ext::signature(symbol, engine_type(left), engine_type(right)) {
+                Some((params, ret)) => (params.map(Type::oid), ret.oid()),
+                None => ([Type::Ltree.oid(); 2], bool_),
+            }
+        }
         "citext" => {
             let citext = Type::Citext.oid();
             let pattern = symbol.contains('~') && right != Type::Unknown.oid();
@@ -100,7 +114,7 @@ fn has_function(ext: &str, name: &str) -> bool {
     if ext == "hstore" && (crate::hstore_ext::SETS.contains(&name) || matches!(name, "hstore" | "populate_record")) {
         return true;
     }
-    crate::extensions::routines().iter().any(|f| f.ext == ext && f.name == name)
+    crate::extensions::all_routines().any(|f| f.ext == ext && f.name == name)
 }
 
 impl Engine {
@@ -153,7 +167,8 @@ impl Engine {
     /// Whether `schema.symbol` names an operator of an extension.
     pub(crate) fn extension_operator(&self, symbol: &str) -> bool {
         let (Some(space), symbol) = operator_parts(symbol) else { return false };
-        [("pg_trgm", crate::extensions::OPERATORS.as_slice()), ("hstore", crate::hstore_ext::OPERATORS.as_slice())].iter()
+        [("pg_trgm", crate::extensions::OPERATORS.as_slice()), ("hstore", crate::hstore_ext::OPERATORS.as_slice()),
+            ("ltree", crate::ltree_ext::OPERATORS.as_slice())].iter()
             .any(|(ext, list)| list.contains(&symbol) && self.extension_reached(ext, Some(space)))
     }
 
@@ -187,10 +202,11 @@ impl Engine {
 
     /// How `format_type` names citext, hstore and their arrays.
     pub(crate) fn extension_type_label(&self, oid: u32) -> Option<String> {
-        [("citext", Type::Citext), ("hstore", Type::Hstore)].into_iter().find_map(|(ext, ty)| {
+        [("citext", "citext", Type::Citext), ("hstore", "hstore", Type::Hstore), ("ltree", "ltree", Type::Ltree),
+            ("ltree", "lquery", Type::Lquery), ("ltree", "ltxtquery", Type::Ltxtquery)].into_iter().find_map(|(ext, name, ty)| {
             let array = oid == ty.array().oid();
             if (oid != ty.oid() && !array) || !self.extension_installed(ext) { return None; }
-            Some(format!("{}{}", self.extension_shown(ext, ext), if array { "[]" } else { "" }))
+            Some(format!("{}{}", self.extension_shown(ext, name), if array { "[]" } else { "" }))
         })
     }
 
@@ -203,7 +219,7 @@ impl Engine {
             let space = written.class_schemas.get(n).and_then(|s| s.as_deref());
             let mut one = resolved.clone();
             one.classes = vec![class];
-            let missed = ["btree_gin", "btree_gist", "pg_trgm", "hstore", "bloom"].into_iter()
+            let missed = ["btree_gin", "btree_gist", "pg_trgm", "hstore", "bloom", "ltree"].into_iter()
                 .any(|ext| crate::methods::extension_class(ext, &one).is_some() && !self.extension_reached(ext, space));
             if missed {
                 return Err(SqlError::new("42704", format!("operator class \"{}\" does not exist for access method \"{}\"",

@@ -1418,7 +1418,7 @@ impl Engine {
         let mut sort = Vec::new();
         for item in &s.order_by {
             let bound = resolve_key(&mut binder, &item.expr, &targets)?;
-            if matches!(bound.ty,Type::Json | Type::JsonPath | Type::Xid) || bound.ty.geo().is_some() {
+            if matches!(bound.ty,Type::Json | Type::JsonPath | Type::Xid | Type::Xml) || bound.ty.geo().is_some() {
                 let mut e = SqlError::at("42883",format!("could not identify an ordering operator for type {}",bound.ty.name()),item.expr.position);
                 e.hint = Some("Use an explicit ordering operator or modify the query.".to_string());
                 return Err(e);
@@ -1570,7 +1570,11 @@ impl Engine {
         }).collect()
     }
 
-    pub(super) fn select(&self, s: &Select) -> Result<QueryResult, SqlError> {
+    pub(super) fn select(&self, s: &Select) -> Result<QueryResult, SqlError> { self.select_as(s,self.params.is_some()) }
+
+    /// The answer in text, with the values beside it if the client may want
+    /// them in binary and their text is not enough for that.
+    pub(super) fn select_as(&self, s: &Select, binary: bool) -> Result<QueryResult, SqlError> {
         // COPY reaches here outside of `run`.
         let _memory = memory::scope(&self.memory);
         let plan = self.plan(s, None, None)?;
@@ -1579,7 +1583,7 @@ impl Engine {
         let rows = self.text_rows(&columns, &values);
         self.memory.add(memory::text_bytes(&rows))?;
         let tag = format!("SELECT {}", rows.len());
-        let typed_rows = if self.params.is_some() && columns.iter().any(|c| c.type_oid >= 16384 || c.type_oid == 2249 || Type::extended(c.type_oid).is_some() || builtin_domains::converted_parameter(c.type_oid) == Some(false) || builtin_domains::element_parameter(c.type_oid).is_some()) {
+        let typed_rows = if binary && columns.iter().any(|c| c.type_oid >= 16384 || c.type_oid == 2249 || Type::extended(c.type_oid).is_some() || builtin_domains::converted_parameter(c.type_oid) == Some(false) || builtin_domains::element_parameter(c.type_oid).is_some()) {
             values
         } else { Vec::new() };
         Ok(QueryResult { columns: Some(columns), rows, typed_rows, tag, notices: Vec::new() })

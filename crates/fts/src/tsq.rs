@@ -155,7 +155,10 @@ pub fn web(config: Config, text: &str, notices: &mut Vec<Notice>) -> Query {
         let quoted = c == '"';
         let start = if quoted { at.saturating_add(1) } else { at };
         let mut end = start;
-        while chars.get(end).is_some_and(|&d| d != '"' && (quoted || !d.is_whitespace() && !operator(d))) {
+        // A colon ends a word, but one that starts it belongs to it.
+        while chars.get(end).is_some_and(|&d| d != '"'
+            && (quoted || !d.is_whitespace() && !operator(d) && (d != ':' || end == start)))
+        {
             end = end.saturating_add(1);
         }
         let word: String = chars.iter().take(end).skip(start).collect();

@@ -11,3 +11,4 @@ pub mod methods;
 pub mod opclasses;
 pub mod settings;
 pub mod signatures;
+pub mod type_functions;

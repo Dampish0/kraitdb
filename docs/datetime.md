@@ -145,12 +145,12 @@ different datestyle.
   Numeric to_timestamp takes Unix seconds.
 - `value.to_char(fmt, zone)` returns optional text (NULL for infinities).
   `to_date(text, fmt)` and `session.to_timestamp(text, fmt)` parse templates.
-  Supported fields include YYYY MM DD HH24 HH12 HH MI SS MS US Mon Month
-  Dy Day AM PM BC AD and TZ, with quoted literals and FM for output.
-  English names and common separators are supported. Templates are limited
-  to 4096 bytes. Other patterns can be treated as literals. Locale-specific
-  names, FX, ordinal suffixes, ISO week templates, exhaustive separator
-  matching and PostgreSQL's full template diagnostics are outside this subset.
+  They know every field and modifier of PostgreSQL 17 (`FM`, `FX`, `TM`,
+  `TH`, `SP`), quoted text, the ISO week fields, and its rules for skipping
+  separators, with its error messages. Names are always English, also with
+  `TM`. A template may have up to 4096 bytes. Up to 0.2.0-alpha, a field
+  outside a small set (`YY`, `Q`, `WW`, `IYYY` and others) was copied to the
+  output as text.
 
 ## Reference tests
 

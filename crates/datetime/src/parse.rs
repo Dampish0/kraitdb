@@ -89,9 +89,13 @@ pub(super) fn hours(s: &str) -> Option<f64> {
 
 impl Zone {
 
-    /// Zone argument of make_timestamptz. Bare offsets are east-positive.
+    /// Zone argument of make_timestamptz. Offsets are east-positive and need their sign.
     pub fn parse_iso(name: &str) -> Res<Self> {
-        let s = name.trim();
+        let s = name;
+        if s.starts_with(|c: char| c.is_ascii_digit()) {
+            return Err(SqlError::new("22023",format!("invalid input syntax for type numeric time zone: \"{}\"",name))
+                .with_hint(String::from("Numeric time zones must have \"-\" or \"+\" as first character.")));
+        }
         if s.starts_with('+') || s.starts_with('-') {
             return displacement(s,false).map(|v| Zone::of(v,"",None)).ok_or_else(||
                 SqlError::new("22023",format!("numeric time zone \"{}\" out of range",name)));
@@ -368,7 +372,9 @@ impl Session {
     fn timetz(self, src: &str) -> Res<(Temporal, Option<Zone>)> {
         if src.len() > 128 { return Err(syntax(Time,src)); }
         let lower = spaced(src);
-        if matches!(lower.as_str(), "allballs" | "now") { return Ok((self.parse(Time,src)?, None)); }
+        // The time of day called "allballs" is midnight in UTC, not in the session's zone.
+        if lower == "allballs" { return Ok((self.parse(Time,src)?, Some(Zone::east(0)?))); }
+        if lower == "now" { return Ok((self.parse(Time,src)?, None)); }
         let (t, zone, day) = civil(Time,src,&lower,self)?;
         let zone = match zone {
             None => return Ok((t, None)),

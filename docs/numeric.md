@@ -80,6 +80,7 @@ key. Handle NULL ordering separately. Store display scale in the row.
   guards, so last-digit parity on all rounding boundaries is unverified.
 * `to_char(pattern)` supports common C-locale pictures with 9, 0, decimal
   point, grouping commas, FM, leading or trailing S, PR, leading L and
-  scientific EEEE. Patterns are limited to 16383 bytes. Literal text,
+  scientific EEEE (which rounds exact halves of an `integer` to the even
+  digit, as PostgreSQL does). Patterns are limited to 16383 bytes. Literal text,
   locale changes, unusual token placement and other templates are outside
   the supported subset.

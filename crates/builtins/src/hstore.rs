@@ -136,8 +136,7 @@ fn word(input: &mut &[u8]) -> Result<i32> {
 fn string(input: &mut &[u8], len: usize) -> Result<String> {
     let bytes = input.get(..len).ok_or_else(corrupt)?;
     *input = input.get(len..).ok_or_else(corrupt)?;
-    if bytes.contains(&0) { return Err(error("22021", "invalid byte sequence for encoding \"UTF8\": 0x00")); }
-    String::from_utf8(bytes.to_vec()).map_err(|_| error("22021", "invalid byte sequence for encoding \"UTF8\""))
+    sqlbase::utf8(bytes).map(str::to_string)
 }
 
 impl Hstore {

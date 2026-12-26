@@ -211,8 +211,13 @@ impl Engine {
         let i = n.saturating_sub(1);
         let value = p.values.get(i).ok_or_else(|| missing(n,pos))?;
         let oid = p.oids.lock().unwrap_or_else(|e| e.into_inner()).get(i).copied().unwrap_or(0);
-        // A value from a client is still text or bytes; one that a routine
-        // passed down has its type already.
+        self.client_value(oid,value)
+    }
+
+    /// A value of the type `oid` as the engine keeps it. One from a client is
+    /// still text or bytes; one that a routine passed down has its type
+    /// already.
+    pub fn client_value(&self, oid: u32, value: &Value) -> Result<Value, SqlError> {
         let Some((ty,domain)) = self.user_parameter(oid) else {
             return match (crate::builtin_domains::of_wire(oid),value) {
                 (Some((id,array)),Value::Text(_)) => self.builtin_value(id,array,value),
@@ -224,11 +229,13 @@ impl Engine {
                 self.named_value(ty,&types::record(oid,bytes)?)?,
             Value::Bytea(bytes) if matches!(ty,Type::Named(_)) && self.range_family(ty).is_some() => self.range_receive(ty,bytes)?,
             Value::Bytea(bytes) if matches!(ty,Type::Named(_)) => {
-                let s = std::str::from_utf8(bytes).map_err(|_| SqlError::new("22021","invalid enum encoding".to_string()))?;
+                let s = types::utf8(bytes)?;
                 self.named_value(ty,&Value::Text(s.to_string()))?
             }
             Value::Text(_) if matches!(ty.element().unwrap_or(ty),Type::Named(_)) => self.named_value(ty,value)?,
             Value::Text(s) if ty != Type::Text => types::parse_in(ty,s,self.clock()?)?,
+            // A client's binary value of a domain is one of its base type.
+            Value::Bytea(bytes) if domain != 0 && ty != Type::Bytea => types::receive(ty,bytes)?,
             _ => value.clone(),
         };
         self.check_typed(domain,ty,&value)?;

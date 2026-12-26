@@ -151,3 +151,41 @@ tag: DROP TABLE
 DROP DATABASE e2e_qdb;
 --
 tag: DROP DATABASE
+
+=== #26 (line 35)
+create procedure qd_add(inout a int) language plpgsql as $$begin a := a + 1; end$$;
+--
+tag: CREATE PROCEDURE
+
+=== #27 (line 36)
+create function qd_call() returns int language plpgsql as $$declare n int := 1; begin call rattledb.public.qd_add(n); return n; end$$;
+--
+tag: CREATE FUNCTION
+
+=== #28 (line 37)
+select qd_call();
+--
+columns: qd_call (int4 23)
+row: 2
+tag: SELECT 1
+
+=== #29 (line 38)
+do $$declare n int := 1; begin call rattledb.public.qd_add(n); raise notice '%', n; end$$;
+--
+notice: NOTICE 00000 2
+tag: DO
+
+=== #30 (line 39)
+do $$declare n int := 1; begin call other.public.qd_add(n); end$$;
+--
+ERROR 0A000 cross-database references are not implemented: other.public.qd_add
+
+=== #31 (line 40)
+drop function qd_call();
+--
+tag: DROP FUNCTION
+
+=== #32 (line 41)
+drop procedure qd_add(int);
+--
+tag: DROP PROCEDURE

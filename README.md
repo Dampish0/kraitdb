@@ -37,7 +37,7 @@ rattleDB speaks the PostgreSQL wire protocol and SQL dialect, so you can connect
 Download the server and the client from the [latest release](https://github.com/Dampish0/rattledb/releases). Both are static binaries for x86-64 Linux and also run in WSL 2.
 
 ```sh
-base=https://github.com/Dampish0/rattledb/releases/download/v0.2.0-alpha
+base=https://github.com/Dampish0/rattledb/releases/download/v0.3.0-alpha
 curl -fLO "$base/rattled" -fLO "$base/rdb" -fLO "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS
 chmod +x rattled rdb
@@ -51,6 +51,8 @@ Then connect from another terminal, with `psql` or the bundled client:
 psql -h 127.0.0.1 -U postgres
 ./rdb 127.0.0.1:5432 -c "SELECT version()"
 ```
+
+On Windows, set `PGCLIENTENCODING=UTF8` for `psql`: it asks for the encoding of its console, and this version speaks only [UTF8, LATIN1 and SQL_ASCII](docs/protocol.md#client-encoding).
 
 The server creates a new cluster in an empty or missing data directory and recovers an existing one. Stop it with Ctrl+C, and it writes a checkpoint before it exits.
 
@@ -104,7 +106,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 |---|---|
 | **SQL** | Joins, recursive and data-changing CTEs, window functions, grouping sets, `LATERAL`, upserts, `SELECT INTO`, [system columns](docs/query.md#system-columns), [EXPLAIN](docs/explain.md) and [more](docs/query.md) |
 | **Schema** | [Constraints, generated and identity columns](docs/dml.md), [views and named types](docs/objects.md), [rules](docs/rules.md), [partitioned tables](docs/partitioning.md), [table inheritance](docs/inheritance.md), [several databases per cluster](docs/databases.md) |
-| **Types** | [Numeric, temporal, JSON](docs/milestones/M3-types.md), [arrays](docs/array.md), [ranges](docs/range.md) including your own, [geometric types](docs/geometry.md), `money`, [network addresses](docs/net.md), [`oid`, `name` and `reg*`](docs/objects.md#object-identifier-types), [large objects](docs/large_objects.md) |
+| **Types** | [Numeric, temporal, JSON](docs/milestones/M3-types.md), [arrays](docs/array.md), [ranges](docs/range.md) including your own, [geometric types](docs/geometry.md), `money`, [`xml`](docs/xml.md), [network addresses](docs/net.md), [`oid`, `name` and `reg*`](docs/objects.md#object-identifier-types), [large objects](docs/large_objects.md) |
 | **Indexes** | [B-tree, hash, GIN, GiST, SP-GiST and BRIN](docs/indexes.md), with partial, expression and exclusion support |
 | **Procedures** | [PL/pgSQL](docs/plpgsql.md) functions, procedures and triggers, deferrable constraint triggers included; [COMMIT and ROLLBACK](docs/procedures.md) in procedures and `DO` |
 | **Transactions** | [MVCC with true `SERIALIZABLE`](docs/mvcc.md), [row locks](docs/locks.md), savepoints and deadlock detection |
@@ -112,7 +114,7 @@ To run it in Docker, follow the [container guide](docs/container.md). The image 
 | **Replication** | [Streaming replication, hot standby, synchronous commit and promotion](docs/replication.md) |
 | **Security** | [SCRAM-SHA-256 and access rules](docs/auth.md), [roles, privileges and row-level security](docs/roles.md), [experimental TLS 1.3](docs/tls.md) |
 | **Full-text search** | [`tsvector` and `tsquery`, the `simple`, `english` and `french` configurations, ranking, headlines and GIN](docs/search.md) |
-| **Extensions** | [`CREATE EXTENSION` for `citext`, `hstore`, `pg_trgm`, `pgcrypto`, `uuid-ossp`, `tablefunc`, `unaccent`, `fuzzystrmatch`, `bloom`, `btree_gin`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
+| **Extensions** | [`CREATE EXTENSION` for `citext`, `hstore`, `ltree`, `pg_trgm`, `pgcrypto`, `uuid-ossp`, `tablefunc`, `unaccent`, `fuzzystrmatch`, `bloom`, `btree_gin`, `btree_gist` and `pg_stat_statements`](docs/extensions.md) |
 | **Observability** | [`ANALYZE`, automatic too, `pg_stats`, `pg_stat_activity` and `pg_stat_statements`](docs/statistics.md) |
 
 This table describes `main`. The [release notes](https://github.com/Dampish0/rattledb/releases) list what each release contains.
@@ -124,13 +126,13 @@ PostgreSQL 17.11 is the reference. Expected results are recorded from a real Pos
 | Suite | Result on `main` |
 |---|---|
 | [Compatibility corpus](docs/compat.md) | 3,911 of 3,919 statements match |
-| [End-to-end SQL](tests/e2e) | 22,866 of 22,866 statements pass, including documented deviations |
-| Wire protocol | 242 of 242 transcripts pass |
-| [Isolation](tests/isolation) | 771 of 771 concurrent schedules match |
+| [End-to-end SQL](tests/e2e) | 23,829 of 23,829 statements pass, including documented deviations |
+| Wire protocol | 524 of 524 transcripts pass |
+| [Isolation](tests/isolation) | 781 of 781 concurrent schedules match |
 | [SQLAlchemy 2.1.10](docs/compat.md#orm-test-suites) PostgreSQL dialect, SQL, ORM and engine tests | 33,107 of the 33,110 that PostgreSQL passes |
 | [Django 6.1.4](docs/compat.md#orm-test-suites) full test suite | 14,280 of the 14,293 that PostgreSQL passes |
-| [Prisma 7.10.1](docs/compat.md#orm-test-suites) PostgreSQL tests | 1,237 of the 1,338 that PostgreSQL passes |
-| [Rails 8.1.4.1 Active Record](docs/compat.md#orm-test-suites) PostgreSQL tests | 10,137 of the 10,158 that PostgreSQL passes |
+| [Prisma 7.10.1](docs/compat.md#orm-test-suites) PostgreSQL tests | 1,281 of the 1,338 that PostgreSQL passes |
+| [Rails 8.1.4.1 Active Record](docs/compat.md#orm-test-suites) PostgreSQL tests | 10,148 of the 10,158 that PostgreSQL passes |
 
 The corpus is the project's own selection, not PostgreSQL's full regression suite. Crash, replication, backup and index-fuzzing suites run alongside these before each merge.
 

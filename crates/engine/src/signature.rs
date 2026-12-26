@@ -36,6 +36,25 @@ pub(super) fn splice(src: &str, edits: BTreeMap<usize, (usize, String)>) -> Resu
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Place { Argument, Result }
 
+/// Give a type of a stored definition what it was when the definition was
+/// made. User types are pins, so a name that is left is of a built-in type,
+/// such as `oid` or `name`, or of an extension's.
+pub(super) fn restore(ty: &mut Type, d: &mut Declared) -> Result<(), SqlError> {
+    if d.name.is_empty() { return Ok(()); }
+    let t = sql::parse_type(&d.name).map_err(|_| functions_user::invalid())?;
+    let (found, _, domain) = named::stored_field(&t).map_err(|_| functions_user::invalid())?;
+    *ty = found;
+    d.domain = domain;
+    d.name.clear();
+    Ok(())
+}
+
+/// [`restore`] for each argument.
+pub(super) fn restore_all<'a>(args: impl IntoIterator<Item = &'a mut Argument>) -> Result<(), SqlError> {
+    for a in args { restore(&mut a.ty, &mut a.declared)?; }
+    Ok(())
+}
+
 impl Engine {
     /// The type that `text` names: a built-in one, a user type, or a
     /// relation's row type, and arrays of them.

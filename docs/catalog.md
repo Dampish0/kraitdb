@@ -95,7 +95,8 @@ definition has the length 0xffff followed by its length as u32.
 
 `tests/crash/definitions.py` kills the server while four sessions replace
 small and large definitions, and checks that each transaction is there
-whole or not at all.
+whole or not at all. `tests/crash/reopen.py` checks that every definition
+the server accepts can be read again, after a reload and after a crash.
 
 Catalog rows live in partitions: one per database plus the shared
 partition (database 0), which holds tags 140, 141, 200, 201 and the 142
@@ -335,7 +336,8 @@ The newest ones are 42 (`money`, [builtins](builtins.md#money)), 43 to 49
 (the [geometric types](geometry.md)) and 50 and 51, a value of a
 [range or multirange made by CREATE TYPE](range.md#range-types-made-by-create-type):
 the OIDs of range, multirange and subtype, then each range's flags and its two
-bounds as a row.
+bounds as a row. 53 is [`xml`](xml.md): its length
+and text. A server from before a tag refuses a row that holds it.
 
 ## Query execution
 
@@ -509,6 +511,12 @@ functions behind them
 ([`builtin_objects.rs`](../crates/syscat/src/builtin_objects.rs), taken from a
 reference server). The rows are for tools to read: nothing resolves or runs
 through them, so a listed function can't always be called by name.
+
+`pg_type` names each type's functions (`typinput`, `typreceive`, `typsend`,
+`typmodin`, `typanalyze`, `typsubscript` and the rest) as PostgreSQL does, also
+for arrays, enums, composites, ranges, domains and the types of extensions, and
+each has its row in `pg_proc`. Drivers join the two to learn what a type is:
+Npgsql finds arrays by `typreceive`, Rails by `typinput`.
 
 ## Extended statistics
 

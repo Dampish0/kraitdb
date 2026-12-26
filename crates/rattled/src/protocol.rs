@@ -58,7 +58,7 @@ pub(super) fn frame(stream: &mut TcpStream) -> Result<(u8, Vec<u8>), Failure> {
 
 fn error_notices(out:&mut Vec<u8>,db:&engine::Engine,text:&str) {
     for n in db.error_notices() {
-        if db.settings.hears(n.severity) { wire::put_notice(out,&diagnostic(n.severity,&n.error,text)); }
+        if db.settings.hears(n.severity) { wire::diagnostic(out,b'N',&diagnostic(n.severity,&n.error,text),n.error.context.as_deref()); }
     }
 }
 
@@ -229,6 +229,27 @@ fn builtin_array(element: u32, bytes: &[u8]) -> Result<Value, Failure> {
     })?)
 }
 
+/// Names the portal and the parameter that an error is about. PostgreSQL shows
+/// nothing of a text value unless log_parameter_max_length_on_error is set.
+fn placed(mut e: SqlError, portal: &str, i: usize, written: Option<&str>) -> SqlError {
+    let portal = if portal.is_empty() { "unnamed portal".to_string() } else { format!("portal \"{}\"", portal) };
+    let value = match written { None => "", Some("") => " = ''", Some(_) => " = '...'" };
+    let place = format!("{} parameter ${}{}", portal, i.saturating_add(1), value);
+    e.context = Some(match e.context { Some(inner) => format!("{}\n{}", inner, place), None => place });
+    e
+}
+
+/// The error for a binary parameter with fewer or more bytes than its type has.
+fn sized(e: SqlError, oid: u32, bytes: &[u8], format: i16, i: usize) -> SqlError {
+    let width = match oid { 16 => 1usize, 21 => 2, 23 | 26 | 700 => 4, 20 | 701 => 8, 2950 => 16, _ => return e };
+    if format != 1 || e.code != "22P03" { return e; }
+    if bytes.len() > width {
+        return SqlError::new("22P03", format!("incorrect binary data format in bind parameter {}", i.saturating_add(1)));
+    }
+    let what = if width == 1 { "no data" } else { "insufficient data" };
+    SqlError::new("08P01", format!("{} left in message", what))
+}
+
 /// The binary form of an array of `oid`, `reg*` or `name`, the reverse of
 /// `builtin_array`.
 fn builtin_array_bytes(element: u32, value: &Value) -> Result<Vec<u8>, Failure> {
@@ -245,7 +266,7 @@ fn builtin_array_bytes(element: u32, value: &Value) -> Result<Vec<u8>, Failure> 
     Ok(bytes)
 }
 
-fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result<Value, Failure> {
+pub(super) fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result<Value, Failure> {
     if oid >= 16384 {
         if format == 1 { return Ok(Value::Bytea(bytes.to_vec())); }
         if format == 0 { return Ok(Value::Text(wire::binary::text(bytes)?)); }
@@ -282,6 +303,22 @@ fn parameter(oid: u32, bytes: &[u8], format: i16, clock: types::Clock) -> Result
     Ok(value)
 }
 
+/// The binary form of the value whose text is `s`.
+pub(super) fn binary_field(result: &QueryResult, index: usize, i: usize, oid: u32, s: &str) -> Result<Vec<u8>, Failure> {
+    let typed = result.typed_rows.get(index).and_then(|r| r.get(i));
+    // A `reg*` value prints as a name and is sent as its number.
+    if let (Some(false),Some(types::Value::Int8(n))) = (engine::converted_parameter(oid),typed) {
+        return Ok((*n as u32).to_be_bytes().to_vec());
+    }
+    Ok(match typed {
+        Some(v) if oid >= 16384 || oid == 2249 || types::Type::extended(oid).is_some() => types::send(v)?,
+        typed => match (engine::element_parameter(oid),typed) {
+            (Some(element),Some(v)) => builtin_array_bytes(element,v)?,
+            _ => wire::binary::send(oid,s)?,
+        },
+    })
+}
+
 fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<String>], formats: &[i16], latin1: bool) -> Response {
     if !latin1 && (formats.is_empty() || formats == [0]) {
         let fields: Vec<Option<&[u8]>> = values.iter().map(|v| v.as_ref().map(|s| s.as_bytes())).collect();
@@ -293,21 +330,7 @@ fn row(out: &mut Vec<u8>, result: &QueryResult, index: usize, values: &[Option<S
         let oid = result.columns.as_ref().and_then(|cols| cols.get(i)).map_or(0, |c| c.type_oid);
         encoded.push(match v {
             None => None,
-            Some(s) if wire::format_at(formats, i) == 1 => {
-                // A `reg*` value prints as a name and is sent as its number.
-                if let (Some(false),Some(types::Value::Int8(n))) = (engine::converted_parameter(oid),
-                    result.typed_rows.get(index).and_then(|r| r.get(i))) {
-                    encoded.push(Some((*n as u32).to_be_bytes().to_vec()));
-                    continue;
-                }
-                match result.typed_rows.get(index).and_then(|r| r.get(i)) {
-                    Some(v) if oid >= 16384 || oid == 2249 || types::Type::extended(oid).is_some() => Some(types::send(v)?),
-                    typed => match (engine::element_parameter(oid),typed) {
-                        (Some(element),Some(v)) => Some(builtin_array_bytes(element,v)?),
-                        _ => Some(wire::binary::send(oid,s)?),
-                    },
-                }
-            }
+            Some(s) if wire::format_at(formats, i) == 1 => Some(binary_field(result, index, i, oid, s)?),
             Some(s) => Some(s.as_bytes().to_vec()),
         });
     }
@@ -430,14 +453,18 @@ impl<'a> Session<'a> {
                     let format = wire::format_at(&b.formats, i);
                     let converted;
                     let bytes = if encoding::latin1(&self.batch.settings) {
-                        converted = encoding::parameter(oid, format, bytes).map_err(|mut e| {
-                            let portal = if b.portal.is_empty() { "unnamed portal".to_string() } else { format!("portal \"{}\"", b.portal) };
-                            e.context = Some(format!("{} parameter ${}", portal, i.saturating_add(1)));
-                            e
-                        })?;
+                        converted = encoding::parameter(oid, format, bytes).map_err(|e| placed(e, &b.portal, i, None))?;
                         &converted
                     } else { bytes };
-                    parameter(oid, bytes, format, self.batch.settings.clock()?)?
+                    let clock = self.batch.settings.clock()?;
+                    match parameter(oid, bytes, format, clock) {
+                        Ok(value) => value,
+                        Err(Failure::Sql(e)) => {
+                            let written = std::str::from_utf8(bytes).ok().filter(|_| format == 0);
+                            return Err(placed(sized(e, oid, bytes, format, i), &b.portal, i, written).into());
+                        }
+                        Err(e) => return Err(e),
+                    }
                 }
             });
         }

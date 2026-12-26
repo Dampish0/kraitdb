@@ -49,6 +49,10 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
         }
         Kind::TypeOf(arg) => {
             eval(engine,arg,row,aggregates)?;
+            if let Kind::Call(name,_) = &arg.kind {
+                if name == "#pseudo2277" { return Ok(Value::Text("anyarray".to_string())); }
+                if name == "#pseudo2275" { return Ok(Value::Text("cstring".to_string())); }
+            }
             let seen = arg.wire().or_else(|| crate::builtin::wire(arg).map(|w| w.0)
                 .filter(|&o| crate::builtin_domains::is_wire(o) || crate::vectors::label(o).is_some()));
             if let Some(name) = seen.and_then(crate::vectors::label) { return Ok(Value::Text(name.to_string())); }
@@ -92,8 +96,10 @@ pub(crate) fn eval(engine: &crate::Execution, b: &Bound, row: &[Value], aggregat
                 engine.engine.check_domain(id.parse().map_err(|_| crate::no_transaction())?,&v)?;
                 return Ok(v);
             }
+            if name.starts_with("#pseudo") { return Ok(Value::Null); }
             if name == "#named" {
-                return engine.engine.named_value(b.ty,values.first().unwrap_or(&Value::Null));
+                let value = values.first().unwrap_or(&Value::Null);
+                return if values.len() > 1 { engine.engine.named_cast(b.ty,value) } else { engine.engine.named_value(b.ty,value) };
             }
             if name.starts_with("#enum_") { return engine.engine.enum_function(name,b.ty,&values); }
             if crate::builtin::signature(name,values.len()).is_some() || name.starts_with("cast_") || name.starts_with("regout_") {
@@ -491,7 +497,7 @@ impl AggState {
         }
         // The other states have a size that the input doesn't change.
         if let Accumulator::Collect(..) | Accumulator::Array(..) | Accumulator::Object(..) | Accumulator::Strings(_)
-            | Accumulator::Bytes(_) | Accumulator::Ranges(..) = &self.value {
+            | Accumulator::Bytes(_) | Accumulator::Ranges(..) | Accumulator::Xml(_) = &self.value {
             let item = if matches!(self.value,Accumulator::Strings(_) | Accumulator::Bytes(_)) { 0 }
                 else { std::mem::size_of::<Value>() };
             engine.hold(item.saturating_add(memory::value_bytes(&value,0)).saturating_add(memory::value_bytes(&sep,0)))?;
@@ -620,6 +626,8 @@ enum Accumulator {
     Fold(&'static str,Value),
     Bytes(Option<Vec<u8>>),
     Strings(Option<String>),
+    /// The values of `xmlagg`, joined at the end.
+    Xml(Vec<String>),
     Count(i64),
     SumInt(Option<i64>),
     Numbers(numeric::Accumulator),
@@ -657,6 +665,7 @@ impl Accumulator {
             },
             AggFunc::StringAgg if spec.ty == Type::Bytea => Accumulator::Bytes(None),
             AggFunc::StringAgg => Accumulator::Strings(None),
+            AggFunc::XmlAgg => Accumulator::Xml(Vec::new()),
             AggFunc::Min | AggFunc::Max | AggFunc::BoolAnd | AggFunc::BoolOr | AggFunc::Any => Accumulator::Extreme(Value::Null),
         }
     }
@@ -741,6 +750,7 @@ impl Accumulator {
                     } else { *buf = Some(bytes); }
                 }
             }
+            Accumulator::Xml(values) => if let Value::Xml(s) = value { values.push(s); }
             Accumulator::Strings(buf) => {
                 if let Value::Text(s) = value {
                     match buf {
@@ -802,6 +812,7 @@ impl Accumulator {
             Accumulator::Object(a,false,..) => a.finish()?.map(Value::Json).unwrap_or(Value::Null),
             Accumulator::SumFloat(s) => s.map(Value::Float8).unwrap_or(Value::Null),
             Accumulator::Strings(s) => s.map(Value::Text).unwrap_or(Value::Null),
+            Accumulator::Xml(values) => crate::xml_sql::aggregated(&values),
             Accumulator::Extreme(v) => v,
             Accumulator::User(_) => return Err(crate::scalar::bad()),
         })

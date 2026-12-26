@@ -199,9 +199,51 @@ pub fn format_float8(f: f64) -> String {
     out
 }
 
+/// PostgreSQL's 22021 for the character of `length` bytes that starts `bytes`.
+pub fn invalid_bytes(encoding: &str, length: usize, bytes: &[u8]) -> SqlError {
+    let mut message = format!("invalid byte sequence for encoding \"{}\":", encoding);
+    for (n, &byte) in bytes.iter().take(length).enumerate() {
+        if byte == 0 && n > 0 { break; }
+        message.push_str(&format!(" 0x{:02x}", byte));
+    }
+    SqlError::new("22021", message)
+}
+
+/// The error for the first zero byte or invalid character in `bytes`.
+pub fn invalid_utf8(bytes: &[u8]) -> SqlError {
+    let valid = std::str::from_utf8(bytes).map_or_else(|e| e.valid_up_to(), |s| s.len());
+    let at = bytes.iter().position(|&b| b == 0).map_or(valid, |n| n.min(valid));
+    let rest = bytes.get(at..).unwrap_or(&[]);
+    let length = match rest.first().copied() {
+        Some(0xc0..=0xdf) => 2,
+        Some(0xe0..=0xef) => 3,
+        Some(0xf0..=0xf7) => 4,
+        _ => 1,
+    };
+    invalid_bytes("UTF8", length, rest)
+}
+
+/// `bytes` as UTF8 text without zero bytes.
+pub fn utf8(bytes: &[u8]) -> Result<&str, SqlError> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) if !bytes.contains(&0) => Ok(text),
+        _ => Err(invalid_utf8(bytes)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn invalid_text_names_its_bytes() {
+        let message = |bytes: &[u8]| utf8(bytes).err().map(|e| e.message).unwrap_or_default();
+        let start = "invalid byte sequence for encoding \"UTF8\":";
+        assert!(utf8("a\u{e9}".as_bytes()) == Ok("a\u{e9}"));
+        assert!(message(b"a\0b\xff") == format!("{} 0x00", start));
+        assert!(message(b"a\xffb") == format!("{} 0xff", start));
+        assert!(message(b"\xe5\xe4") == format!("{} 0xe5 0xe4", start));
+        assert!(message(b"\xc3\0") == format!("{} 0xc3", start));
+    }
     #[test]
     fn diagnostic_position() {
         let e = SqlError::new("22023", String::new()).or_at(1).or_at(2);

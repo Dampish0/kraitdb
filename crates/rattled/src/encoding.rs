@@ -7,7 +7,7 @@ use engine::encoding::{self, Encoding};
 /// Arrays, records and their members nest at most this deep.
 const DEPTH: usize = 8;
 /// Types whose binary form is their text, maybe after a version byte.
-const TEXTUAL: [u32;10] = [19, 25, 114, 142, 705, 1042, 1043, 2275, 3802, 4072];
+const TEXTUAL: [u32;9] = [19, 25, 114, 705, 1042, 1043, 2275, 3802, 4072];
 /// Arrays of those, and of records.
 const ARRAYS: [u32;10] = [143, 199, 1003, 1009, 1014, 1015, 1263, 2287, 3807, 4073];
 
@@ -33,7 +33,7 @@ pub fn encode(bytes: &[u8]) -> Result<Vec<u8>, SqlError> {
     }
 }
 
-fn int(bytes: &[u8], at: usize) -> Option<i32> {
+pub fn int(bytes: &[u8], at: usize) -> Option<i32> {
     let field: [u8;4] = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
     Some(i32::from_be_bytes(field))
 }
@@ -100,6 +100,13 @@ fn container(array: bool, bytes: &[u8], send: bool, depth: usize) -> Result<Opti
 /// the type's `typlen`, which tells a user's enum (4) from a composite (-1).
 fn binary(oid: u32, size: i16, bytes: &[u8], send: bool, depth: usize) -> Result<Vec<u8>, SqlError> {
     let convert = |b: &[u8]| if send { encode(b) } else { decode(b) };
+    // An xml value declares the encoding that it is in.
+    if oid == 142 {
+        return match std::str::from_utf8(bytes) {
+            Ok(text) if send => encode(types::labelled_xml(text, "LATIN1").as_bytes()),
+            _ => Ok(bytes.to_vec()),
+        };
+    }
     if TEXTUAL.contains(&oid) || (oid >= 16384 && size == 4) { return convert(bytes); }
     let array = ARRAYS.contains(&oid);
     if depth < DEPTH && (array || oid == 2249 || (oid >= 16384 && size == -1)) {

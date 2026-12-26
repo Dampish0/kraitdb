@@ -308,11 +308,7 @@ impl<'a> Lexer<'a> {
         }
         match String::from_utf8(bytes) {
             Ok(s) => Ok(TokenKind::String(s)),
-            Err(_) => Err(SqlError::at(
-                codes::CHARACTER_NOT_IN_REPERTOIRE,
-                String::from("invalid byte sequence for encoding \"UTF8\""),
-                start,
-            )),
+            Err(e) => Err(types::invalid_utf8(e.as_bytes()).or_at(start)),
         }
     }
 

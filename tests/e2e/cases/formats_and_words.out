@@ -1,0 +1,297 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+SELECT '['||to_char(0.5::numeric, 'L')||']' AS half, '['||to_char(-12::numeric, 'L')||']' AS minus, '['||to_char('NaN'::numeric, 'L')||']' AS nan, '['||to_char('Infinity'::numeric, 'L')||']' AS inf, '['||to_char('-Infinity'::numeric, 'L')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [ ] | [ ] | [ ] | [ ] | [ ]
+tag: SELECT 1
+
+=== #2 (line 4)
+SELECT '['||to_char(0.5::numeric, 'FML')||']' AS half, '['||to_char(-12::numeric, 'FML')||']' AS minus, '['||to_char('NaN'::numeric, 'FML')||']' AS nan, '['||to_char('Infinity'::numeric, 'FML')||']' AS inf, '['||to_char('-Infinity'::numeric, 'FML')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [ ] | [ ] | [ ] | [ ] | [ ]
+tag: SELECT 1
+
+=== #3 (line 5)
+SELECT '['||to_char(0.5::numeric, ',')||']' AS half, '['||to_char(-12::numeric, ',')||']' AS minus, '['||to_char('NaN'::numeric, ',')||']' AS nan, '['||to_char('Infinity'::numeric, ',')||']' AS inf, '['||to_char('-Infinity'::numeric, ',')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [ ] | [ ] | [ ] | [ ] | [ ]
+tag: SELECT 1
+
+=== #4 (line 6)
+SELECT '['||to_char(0.5::numeric, 'FM,,L')||']' AS half, '['||to_char(-12::numeric, 'FM,,L')||']' AS minus, '['||to_char('NaN'::numeric, 'FM,,L')||']' AS nan, '['||to_char('Infinity'::numeric, 'FM,,L')||']' AS inf, '['||to_char('-Infinity'::numeric, 'FM,,L')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [ ] | [ ] | [ ] | [ ] | [ ]
+tag: SELECT 1
+
+=== #5 (line 7)
+SELECT '['||to_char(0.5::numeric, 'S')||']' AS half, '['||to_char(-12::numeric, 'S')||']' AS minus, '['||to_char('NaN'::numeric, 'S')||']' AS nan, '['||to_char('Infinity'::numeric, 'S')||']' AS inf, '['||to_char('-Infinity'::numeric, 'S')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [] | [] | [] | [] | []
+tag: SELECT 1
+
+=== #6 (line 8)
+SELECT '['||to_char(0.5::numeric, 'SL')||']' AS half, '['||to_char(-12::numeric, 'SL')||']' AS minus, '['||to_char('NaN'::numeric, 'SL')||']' AS nan, '['||to_char('Infinity'::numeric, 'SL')||']' AS inf, '['||to_char('-Infinity'::numeric, 'SL')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [ ] | [ ] | [ ] | [ ] | [ ]
+tag: SELECT 1
+
+=== #7 (line 9)
+SELECT '['||to_char(0.5::numeric, 'S.')||']' AS half, '['||to_char(-12::numeric, 'S.')||']' AS minus, '['||to_char('NaN'::numeric, 'S.')||']' AS nan, '['||to_char('Infinity'::numeric, 'S.')||']' AS inf, '['||to_char('-Infinity'::numeric, 'S.')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [.+] | [.-] | [.+] | [.+] | [.-]
+tag: SELECT 1
+
+=== #8 (line 10)
+SELECT '['||to_char(0.5::numeric, 'S.9')||']' AS half, '['||to_char(-12::numeric, 'S.9')||']' AS minus, '['||to_char('NaN'::numeric, 'S.9')||']' AS nan, '['||to_char('Infinity'::numeric, 'S.9')||']' AS inf, '['||to_char('-Infinity'::numeric, 'S.9')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [.#+] | [.#-] | [.#+] | [.#+] | [.#-]
+tag: SELECT 1
+
+=== #9 (line 11)
+SELECT '['||to_char(0.5::numeric, 'FMS.9')||']' AS half, '['||to_char(-12::numeric, 'FMS.9')||']' AS minus, '['||to_char('NaN'::numeric, 'FMS.9')||']' AS nan, '['||to_char('Infinity'::numeric, 'FMS.9')||']' AS inf, '['||to_char('-Infinity'::numeric, 'FMS.9')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [.#+] | [.#-] | [.#+] | [.#+] | [.#-]
+tag: SELECT 1
+
+=== #10 (line 12)
+SELECT '['||to_char(0.5::numeric, 'S,.9')||']' AS half, '['||to_char(-12::numeric, 'S,.9')||']' AS minus, '['||to_char('NaN'::numeric, 'S,.9')||']' AS nan, '['||to_char('Infinity'::numeric, 'S,.9')||']' AS inf, '['||to_char('-Infinity'::numeric, 'S,.9')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [ .#+] | [ .#-] | [ .#+] | [ .#+] | [ .#-]
+tag: SELECT 1
+
+=== #11 (line 13)
+SELECT '['||to_char(0.5::numeric, '.S')||']' AS half, '['||to_char(-12::numeric, '.S')||']' AS minus, '['||to_char('NaN'::numeric, '.S')||']' AS nan, '['||to_char('Infinity'::numeric, '.S')||']' AS inf, '['||to_char('-Infinity'::numeric, '.S')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [.+] | [.-] | [.+] | [.+] | [.-]
+tag: SELECT 1
+
+=== #12 (line 14)
+SELECT '['||to_char(0.5::numeric, '.9S')||']' AS half, '['||to_char(-12::numeric, '.9S')||']' AS minus, '['||to_char('NaN'::numeric, '.9S')||']' AS nan, '['||to_char('Infinity'::numeric, '.9S')||']' AS inf, '['||to_char('-Infinity'::numeric, '.9S')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [.#+] | [.#-] | [.#+] | [.#+] | [.#-]
+tag: SELECT 1
+
+=== #13 (line 15)
+SELECT '['||to_char(0.5::numeric, 'L.')||']' AS half, '['||to_char(-12::numeric, 'L.')||']' AS minus, '['||to_char('NaN'::numeric, 'L.')||']' AS nan, '['||to_char('Infinity'::numeric, 'L.')||']' AS inf, '['||to_char('-Infinity'::numeric, 'L.')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [  .] | [ -.] | [  .] | [  .] | [ -.]
+tag: SELECT 1
+
+=== #14 (line 16)
+SELECT '['||to_char(0.5::numeric, 'L.9')||']' AS half, '['||to_char(-12::numeric, 'L.9')||']' AS minus, '['||to_char('NaN'::numeric, 'L.9')||']' AS nan, '['||to_char('Infinity'::numeric, 'L.9')||']' AS inf, '['||to_char('-Infinity'::numeric, 'L.9')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [  .#] | [ -.#] | [  .#] | [  .#] | [ -.#]
+tag: SELECT 1
+
+=== #15 (line 17)
+SELECT '['||to_char(0.5::numeric, '.PR')||']' AS half, '['||to_char(-12::numeric, '.PR')||']' AS minus, '['||to_char('NaN'::numeric, '.PR')||']' AS nan, '['||to_char('Infinity'::numeric, '.PR')||']' AS inf, '['||to_char('-Infinity'::numeric, '.PR')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [ . ] | [<.>] | [ . ] | [ . ] | [<.>]
+tag: SELECT 1
+
+=== #16 (line 18)
+SELECT '['||to_char(0.5::numeric, '99.PR')||']' AS half, '['||to_char(-12::numeric, '99.PR')||']' AS minus, '['||to_char('NaN'::numeric, '99.PR')||']' AS nan, '['||to_char('Infinity'::numeric, '99.PR')||']' AS inf, '['||to_char('-Infinity'::numeric, '99.PR')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [  1] | [<12] | [ ##. ] | [ ##. ] | [<##.>]
+tag: SELECT 1
+
+=== #17 (line 19)
+SELECT '['||to_char(0.5::numeric, '99PR')||']' AS half, '['||to_char(-12::numeric, '99PR')||']' AS minus, '['||to_char('NaN'::numeric, '99PR')||']' AS nan, '['||to_char('Infinity'::numeric, '99PR')||']' AS inf, '['||to_char('-Infinity'::numeric, '99PR')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [  1 ] | [<12>] | [ ## ] | [ ## ] | [<##>]
+tag: SELECT 1
+
+=== #18 (line 20)
+SELECT '['||to_char(0.5::numeric, '99.S')||']' AS half, '['||to_char(-12::numeric, '99.S')||']' AS minus, '['||to_char('NaN'::numeric, '99.S')||']' AS nan, '['||to_char('Infinity'::numeric, '99.S')||']' AS inf, '['||to_char('-Infinity'::numeric, '99.S')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [ 1] | [12] | [##.+] | [##.+] | [##.-]
+tag: SELECT 1
+
+=== #19 (line 21)
+SELECT '['||to_char(0.5::numeric, 'FM99.S')||']' AS half, '['||to_char(-12::numeric, 'FM99.S')||']' AS minus, '['||to_char('NaN'::numeric, 'FM99.S')||']' AS nan, '['||to_char('Infinity'::numeric, 'FM99.S')||']' AS inf, '['||to_char('-Infinity'::numeric, 'FM99.S')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [1] | [12] | [##.+] | [##.+] | [##.-]
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT '['||to_char(0.5::numeric, '99.')||']' AS half, '['||to_char(-12::numeric, '99.')||']' AS minus, '['||to_char('NaN'::numeric, '99.')||']' AS nan, '['||to_char('Infinity'::numeric, '99.')||']' AS inf, '['||to_char('-Infinity'::numeric, '99.')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [  1] | [-12] | [ ##.] | [ ##.] | [-##.]
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT '['||to_char(0.5::numeric, '9.9S')||']' AS half, '['||to_char(-12::numeric, '9.9S')||']' AS minus, '['||to_char('NaN'::numeric, '9.9S')||']' AS nan, '['||to_char('Infinity'::numeric, '9.9S')||']' AS inf, '['||to_char('-Infinity'::numeric, '9.9S')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [ .5+] | [#.#-] | [#.#+] | [#.#+] | [#.#-]
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT '['||to_char(0.5::numeric, '99999999.99')||']' AS half, '['||to_char(-12::numeric, '99999999.99')||']' AS minus, '['||to_char('NaN'::numeric, '99999999.99')||']' AS nan, '['||to_char('Infinity'::numeric, '99999999.99')||']' AS inf, '['||to_char('-Infinity'::numeric, '99999999.99')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [         .50] | [      -12.00] | [      NaN] | [ Infinity] | [-Infinity]
+tag: SELECT 1
+
+=== #23 (line 25)
+SELECT '['||to_char(0.5::numeric, 'S99999999.99')||']' AS half, '['||to_char(-12::numeric, 'S99999999.99')||']' AS minus, '['||to_char('NaN'::numeric, 'S99999999.99')||']' AS nan, '['||to_char('Infinity'::numeric, 'S99999999.99')||']' AS inf, '['||to_char('-Infinity'::numeric, 'S99999999.99')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [        +.50] | [      -12.00] | [     +NaN] | [+Infinity] | [-Infinity]
+tag: SELECT 1
+
+=== #24 (line 26)
+SELECT '['||to_char(0.5::numeric, '99999999.99S')||']' AS half, '['||to_char(-12::numeric, '99999999.99S')||']' AS minus, '['||to_char('NaN'::numeric, '99999999.99S')||']' AS nan, '['||to_char('Infinity'::numeric, '99999999.99S')||']' AS inf, '['||to_char('-Infinity'::numeric, '99999999.99S')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [        .50+] | [      12.00-] | [     NaN] | [Infinity] | [Infinity]
+tag: SELECT 1
+
+=== #25 (line 27)
+SELECT '['||to_char(0.5::numeric, '99999999S')||']' AS half, '['||to_char(-12::numeric, '99999999S')||']' AS minus, '['||to_char('NaN'::numeric, '99999999S')||']' AS nan, '['||to_char('Infinity'::numeric, '99999999S')||']' AS inf, '['||to_char('-Infinity'::numeric, '99999999S')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [       1+] | [      12-] | [     NaN+] | [Infinity+] | [Infinity-]
+tag: SELECT 1
+
+=== #26 (line 28)
+SELECT '['||to_char(0.5::numeric, '99999999.99PR')||']' AS half, '['||to_char(-12::numeric, '99999999.99PR')||']' AS minus, '['||to_char('NaN'::numeric, '99999999.99PR')||']' AS nan, '['||to_char('Infinity'::numeric, '99999999.99PR')||']' AS inf, '['||to_char('-Infinity'::numeric, '99999999.99PR')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [         .50 ] | [      <12.00>] | [      NaN] | [ Infinity] | [<Infinity]
+tag: SELECT 1
+
+=== #27 (line 29)
+SELECT '['||to_char(0.5::numeric, '9,999,999,999.9')||']' AS half, '['||to_char(-12::numeric, '9,999,999,999.9')||']' AS minus, '['||to_char('NaN'::numeric, '9,999,999,999.9')||']' AS nan, '['||to_char('Infinity'::numeric, '9,999,999,999.9')||']' AS inf, '['||to_char('-Infinity'::numeric, '9,999,999,999.9')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [              .5] | [           -12.0] | [           NaN] | [    In,fin,ity] | [   -In,fin,ity]
+tag: SELECT 1
+
+=== #28 (line 30)
+SELECT '['||to_char(0.5::numeric, 'FM99999999.99')||']' AS half, '['||to_char(-12::numeric, 'FM99999999.99')||']' AS minus, '['||to_char('NaN'::numeric, 'FM99999999.99')||']' AS nan, '['||to_char('Infinity'::numeric, 'FM99999999.99')||']' AS inf, '['||to_char('-Infinity'::numeric, 'FM99999999.99')||']' AS minus_inf;
+--
+columns: half (text 25) | minus (text 25) | nan (text 25) | inf (text 25) | minus_inf (text 25)
+row: [.5] | [-12.] | [NaN] | [Infinity] | [-Infinity]
+tag: SELECT 1
+
+=== #29 (line 32)
+SELECT x, to_char(x, '9.9EEEE') AS int4, to_char(x::int8, '9.9EEEE') AS int8, to_char(x::numeric, '9.9EEEE') AS numeric FROM unnest(ARRAY[0, 7, 25, 125, 135, 485, 495, -485, 4850, 4851, 995, 2147483647, -2147483648]) x;
+--
+columns: x (int4 23) | int4 (text 25) | int8 (text 25) | numeric (text 25)
+row: 0 | " 0.0e+00" | " 0.0e+00" | " 0.0e+00"
+row: 7 | " 7.0e+00" | " 7.0e+00" | " 7.0e+00"
+row: 25 | " 2.5e+01" | " 2.5e+01" | " 2.5e+01"
+row: 125 | " 1.2e+02" | " 1.3e+02" | " 1.3e+02"
+row: 135 | " 1.4e+02" | " 1.4e+02" | " 1.4e+02"
+row: 485 | " 4.8e+02" | " 4.9e+02" | " 4.9e+02"
+row: 495 | " 5.0e+02" | " 5.0e+02" | " 5.0e+02"
+row: -485 | -4.8e+02 | -4.9e+02 | -4.9e+02
+row: 4850 | " 4.8e+03" | " 4.9e+03" | " 4.9e+03"
+row: 4851 | " 4.9e+03" | " 4.9e+03" | " 4.9e+03"
+row: 995 | " 1.0e+03" | " 10.0e+02" | " 10.0e+02"
+row: 2147483647 | " 2.1e+09" | " 2.1e+09" | " 2.1e+09"
+row: -2147483648 | -2.1e+09 | -2.1e+09 | -2.1e+09
+tag: SELECT 13
+
+=== #30 (line 33)
+SELECT to_char(15, '9EEEE') AS a, to_char(25, '9EEEE') AS b, to_char(1000000500, '9.999999EEEE') AS c, to_char(12345, '9.999999EEEE') AS d, to_char(125, '99.9EEEE') AS e;
+--
+columns: a (text 25) | b (text 25) | c (text 25) | d (text 25) | e (text 25)
+row: " 2e+01" | " 2e+01" | " 1.000000e+09" | " 1.234500e+04" | " 1.2e+02"
+tag: SELECT 1
+
+=== #31 (line 35)
+SELECT x, websearch_to_tsquery('simple', x)::text AS query FROM unnest(ARRAY['a:b', 'a :b', 'a: b', 'a::b', 'a:', ':a', 'a:*B', 'a:1A b:2', '-a:b', 'a:-b', 'a -:b', 'a:b:c', '12:30', 'http://x.org/a:b', 'a:or b', 'a: or b', 'a or:b', 'a or :', '"a:b" c', '-"a:b"', 'a "b:c":d', 'a-b:c', 'cat:ab & (x|y)']) x;
+--
+columns: x (text 25) | query (text 25)
+row: a:b | 'a' & 'b'
+row: a :b | 'a' & 'b'
+row: a: b | 'a' & 'b'
+row: a::b | 'a' & 'b'
+row: a: | 'a'
+row: :a | 'a'
+row: a:*B | 'a' & 'b'
+row: a:1A b:2 | 'a' & '1a' & 'b' & '2'
+row: -a:b | !'a' & 'b'
+row: a:-b | 'a' & 'b'
+row: a -:b | 'a' & !'b'
+row: a:b:c | 'a' & 'b' & 'c'
+row: 12:30 | '12' & '30'
+row: http://x.org/a:b | 'http' & '/x.org/a' & 'b'
+row: a:or b | 'a' & 'or' & 'b'
+row: a: or b | "'a' | 'b'"
+row: a or:b | "'a' | 'b'"
+row: a or : | 'a'
+row: "\"a:b\" c" | 'a' <-> 'b' & 'c'
+row: "-\"a:b\"" | !( 'a' <-> 'b' )
+row: "a \"b:c\":d" | 'a' & 'b' <-> 'c' & 'd'
+row: a-b:c | 'a-b' <-> 'a' <-> 'b' & 'c'
+row: "cat:ab & (x|y)" | 'cat' & 'ab' & 'x' & 'y'
+tag: SELECT 23
+
+=== #32 (line 37)
+SET timezone = 'America/New_York';
+--
+tag: SET
+
+=== #33 (line 38)
+SELECT 'allballs'::timetz::text AS timetz, 'allballs'::time::text AS time, timetz ' AllBalls ' = timetz '00:00+00' AS same;
+--
+columns: timetz (text 25) | time (text 25) | same (bool 16)
+row: 00:00:00+00 | 00:00:00 | t
+tag: SELECT 1
+
+=== #34 (line 40)
+SELECT make_timestamptz(2026, 6, 1, 12, 0, 0.5, '+05')::text AS plus, make_timestamptz(2026, 6, 1, 12, 0, 0, '-5:30')::text AS minus, make_timestamptz(2026, 6, 1, 12, 0, 0, 'UTC')::text AS name;
+--
+columns: plus (text 25) | minus (text 25) | name (text 25)
+row: 2026-06-01 03:00:00.5-04 | 2026-06-01 13:30:00-04 | 2026-06-01 08:00:00-04
+tag: SELECT 1
+
+=== #35 (line 41)
+SELECT make_timestamptz(2026, 6, 1, 12, 0, 0.5, '05');
+--
+ERROR 22023 invalid input syntax for type numeric time zone: "05"
+
+=== #36 (line 42)
+SELECT make_timestamptz(2026, 6, 1, 12, 0, 0.5, '5abc');
+--
+ERROR 22023 invalid input syntax for type numeric time zone: "5abc"
+
+=== #37 (line 43)
+RESET timezone;
+--
+tag: RESET
+
+=== #38 (line 45)
+SELECT exp(1000::float8);
+--
+ERROR 22003 value out of range: overflow
+
+=== #39 (line 46)
+SELECT exp(-1000::float8);
+--
+ERROR 22003 value out of range: underflow

@@ -164,7 +164,7 @@ pub(crate) fn settled(db: &Engine, place: Place, e: &sql::Expr, facts: &literals
     }?;
     let mut printer = Printer::new(db,pretty);
     printer.alone(&node,matches!(place,Place::Trigger(_)))?;
-    let called = matches!(node.kind,query_tree::Form::Call(_) | query_tree::Form::Shaped(..) | query_tree::Form::List(..) | query_tree::Form::Keyword(_));
+    let called = matches!(node.kind,query_tree::Form::Call(_) | query_tree::Form::Shaped(..) | query_tree::Form::Xml(_) | query_tree::Form::List(..) | query_tree::Form::Keyword(_));
     Some((printer.out,called))
 }
 
@@ -232,8 +232,8 @@ pub(crate) fn expression(db: &Engine,e: &sql::Expr) -> Option<String> {
             sql::UnaryOp::Not => format!("NOT {}",expression(db,operand)?),
             sql::UnaryOp::Minus => format!("-{}",expression(db,operand)?),
             sql::UnaryOp::Plus => format!("+{}",expression(db,operand)?),
-            sql::UnaryOp::Other(op) if op.contains('.') => format!("{} {}",written(op),expression(db,operand)?),
-            sql::UnaryOp::Other(op) => format!("{}{}",op,expression(db,operand)?),
+            sql::UnaryOp::Other(op) if op.contains('.') => format!("({} {})",written(op),expression(db,operand)?),
+            sql::UnaryOp::Other(op) => format!("({} {})",op,expression(db,operand)?),
         },
         Binary {op,left,right} => format!("({} {} {})",expression(db,left)?,written(op.symbol()),expression(db,right)?),
         Cast {operand,type_name} => {

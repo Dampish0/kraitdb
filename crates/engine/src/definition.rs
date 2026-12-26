@@ -53,8 +53,8 @@ impl crate::named::Named {
             let mut statements = sql::parse_stored(&src).map_err(|_| invalid())?;
             if let Some(sql::Statement::TypeDdl(n,a,_)) = statements.pop() {
                 if !statements.is_empty() { return Err(invalid()); }
-                if let Some(t) = &mut definition { t.alter(&a,&crate::named::stored_type).map_err(|_| invalid())?; }
-                else { definition = Some(Self::new(schema,&n.name,&a,&crate::named::stored_type).map_err(|_| invalid())?); }
+                if let Some(t) = &mut definition { t.alter(&a,&crate::named::stored_field).map_err(|_| invalid())?; }
+                else { definition = Some(Self::new(schema,&n.name,&a,&crate::named::stored_field).map_err(|_| invalid())?); }
                 definition.as_mut().ok_or_else(invalid)?.history.push(src);
             } else { return Err(invalid()); }
         }
@@ -799,8 +799,8 @@ impl<'a> Reader<'a> {
             let (domain,id) = types.get(columns.len()).copied().unwrap_or((0,0));
             let ty = match (id,ty) {
                 (0,t) => t,
-                (n,Type::Text) if n >= 16384 => Type::Named(n),
-                (n,Type::Array(25)) if n >= 16384 => Type::Array(n),
+                (n,Type::Text) if n >= 16384 || crate::tablefunc::member_type(n) => Type::Named(n),
+                (n,Type::Array(25)) if n >= 16384 || crate::tablefunc::member_type(n) => Type::Array(n),
                 _ => return Err(invalid()),
             };
             let generated = if extended && self.flag()? { Some(self.expr(sql::MAX_HEIGHT)?) } else { None };
@@ -1118,8 +1118,11 @@ impl<'a> Reader<'a> {
             "<" => Ok(Lt), "<=" => Ok(LtEq), ">" => Ok(Gt), ">=" => Ok(GtEq),
             "+" => Ok(Add), "-" => Ok(Sub), "*" => Ok(Mul), "/" => Ok(Div),
             "%" => Ok(Mod), "^" => Ok(Pow), "||" => Ok(Concat),
-            s @ ("->" | "->>" | "#>" | "#>>" | "@>" | "<@" | "?" | "?|" | "?&" |
-                "&&" | "<<" | ">>" | "&<" | "&>" | "-|-" | "<<=" | ">>=" | "#-" | "@?" | "@@" | "~" | "~*" | "!~" | "!~*" | "~~" | "!~~" | "~~*" | "!~~*") => Ok(Other(s.to_string())),
+            // Every operator that a table may be defined with, also one of an
+            // extension in the schema before the last dot. Binding the
+            // expression refuses a symbol that no operator has.
+            s if crate::extension_schemas::operator_parts(s).1.bytes().all(|b| b"+-*/<>=~!@#%^&|`?".contains(&b))
+                && !s.is_empty() && !s.ends_with('.') => Ok(Other(s.to_string())),
             _ => Err(invalid()),
         }
     }

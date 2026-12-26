@@ -34,12 +34,16 @@ impl Engine {
         let plain = !name.bytes().any(|b| b.is_ascii_uppercase());
         let (space,local) = name.split_once('.').map_or((None,name),|(s,n)| (Some(s),n));
         let (local,listed) = match local {
-            "_hstore" | "_citext" => (local.trim_start_matches('_'),true),
+            "_hstore" | "_citext" | "_ltree" | "_lquery" | "_ltxtquery" => (local.trim_start_matches('_'),true),
             _ => (local,array),
         };
         let extension = match local {
             "hstore" if self.extension_reached("hstore",space) => Some(if listed { Type::Hstore.array() } else { Type::Hstore }),
             "citext" if self.extension_reached("citext",space) => Some(if listed { Type::Citext.array() } else { Type::Citext }),
+            "ltree" | "lquery" | "ltxtquery" if self.extension_reached("ltree",space) => {
+                let ty = match local { "ltree" => Type::Ltree, "lquery" => Type::Lquery, _ => Type::Ltxtquery };
+                Some(if listed { ty.array() } else { ty })
+            }
             _ => None,
         };
         if let Some(ty) = extension { return Ok(Some((ty.oid(),-1))); }

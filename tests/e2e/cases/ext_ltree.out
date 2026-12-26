@@ -1,0 +1,666 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+DROP TABLE IF EXISTS lt_paths, lt_stored;
+--
+notice: NOTICE 00000 table "lt_paths" does not exist, skipping
+notice: NOTICE 00000 table "lt_stored" does not exist, skipping
+tag: DROP TABLE
+
+=== #2 (line 3)
+DROP VIEW IF EXISTS lt_view;
+--
+notice: NOTICE 00000 view "lt_view" does not exist, skipping
+tag: DROP VIEW
+
+=== #3 (line 4)
+DROP EXTENSION IF EXISTS ltree CASCADE;
+--
+notice: NOTICE 00000 extension "ltree" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #4 (line 5)
+SELECT 'a'::ltree;
+--
+ERROR 42704 type "ltree" does not exist [position 13]
+
+=== #5 (line 6)
+CREATE EXTENSION ltree;
+--
+tag: CREATE EXTENSION
+
+=== #6 (line 7)
+CREATE EXTENSION IF NOT EXISTS ltree;
+--
+notice: NOTICE 42710 extension "ltree" already exists, skipping
+tag: CREATE EXTENSION
+
+=== #7 (line 8)
+SELECT typname, typtype, typcategory, typlen FROM pg_type WHERE typname IN ('ltree','_ltree','lquery','_lquery','ltxtquery','_ltxtquery') ORDER BY typname::text COLLATE "C";
+--
+columns: typname (name 19) | typtype (char 18) | typcategory (char 18) | typlen (int2 21)
+row: _lquery | b | A | -1
+row: _ltree | b | A | -1
+row: _ltxtquery | b | A | -1
+row: lquery | b | U | -1
+row: ltree | b | U | -1
+row: ltxtquery | b | U | -1
+tag: SELECT 6
+
+=== #8 (line 9)
+SELECT extname, extversion FROM pg_extension WHERE extname = 'ltree';
+--
+columns: extname (name 19) | extversion (text 25)
+row: ltree | 1.3
+tag: SELECT 1
+
+=== #9 (line 10)
+SELECT default_version, comment FROM pg_available_extensions WHERE name = 'ltree';
+--
+columns: default_version (text 25) | comment (text 25)
+row: 1.3 | data type for hierarchical tree-like structures
+tag: SELECT 1
+
+=== #10 (line 13)
+SELECT ''::ltree::text, 'a.b-c_d.9'::ltree::text, nlevel(''), nlevel('a.b.c');
+--
+columns: text (text 25) | text (text 25) | nlevel (int4 23) | nlevel (int4 23)
+row: "" | a.b-c_d.9 | 0 | 3
+tag: SELECT 1
+
+=== #11 (line 14)
+SELECT '.'::ltree;
+--
+ERROR 42601 ltree syntax error at character 1 [position 8]
+
+=== #12 (line 15)
+SELECT 'a.'::ltree;
+--
+ERROR 42601 ltree syntax error [position 8]
+
+=== #13 (line 16)
+SELECT '.a'::ltree;
+--
+ERROR 42601 ltree syntax error at character 1 [position 8]
+
+=== #14 (line 17)
+SELECT 'a..b'::ltree;
+--
+ERROR 42601 ltree syntax error at character 3 [position 8]
+
+=== #15 (line 18)
+SELECT 'ab cd'::ltree;
+--
+ERROR 42601 ltree syntax error at character 3 [position 8]
+
+=== #16 (line 19)
+SELECT 'a.b!'::ltree;
+--
+ERROR 42601 ltree syntax error at character 4 [position 8]
+
+=== #17 (line 20)
+SELECT (repeat('x',1001))::ltree;
+--
+ERROR 42622 label string is too long
+
+=== #18 (line 21)
+SELECT nlevel(repeat('x',1000)::ltree), nlevel((repeat('a.',65534)||'a')::ltree);
+--
+columns: nlevel (int4 23) | nlevel (int4 23)
+row: 1 | 65535
+tag: SELECT 1
+
+=== #19 (line 22)
+SELECT nlevel((repeat('a.',65535)||'a')::ltree);
+--
+ERROR 54000 number of ltree labels (65536) exceeds the maximum allowed (65535)
+
+=== #20 (line 23)
+SELECT '{a.b,c}'::ltree[]::text, ARRAY['a'::ltree, NULL]::text, pg_typeof('{a}'::ltree[])::text;
+--
+columns: text (text 25) | array (text 25) | pg_typeof (text 25)
+row: {a.b,c} | {a,NULL} | ltree[]
+tag: SELECT 1
+
+=== #21 (line 26)
+SELECT '*'::lquery::text, '*{1}'::lquery::text, '*{1,}'::lquery::text, '*{,2}'::lquery::text, '*{1,2}'::lquery::text, '*{0,}'::lquery::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25) | text (text 25) | text (text 25) | text (text 25)
+row: * | *{1} | *{1,} | *{,2} | *{1,2} | *
+tag: SELECT 1
+
+=== #22 (line 27)
+SELECT 'a{,}'::lquery::text, 'a{1,1}'::lquery::text, 'a@*%'::lquery::text, '!a@|b*{2}'::lquery::text, 'a{1}.!b|c{,3}.*{2}'::lquery::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25) | text (text 25) | text (text 25)
+row: a{,} | a{1} | a%@* | "!a@|b*{2}" | "a{1}.!b|c{,3}.*{2}"
+tag: SELECT 1
+
+=== #23 (line 28)
+SELECT ''::lquery;
+--
+ERROR 42601 lquery syntax error [position 8]
+
+=== #24 (line 29)
+SELECT 'a|!b'::lquery;
+--
+ERROR 42601 lquery syntax error at character 3 [position 8]
+
+=== #25 (line 30)
+SELECT '!*'::lquery;
+--
+ERROR 42601 lquery syntax error at character 2 [position 8]
+
+=== #26 (line 31)
+SELECT '!a|'::lquery;
+--
+ERROR 42601 lquery syntax error [position 8]
+
+=== #27 (line 32)
+SELECT 'a.!'::lquery;
+--
+ERROR 42601 lquery syntax error at character 4 [position 8]
+
+=== #28 (line 33)
+SELECT '**'::lquery;
+--
+ERROR 42601 lquery syntax error at character 2 [position 8]
+
+=== #29 (line 34)
+SELECT 'a{2,1}'::lquery;
+--
+ERROR 42601 lquery syntax error [position 8]
+
+=== #30 (line 35)
+SELECT '*{65536}'::lquery;
+--
+ERROR 54000 lquery syntax error [position 8]
+
+=== #31 (line 36)
+SELECT 'a{1,65536}'::lquery;
+--
+ERROR 54000 lquery syntax error [position 8]
+
+=== #32 (line 37)
+SELECT '*{}'::lquery;
+--
+ERROR 42601 lquery syntax error at character 3 [position 8]
+
+=== #33 (line 38)
+SELECT '*{1'::lquery;
+--
+ERROR 42601 lquery syntax error [position 8]
+
+=== #34 (line 39)
+SELECT 'a@b'::lquery;
+--
+ERROR 42601 lquery syntax error at character 3 [position 8]
+
+=== #35 (line 40)
+SELECT 'a{1}b'::lquery;
+--
+ERROR 42601 lquery syntax error at character 5 [position 8]
+
+=== #36 (line 41)
+SELECT ('a.'||repeat('x',1001))::lquery;
+--
+ERROR 42622 label string is too long
+
+=== #37 (line 42)
+SELECT (repeat('a.',65535)||'a')::lquery;
+--
+ERROR 54000 number of lquery items (65536) exceeds the maximum allowed (65535)
+
+=== #38 (line 45)
+SELECT 'a & b | c'::ltxtquery::text, 'a&(b|c)&!d'::ltxtquery::text, 'a|b|c'::ltxtquery::text, 'a|(b|c)'::ltxtquery::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25) | text (text 25)
+row: "a & b | c" | "a & ( b | c ) & !d" | "( a | b ) | c" | "a | ( b | c )"
+tag: SELECT 1
+
+=== #39 (line 46)
+SELECT '!!a'::ltxtquery::text, '!(a&b)'::ltxtquery::text, 'a@*%'::ltxtquery::text, '((a))'::ltxtquery::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25) | text (text 25)
+row: !( !a ) | !( a & b ) | a%@* | a
+tag: SELECT 1
+
+=== #40 (line 47)
+SELECT ''::ltxtquery;
+--
+ERROR 42601 operand syntax error [position 8]
+
+=== #41 (line 48)
+SELECT 'a b'::ltxtquery;
+--
+ERROR 42601 syntax error [position 8]
+
+=== #42 (line 49)
+SELECT 'a&'::ltxtquery;
+--
+ERROR 42601 operand syntax error [position 8]
+
+=== #43 (line 50)
+SELECT '()'::ltxtquery;
+--
+ERROR 42601 operand syntax error [position 8]
+
+=== #44 (line 51)
+SELECT '(a'::ltxtquery;
+--
+ERROR 42601 syntax error [position 8]
+
+=== #45 (line 52)
+SELECT 'a@b'::ltxtquery;
+--
+ERROR 42601 modifiers syntax error [position 8]
+
+=== #46 (line 53)
+SELECT repeat('x',256)::ltxtquery;
+--
+ERROR 22023 operand is too long
+
+=== #47 (line 54)
+SELECT (repeat('!',33)||'a')::ltxtquery;
+--
+ERROR XX000 stack too short
+
+=== #48 (line 55)
+SELECT (repeat('abcdefghij|',5959)||'a')::ltxtquery;
+--
+ERROR 22023 value is too big
+
+=== #49 (line 58)
+SELECT 'a.b.c'::ltree ~ 'a.*', 'a.b.c'::ltree ~ '*.c', 'a.b.c'::ltree ~ '*.b.*', 'a.b.c'::ltree ~ 'a.b', 'a.b.c'::ltree ~ '*{3}', 'a.b.c'::ltree ~ '*{2}';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | f | t | f
+tag: SELECT 1
+
+=== #50 (line 59)
+SELECT ''::ltree ~ '*', ''::ltree ~ 'a{0}', ''::ltree ~ '!a', 'a.a.b'::ltree ~ 'a{2}.b', 'b'::ltree ~ 'a{,}.b', 'x.a'::ltree ~ '!a{2}';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f | t | t | f
+tag: SELECT 1
+
+=== #51 (line 60)
+SELECT 'b.c'::ltree ~ '!a.!b', 'b'::ltree ~ '!a|b', 'a.c'::ltree ~ 'a.!b{0,}.c', 'a.c'::ltree ~ 'a.!b.c', 'ab'::ltree ~ 'a*', 'AB'::ltree ~ 'ab', 'ABc'::ltree ~ 'ab@*';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | f | t | f | t
+tag: SELECT 1
+
+=== #52 (line 61)
+SELECT 'foo_bar_baz'::ltree ~ 'foo_bar%', 'foo_barbaz'::ltree ~ 'foo_bar%', 'foo1_bar2_baz'::ltree ~ 'foo_bar%*', 'baz_bar_foo'::ltree ~ 'foo_bar%', 'a'::ltree ~ '_a%', 'abc'::ltree ~ 'a_%';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | t | t | f
+tag: SELECT 1
+
+=== #53 (line 62)
+SELECT 'b_a.c'::ltree @ 'a%&c', 'ab.cd'::ltree @ 'a*', 'ab.cd'::ltree @ 'a', 'a.b'::ltree @ 'a&!b', ''::ltree @ '!a', 'a'::ltree @ '(x|a)&!(y)';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | f | f | t | t
+tag: SELECT 1
+
+=== #54 (line 63)
+SELECT 'a.*'::lquery ~ 'a.b'::ltree, 'b'::ltxtquery @ 'a.b'::ltree;
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: t | t
+tag: SELECT 1
+
+=== #55 (line 66)
+SELECT 'a'::ltree @> 'a.b', 'a.b'::ltree @> 'a', 'a.b'::ltree <@ 'a', 'a.b'::ltree @> 'a.b', 'a.b'::ltree = 'a.b', 'a.b'::ltree <> 'a.c';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | t | t | t
+tag: SELECT 1
+
+=== #56 (line 67)
+SELECT 'a'::ltree < 'a.a', 'a.b'::ltree > 'a-b', 'A'::ltree <= 'a', ''::ltree >= '0';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | f | t | f
+tag: SELECT 1
+
+=== #57 (line 68)
+SELECT string_agg(x::text, ' ' ORDER BY x) FROM unnest('{b,a.b,a,a-b,a_b,A,aa,1,a.a,"",a.B,ab}'::ltree[]) x;
+--
+columns: string_agg (text 25)
+row: " 1 A a a.B a.a a.b a-b a_b aa ab b"
+tag: SELECT 1
+
+=== #58 (line 69)
+SELECT ('a'::ltree || 'b')::text, ('a'::ltree || 'b'::text)::text, ('x'::text || 'a'::ltree)::text, ('a' || 'b'::ltree)::text, (''::ltree || 'a'::ltree)::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25) | text (text 25) | text (text 25)
+row: a.b | a.b | x.a | a.b | a
+tag: SELECT 1
+
+=== #59 (line 70)
+SELECT 'a'::ltree || 'b c'::text;
+--
+ERROR 42601 ltree syntax error at character 2
+
+=== #60 (line 71)
+SELECT 'a'::ltree @> 'a'::text;
+--
+ERROR 42883 operator does not exist: ltree @> text [position 19]
+
+=== #61 (line 72)
+SELECT 'a'::ltree ~ 'a'::text;
+--
+ERROR 42883 operator does not exist: ltree ~ text [position 19]
+
+=== #62 (line 73)
+SELECT 'a'::lquery = 'a'::lquery;
+--
+ERROR 42883 operator does not exist: lquery = lquery [position 20]
+
+=== #63 (line 76)
+SELECT '{a.b,c}'::ltree[] @> 'a.b.c', '{a.b,c}'::ltree[] <@ 'a', 'a'::ltree @> '{a.b,c}'::ltree[], 'a.b'::ltree <@ '{x,a}'::ltree[];
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t
+tag: SELECT 1
+
+=== #64 (line 77)
+SELECT '{a.b,c}'::ltree[] ~ 'a.*', 'a.*'::lquery ~ '{a.b,c}'::ltree[], '{a.b,c}'::ltree[] @ 'c', 'c'::ltxtquery @ '{a.b,c}'::ltree[];
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t
+tag: SELECT 1
+
+=== #65 (line 78)
+SELECT 'a.b'::ltree ? '{x,a.*}', '{x,a.*}'::lquery[] ? 'a.b'::ltree, '{a.b,c}'::ltree[] ? '{x,c}'::lquery[], '{x}'::lquery[] ? '{a.b,c}'::ltree[], 'a'::ltree ? '{}'::lquery[];
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | f | f
+tag: SELECT 1
+
+=== #66 (line 79)
+SELECT ('{x,a,a.b}'::ltree[] ?@> 'a.b.c')::text, ('{x,a.b.c,a}'::ltree[] ?<@ 'a')::text, ('{x,a.b,a.c}'::ltree[] ?~ 'a.*')::text, ('{x,a.b}'::ltree[] ?@ 'b')::text, ('{x}'::ltree[] ?@> 'a') IS NULL;
+--
+columns: text (text 25) | text (text 25) | text (text 25) | text (text 25) | ?column? (bool 16)
+row: a | a.b.c | a.b | a.b | t
+tag: SELECT 1
+
+=== #67 (line 80)
+SELECT ARRAY['a',NULL]::ltree[] @> 'a'::ltree;
+--
+ERROR 22004 array must not contain nulls
+
+=== #68 (line 81)
+SELECT '{{a},{b}}'::ltree[] @> 'a'::ltree;
+--
+ERROR 2202E array must be one-dimensional
+
+=== #69 (line 82)
+SELECT 'a'::ltree ? ARRAY['a',NULL]::lquery[];
+--
+ERROR 22004 array must not contain nulls
+
+=== #70 (line 83)
+SELECT '{}'::ltree[] @> 'a'::ltree, '{}'::ltree[] ~ 'a';
+--
+columns: ?column? (bool 16) | ?column? (bool 16)
+row: f | f
+tag: SELECT 1
+
+=== #71 (line 84)
+SELECT 'a'::ltree ^@> 'a.b', 'a.b'::ltree ^<@ 'a', 'a.b'::ltree ^~ 'a.*', 'a'::ltree ^? '{a}', 'a'::ltree ^@ 'a';
+--
+columns: ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: t | t | t | t | t
+tag: SELECT 1
+
+=== #72 (line 87)
+SELECT subltree('a.b.c.d',1,2)::text, subltree('a.b.c',0,100)::text;
+--
+columns: subltree (text 25) | subltree (text 25)
+row: b | a.b.c
+tag: SELECT 1
+
+=== #73 (line 88)
+SELECT subltree('a.b.c',3,4);
+--
+ERROR 22023 invalid positions
+
+=== #74 (line 89)
+SELECT subltree('',0,0);
+--
+ERROR 22023 invalid positions
+
+=== #75 (line 90)
+SELECT subpath('a.b.c.d',1,2)::text, subpath('a.b.c.d',-2)::text, subpath('a.b.c.d',1,-1)::text, subpath('a.b.c.d',-5)::text, subpath('a.b.c.d',-6)::text, subpath('a.b.c.d',1,0)::text, subpath('a.b.c.d',0,-4)::text;
+--
+columns: subpath (text 25) | subpath (text 25) | subpath (text 25) | subpath (text 25) | subpath (text 25) | subpath (text 25) | subpath (text 25)
+row: b.c | c.d | b.c | d | c.d | "" | ""
+tag: SELECT 1
+
+=== #76 (line 91)
+SELECT subpath('a.b.c.d',4);
+--
+ERROR 22023 invalid positions
+
+=== #77 (line 92)
+SELECT subpath('a.b.c.d',-9);
+--
+ERROR 22023 invalid positions
+
+=== #78 (line 93)
+SELECT subpath('a.b.c.d',2,-3);
+--
+ERROR 22023 invalid positions
+
+=== #79 (line 94)
+SELECT subpath('a.b.c.d',1,2147483647);
+--
+ERROR 22023 invalid positions
+
+=== #80 (line 95)
+SELECT index('0.1.2.3.5.4.5.6.8.5.6.8','5.6'), index('0.1.2.3.5.4.5.6.8.5.6.8','5.6',-4), index('a.b','x'), index('a.b',''), index('a.b.a','a',1), index('a.b.a','a',-10), index('a.b.a','a',10), index('a','a.b');
+--
+columns: index (int4 23) | index (int4 23) | index (int4 23) | index (int4 23) | index (int4 23) | index (int4 23) | index (int4 23) | index (int4 23)
+row: 6 | 9 | -1 | -1 | 2 | 0 | -1 | -1
+tag: SELECT 1
+
+=== #81 (line 96)
+SELECT ltree2text('a.b'), text2ltree('a.b')::text;
+--
+columns: ltree2text (text 25) | text2ltree (text 25)
+row: a.b | a.b
+tag: SELECT 1
+
+=== #82 (line 97)
+SELECT text2ltree('a b');
+--
+ERROR 42601 ltree syntax error at character 2
+
+=== #83 (line 98)
+SELECT lca('1.2.3','1.2.3.4.5.6')::text, lca('1.2.3','1.2.3')::text, lca('1.2','1.3','2')::text, lca(ARRAY['1.2.3'::ltree,'1.2.3.4'])::text, lca('a','') IS NULL, lca('a','b') IS NULL, lca('{}'::ltree[]) IS NULL;
+--
+columns: lca (text 25) | lca (text 25) | lca (text 25) | lca (text 25) | ?column? (bool 16) | ?column? (bool 16) | ?column? (bool 16)
+row: 1.2 | 1.2 | "" | 1.2 | t | f | t
+tag: SELECT 1
+
+=== #84 (line 99)
+SELECT lca(ARRAY['a',NULL]::ltree[]);
+--
+ERROR 22004 array must not contain nulls
+
+=== #85 (line 100)
+SELECT hash_ltree(''), hash_ltree('a'), hash_ltree('Top.Child1.x-y_z'), hash_ltree_extended('a.b',0), hash_ltree_extended('a.b',42);
+--
+columns: hash_ltree (int4 23) | hash_ltree (int4 23) | hash_ltree (int4 23) | hash_ltree_extended (int8 20) | hash_ltree_extended (int8 20)
+row: 1 | 1075015888 | 618627810 | -961955203756554032 | 2295324228900264871
+tag: SELECT 1
+
+=== #86 (line 101)
+SELECT nlevel(NULL), ('a'::ltree || NULL::ltree) IS NULL, ('a'::ltree ~ NULL) IS NULL;
+--
+columns: nlevel (int4 23) | ?column? (bool 16) | ?column? (bool 16)
+row: NULL | t | t
+tag: SELECT 1
+
+=== #87 (line 104)
+CREATE TABLE lt_paths (id int PRIMARY KEY, path ltree DEFAULT 'top', query lquery, search ltxtquery, list ltree[], CHECK (path <@ 'top'));
+--
+tag: CREATE TABLE
+
+=== #88 (line 105)
+INSERT INTO lt_paths VALUES (1, 'top.a.b', '*.a.*', 'a & !c', '{top,top.a}');
+--
+tag: INSERT 0 1
+
+=== #89 (line 106)
+INSERT INTO lt_paths (id) VALUES (2);
+--
+tag: INSERT 0 1
+
+=== #90 (line 107)
+INSERT INTO lt_paths (id, path) VALUES (3, 'other');
+--
+ERROR 23514 new row for relation "lt_paths" violates check constraint "lt_paths_path_check"
+
+=== #91 (line 108)
+SELECT id, path::text, query::text, search::text, list::text FROM lt_paths ORDER BY id;
+--
+columns: id (int4 23) | path (text 25) | query (text 25) | search (text 25) | list (text 25)
+row: 1 | top.a.b | *.a.* | a & !c | {top,top.a}
+row: 2 | top | NULL | NULL | NULL
+tag: SELECT 2
+
+=== #92 (line 109)
+SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'lt_paths'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: format_type (text 25)
+row: integer
+row: ltree
+row: lquery
+row: ltxtquery
+row: ltree[]
+tag: SELECT 5
+
+=== #93 (line 110)
+CREATE VIEW lt_view AS SELECT id, subpath(path, 0, 1) AS head, path ~ 'top.*' AS under FROM lt_paths WHERE path <@ 'top';
+--
+tag: CREATE VIEW
+
+=== #94 (line 111)
+SELECT id, head::text, under FROM lt_view ORDER BY id;
+--
+columns: id (int4 23) | head (text 25) | under (bool 16)
+row: 1 | top | t
+row: 2 | top | t
+tag: SELECT 2
+
+=== #95 (line 112)
+SELECT path::text, count(*) FROM lt_paths GROUP BY path ORDER BY path;
+--
+columns: path (text 25) | count (int8 20)
+row: top | 1
+row: top.a.b | 1
+tag: SELECT 2
+
+=== #96 (line 113)
+SELECT DISTINCT 'a'::ltree::text FROM generate_series(1,3);
+--
+columns: text (text 25)
+row: a
+tag: SELECT 1
+
+=== #97 (line 114)
+SELECT p.id, q.id FROM lt_paths p JOIN lt_paths q ON p.path @> q.path ORDER BY 1, 2;
+--
+columns: id (int4 23) | id (int4 23)
+row: 1 | 1
+row: 2 | 1
+row: 2 | 2
+tag: SELECT 3
+
+=== #98 (line 115)
+SELECT 'a.b'::text::ltree::text, 'a.b'::varchar::ltree::text, '{a,b.c}'::text::ltree[]::text, '{a,b}'::text[]::ltree[]::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25) | text (text 25)
+row: a.b | a.b | {a,b.c} | {a,b}
+tag: SELECT 1
+
+=== #99 (line 116)
+DROP EXTENSION ltree;
+--
+ERROR 2BP01 cannot drop extension ltree because other objects depend on it
+
+=== #100 (line 117)
+DROP VIEW lt_view;
+--
+tag: DROP VIEW
+
+=== #101 (line 118)
+DROP TABLE lt_paths;
+--
+tag: DROP TABLE
+
+=== #102 (line 119)
+CREATE SCHEMA lt_space;
+--
+tag: CREATE SCHEMA
+
+=== #103 (line 120)
+ALTER EXTENSION ltree SET SCHEMA lt_space;
+--
+tag: ALTER EXTENSION
+
+=== #104 (line 121)
+SELECT 'a'::ltree;
+--
+ERROR 42704 type "ltree" does not exist [position 13]
+
+=== #105 (line 122)
+SELECT 'a'::lt_space.ltree::text;
+--
+columns: text (text 25)
+row: a
+tag: SELECT 1
+
+=== #106 (line 123)
+ALTER EXTENSION ltree SET SCHEMA public;
+--
+tag: ALTER EXTENSION
+
+=== #107 (line 124)
+DROP SCHEMA lt_space;
+--
+tag: DROP SCHEMA
+
+=== #108 (line 125)
+CREATE TABLE lt_stored (p ltree);
+--
+tag: CREATE TABLE
+
+=== #109 (line 126)
+DROP EXTENSION ltree CASCADE;
+--
+notice: NOTICE 00000 drop cascades to column p of table lt_stored
+tag: DROP EXTENSION
+
+=== #110 (line 127)
+SELECT count(*) FROM information_schema.columns WHERE table_name = 'lt_stored';
+--
+columns: count (int8 20)
+row: 0
+tag: SELECT 1
+
+=== #111 (line 128)
+DROP TABLE lt_stored;
+--
+tag: DROP TABLE
+
+=== #112 (line 129)
+SELECT 'a'::ltree;
+--
+ERROR 42704 type "ltree" does not exist [position 13]

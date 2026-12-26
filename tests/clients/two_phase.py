@@ -194,17 +194,18 @@ def foreign_keys(s):
 
 
 def serialized(s):
-    """A transaction that ran MERGE wrote physically."""
+    """A transaction that called what may change definitions wrote physically."""
     with s.connect() as c:
         run(c, "create table s (id int primary key, v int); create table audit (n serial, id int)")
         run(c, "create function note() returns trigger language plpgsql as "
                "$$ begin insert into audit (id) values (new.id); return new; end $$")
         run(c, "create trigger note after insert or update on s for each row execute function note()")
+        run(c, "create function zero() returns int language plpgsql as "
+               "$$ begin if false then truncate audit; end if; return 0; end $$")
         run(c, "insert into s values (1, 0), (2, 0)")
     with s.connect() as a:
         run(a, "begin")
-        run(a, "merge into s using (values (3, 0)) as w (id, v) on s.id = w.id "
-               "when not matched then insert values (w.id, w.v)")
+        run(a, "insert into s values (3, zero())")
         run(a, "update s set v = 1 where id = 3")
         run(a, "update s set v = 1 where id = 1")
         run(a, "update s set v = 2 where id = 1")

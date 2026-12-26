@@ -1,0 +1,702 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 3)
+CREATE SCHEMA rd;
+--
+tag: CREATE SCHEMA
+
+=== #2 (line 4)
+SET search_path TO rd, public;
+--
+tag: SET
+
+=== #3 (line 5)
+CREATE FUNCTION again() RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE unique_violation; EXCEPTION WHEN unique_violation THEN RETURN 'read'; END $$;
+--
+tag: CREATE FUNCTION
+
+=== #4 (line 6)
+CREATE FUNCTION f1(o oid, n name) RETURNS text LANGUAGE sql AS $$ SELECT o::text || n::text $$;
+--
+tag: CREATE FUNCTION
+
+=== #5 (line 7)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #6 (line 8)
+SELECT f1(1, 'a');
+--
+columns: f1 (text 25)
+row: 1a
+tag: SELECT 1
+
+=== #7 (line 9)
+CREATE FUNCTION f2(int) RETURNS oid LANGUAGE sql AS $$ SELECT 7::oid $$;
+--
+tag: CREATE FUNCTION
+
+=== #8 (line 10)
+CREATE FUNCTION f3(int) RETURNS name LANGUAGE sql AS $$ SELECT 'n'::name $$;
+--
+tag: CREATE FUNCTION
+
+=== #9 (line 11)
+CREATE FUNCTION f4(OUT a regclass, OUT b regtype) LANGUAGE sql AS $$ SELECT 'pg_class'::regclass, 'int4'::regtype $$;
+--
+tag: CREATE FUNCTION
+
+=== #10 (line 12)
+CREATE FUNCTION f5() RETURNS SETOF regproc LANGUAGE sql AS $$ SELECT 'now'::regproc $$;
+--
+tag: CREATE FUNCTION
+
+=== #11 (line 13)
+CREATE FUNCTION f6() RETURNS TABLE(o oid, p regprocedure, ns regnamespace) LANGUAGE sql AS $$ SELECT 1::oid, 'abs(int)'::regprocedure, 'public'::regnamespace $$;
+--
+tag: CREATE FUNCTION
+
+=== #12 (line 14)
+CREATE FUNCTION f7(a oid[], VARIADIC n name[]) RETURNS name[] LANGUAGE sql AS $$ SELECT n $$;
+--
+tag: CREATE FUNCTION
+
+=== #13 (line 15)
+CREATE FUNCTION f8(r regrole, c regcollation) RETURNS text LANGUAGE sql AS $$ SELECT r::text || c::text $$;
+--
+tag: CREATE FUNCTION
+
+=== #14 (line 16)
+CREATE PROCEDURE p1(INOUT o oid) LANGUAGE plpgsql AS $$ BEGIN o := 9; END $$;
+--
+tag: CREATE PROCEDURE
+
+=== #15 (line 17)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #16 (line 18)
+SELECT f2(1), f3(1), pg_typeof(f2(1)), pg_typeof(f3(1));
+--
+columns: f2 (oid 26) | f3 (name 19) | pg_typeof (? 2206) | pg_typeof (? 2206)
+row: 7 | n | oid | name
+tag: SELECT 1
+
+=== #17 (line 19)
+SELECT a::regclass, b::regtype FROM f4();
+--
+columns: a (? 2205) | b (? 2206)
+row: pg_class | integer
+tag: SELECT 1
+
+=== #18 (line 20)
+SELECT f::regproc FROM f5() f;
+--
+columns: f (? 24)
+row: now
+tag: SELECT 1
+
+=== #19 (line 21)
+SELECT o::oid, p::regprocedure, ns::regnamespace FROM f6();
+--
+columns: o (oid 26) | p (? 2202) | ns (? 4089)
+row: 1 | abs(integer) | public
+tag: SELECT 1
+
+=== #20 (line 22)
+SELECT f7('{1}', 'a', 'b'), pg_typeof(f7('{1}', 'a'));
+--
+columns: f7 (? 1003) | pg_typeof (? 2206)
+row: {a,b} | name[]
+tag: SELECT 1
+
+=== #21 (line 23)
+SELECT f8('rattledb', '"C"'::regcollation);
+--
+columns: f8 (text 25)
+row: "rattledb\"C\""
+tag: SELECT 1
+
+=== #22 (line 24)
+SELECT proname, pg_get_function_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE pronamespace = 'rd'::regnamespace ORDER BY 1;
+--
+columns: proname (name 19) | pg_get_function_arguments (text 25) | pg_get_function_result (text 25)
+row: again | "" | text
+row: f1 | o oid, n name | text
+row: f2 | integer | oid
+row: f3 | integer | name
+row: f4 | OUT a regclass, OUT b regtype | record
+row: f5 | "" | SETOF regproc
+row: f6 | "" | TABLE(o oid, p regprocedure, ns regnamespace)
+row: f7 | a oid[], VARIADIC n name[] | name[]
+row: f8 | r regrole, c regcollation | text
+row: p1 | INOUT o oid | NULL
+tag: SELECT 10
+
+=== #23 (line 25)
+CREATE OR REPLACE FUNCTION f2(int) RETURNS oid LANGUAGE sql AS $$ SELECT 8::oid $$;
+--
+tag: CREATE FUNCTION
+
+=== #24 (line 26)
+CREATE OR REPLACE FUNCTION f2(int) RETURNS int LANGUAGE sql AS $$ SELECT 8 $$;
+--
+ERROR 42P13 cannot change return type of existing function
+
+=== #25 (line 27)
+ALTER FUNCTION f1(oid, name) STABLE;
+--
+tag: ALTER FUNCTION
+
+=== #26 (line 28)
+ALTER FUNCTION f3(int) RENAME TO f33;
+--
+tag: ALTER FUNCTION
+
+=== #27 (line 29)
+COMMENT ON FUNCTION f1(oid, name) IS 'kept';
+--
+tag: COMMENT
+
+=== #28 (line 30)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #29 (line 31)
+SELECT f2(1), f33(1), provolatile, obj_description(oid) FROM pg_proc WHERE proname = 'f1' AND pronamespace = 'rd'::regnamespace;
+--
+columns: f2 (oid 26) | f33 (name 19) | provolatile (char 18) | obj_description (text 25)
+row: 8 | n | s | kept
+tag: SELECT 1
+
+=== #30 (line 32)
+CREATE TYPE pair AS (o oid, n name, c regclass, a oid[], l int);
+--
+tag: CREATE TYPE
+
+=== #31 (line 33)
+CREATE DOMAIN tag AS name CHECK (VALUE <> 'no');
+--
+tag: CREATE DOMAIN
+
+=== #32 (line 34)
+CREATE DOMAIN num AS oid DEFAULT 5;
+--
+tag: CREATE DOMAIN
+
+=== #33 (line 35)
+CREATE DOMAIN nums AS oid[];
+--
+tag: CREATE DOMAIN
+
+=== #34 (line 36)
+CREATE TYPE span AS RANGE (subtype = oid);
+--
+tag: CREATE TYPE
+
+=== #35 (line 37)
+CREATE TYPE names AS RANGE (subtype = name);
+--
+tag: CREATE TYPE
+
+=== #36 (line 38)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #37 (line 39)
+SELECT (x).o::text, (x).n::text, (x).c::regclass::text, (x).a::text, (x).l FROM (SELECT ROW(1, 'a', 'pg_class'::regclass, '{1,2}', 3)::pair AS x) s;
+--
+columns: o (text 25) | n (text 25) | c (text 25) | a (text 25) | l (int4 23)
+row: 1 | a | pg_class | {1,2} | 3
+tag: SELECT 1
+
+=== #38 (line 40)
+SELECT 'x'::tag::text, 7::num::text, '{1,2}'::nums::text;
+--
+columns: text (text 25) | text (text 25) | text (text 25)
+row: x | 7 | {1,2}
+tag: SELECT 1
+
+=== #39 (line 41)
+SELECT 'no'::tag;
+--
+ERROR 23514 value for domain tag violates check constraint "tag_check"
+
+=== #40 (line 42)
+SELECT span(1, 5)::text, '[a,c)'::names::text, 3::oid <@ span(1, 5);
+--
+columns: span (text 25) | text (text 25) | ?column? (bool 16)
+row: [1,5) | [a,c) | t
+tag: SELECT 1
+
+=== #41 (line 43)
+CREATE TABLE holds(id int, p pair, t tag, n num, s span);
+--
+tag: CREATE TABLE
+
+=== #42 (line 44)
+INSERT INTO holds VALUES (1, ROW(1, 'a', 'pg_class'::regclass, '{1,2}', 3), 'yes', DEFAULT, span(1, 2));
+--
+tag: INSERT 0 1
+
+=== #43 (line 45)
+ALTER TYPE pair ADD ATTRIBUTE m regtype;
+--
+tag: ALTER TYPE
+
+=== #44 (line 46)
+ALTER TYPE pair DROP ATTRIBUTE l;
+--
+tag: ALTER TYPE
+
+=== #45 (line 47)
+ALTER DOMAIN tag ADD CONSTRAINT short CHECK (length(VALUE::text) < 5);
+--
+tag: ALTER DOMAIN
+
+=== #46 (line 48)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #47 (line 49)
+SELECT id, (p).o::text, (p).n::text, (p).c::regclass::text, (p).a::text, (p).m IS NULL AS m, t::text, n::text, s::text FROM holds;
+--
+columns: id (int4 23) | o (text 25) | n (text 25) | c (text 25) | a (text 25) | m (bool 16) | t (text 25) | n (text 25) | s (text 25)
+row: 1 | 1 | a | pg_class | {1,2} | t | yes | 5 | [1,2)
+tag: SELECT 1
+
+=== #48 (line 50)
+SELECT 'longer'::tag;
+--
+ERROR 23514 value for domain tag violates check constraint "short"
+
+=== #49 (line 51)
+SELECT typname, typtype FROM pg_type WHERE typnamespace = 'rd'::regnamespace AND typtype IN ('d', 'r') ORDER BY 1;
+--
+columns: typname (name 19) | typtype (char 18)
+row: names | r
+row: num | d
+row: nums | d
+row: span | r
+row: tag | d
+tag: SELECT 5
+
+=== #50 (line 52)
+CREATE AGGREGATE last_name(name) (sfunc = array_append, stype = name[], initcond = '{}');
+--
+tag: CREATE AGGREGATE
+
+=== #51 (line 53)
+CREATE AGGREGATE oids(oid) (sfunc = array_append, stype = oid[]);
+--
+tag: CREATE AGGREGATE
+
+=== #52 (line 54)
+CREATE FUNCTION later(name, name) RETURNS boolean LANGUAGE sql AS $$ SELECT $1::text > $2::text $$;
+--
+tag: CREATE FUNCTION
+
+=== #53 (line 55)
+CREATE OPERATOR @#@ (leftarg = name, rightarg = name, function = later);
+--
+tag: CREATE OPERATOR
+
+=== #54 (line 56)
+CREATE FUNCTION to_pair(oid) RETURNS pair LANGUAGE sql AS $$ SELECT ROW($1, 'c', NULL, NULL, NULL)::pair $$;
+--
+tag: CREATE FUNCTION
+
+=== #55 (line 57)
+SET client_min_messages = error;
+--
+tag: SET
+
+=== #56 (line 58)
+CREATE CAST (oid AS pair) WITH FUNCTION to_pair(oid);
+--
+tag: CREATE CAST
+
+=== #57 (line 59)
+RESET client_min_messages;
+--
+tag: RESET
+
+=== #58 (line 60)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #59 (line 61)
+SELECT last_name(x::name)::text, oids(y)::text FROM (VALUES ('a', 1::oid), ('b', 2)) v(x, y);
+--
+columns: last_name (text 25) | oids (text 25)
+row: {a,b} | {1,2}
+tag: SELECT 1
+
+=== #60 (line 62)
+SELECT 'b'::name @#@ 'a'::name;
+--
+columns: ?column? (bool 16)
+row: t
+tag: SELECT 1
+
+=== #61 (line 63)
+SELECT oid::regprocedure FROM pg_proc WHERE pronamespace = 'rd'::regnamespace AND prokind = 'a' ORDER BY 1;
+--
+columns: oid (? 2202)
+row: last_name(name)
+row: oids(oid)
+tag: SELECT 2
+
+=== #62 (line 64)
+SELECT oprname, oprleft::regtype, oprright::regtype FROM pg_operator WHERE oprnamespace = 'rd'::regnamespace;
+--
+columns: oprname (name 19) | oprleft (? 2206) | oprright (? 2206)
+row: @#@ | name | name
+tag: SELECT 1
+
+=== #63 (line 65)
+COMMENT ON AGGREGATE last_name(name) IS 'an aggregate';
+--
+tag: COMMENT
+
+=== #64 (line 66)
+DROP CAST (oid AS pair);
+--
+tag: DROP CAST
+
+=== #65 (line 67)
+DROP OPERATOR @#@ (name, name);
+--
+tag: DROP OPERATOR
+
+=== #66 (line 68)
+DROP AGGREGATE last_name(name);
+--
+tag: DROP AGGREGATE
+
+=== #67 (line 69)
+DROP AGGREGATE oids(oid);
+--
+tag: DROP AGGREGATE
+
+=== #68 (line 70)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #69 (line 72)
+CREATE TABLE shapes(id int, a box CHECK (a <-> box '((0,0),(1,1))' < 100), b point DEFAULT point '(1,1)' + point '(1,2)',
+  p polygon CHECK (p ~= p), c circle CHECK (c <-> point '(0,0)' < 50), l lseg CHECK (l ?# box '((-9,-9),(9,9))'),
+  q path, CHECK (a >^ box '((0,-9),(1,-8))' OR a <^ box '((0,8),(1,9))'),
+  CHECK (NOT b >> point '(50,0)' AND b ?- b AND b ?| b), CHECK (a # a ~= a AND l ?|| l AND NOT l ?-| l));
+--
+tag: CREATE TABLE
+
+=== #70 (line 76)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #71 (line 77)
+INSERT INTO shapes VALUES (1, '((0,0),(1,1))', DEFAULT, '((0,0),(1,1),(1,0))', '<(1,1),2>', '((0,0),(1,1))', '((0,0),(1,1))');
+--
+tag: INSERT 0 1
+
+=== #72 (line 78)
+INSERT INTO shapes(id, a) VALUES (2, '((900,900),(901,901))');
+--
+ERROR 23514 new row for relation "shapes" violates check constraint "shapes_a_check"
+
+=== #73 (line 79)
+INSERT INTO shapes(id, c) VALUES (3, '<(900,900),1>');
+--
+ERROR 23514 new row for relation "shapes" violates check constraint "shapes_c_check"
+
+=== #74 (line 80)
+SELECT id, b FROM shapes;
+--
+columns: id (int4 23) | b (? 600)
+row: 1 | "(2,3)"
+tag: SELECT 1
+
+=== #75 (line 81)
+CREATE TABLE bits(id int, i int CHECK (i & 1 = 0 AND i | 1 > 0 AND i # 3 >= 0 AND i << 1 >= 0 AND i >> 1 >= 0),
+  g int GENERATED ALWAYS AS (i * 3 % 4 + 2) STORED, r int4range CHECK (r -|- int4range(5, 9) OR r && int4range(1, 3)),
+  j jsonb CHECK (j ? 'a' AND j @> '{"a":1}' AND NOT j @? '$.b'), s tsvector CHECK (s @@ 'x'::tsquery OR s @@ ('y'::tsquery <-> 'z'::tsquery)),
+  t text CHECK (t ~ 'b' AND t !~* 'q'), n inet CHECK (n <<= '10.0.0.0/8' AND n && '10.1.0.0/16'));
+--
+tag: CREATE TABLE
+
+=== #76 (line 85)
+CREATE INDEX bits_e ON bits ((i # 3)) WHERE i & 4 = 0;
+--
+tag: CREATE INDEX
+
+=== #77 (line 86)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #78 (line 87)
+INSERT INTO bits VALUES (1, 2, DEFAULT, '[1,5)', '{"a":1}', 'x', 'ab', '10.1.2.3');
+--
+tag: INSERT 0 1
+
+=== #79 (line 88)
+INSERT INTO bits(id, i) VALUES (2, 3);
+--
+ERROR 23514 new row for relation "bits" violates check constraint "bits_i_check"
+
+=== #80 (line 89)
+INSERT INTO bits(id, t) VALUES (3, 'bq');
+--
+ERROR 23514 new row for relation "bits" violates check constraint "bits_t_check"
+
+=== #81 (line 90)
+INSERT INTO bits(id, s) VALUES (4, 'w');
+--
+ERROR 23514 new row for relation "bits" violates check constraint "bits_s_check"
+
+=== #82 (line 91)
+SELECT id, g FROM bits;
+--
+columns: id (int4 23) | g (int4 23)
+row: 1 | 4
+tag: SELECT 1
+
+=== #83 (line 93)
+CREATE SCHEMA rx;
+--
+tag: CREATE SCHEMA
+
+=== #84 (line 94)
+CREATE EXTENSION hstore SCHEMA rx;
+--
+tag: CREATE EXTENSION
+
+=== #85 (line 95)
+CREATE EXTENSION citext SCHEMA rx;
+--
+tag: CREATE EXTENSION
+
+=== #86 (line 96)
+CREATE EXTENSION pg_trgm SCHEMA rx;
+--
+tag: CREATE EXTENSION
+
+=== #87 (line 97)
+CREATE TABLE ext(id int, h rx.hstore CHECK (h OPERATOR(rx.?) 'a'), c rx.citext CHECK (c OPERATOR(rx.<>) 'no'),
+  t text CHECK (t OPERATOR(rx.%) 'word' OR t = ''), v text GENERATED ALWAYS AS (h OPERATOR(rx.->) 'a') STORED);
+--
+tag: CREATE TABLE
+
+=== #88 (line 99)
+CREATE INDEX ext_v ON ext ((h OPERATOR(rx.->) 'b')) WHERE h OPERATOR(rx.@>) 'a=>1';
+--
+tag: CREATE INDEX
+
+=== #89 (line 100)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #90 (line 101)
+INSERT INTO ext VALUES (1, 'a=>1,b=>2', 'yes', 'word');
+--
+tag: INSERT 0 1
+
+=== #91 (line 102)
+INSERT INTO ext(id, h) VALUES (2, 'b=>1');
+--
+ERROR 23514 new row for relation "ext" violates check constraint "ext_h_check"
+
+=== #92 (line 103)
+INSERT INTO ext(id, c) VALUES (3, 'NO');
+--
+ERROR 23514 new row for relation "ext" violates check constraint "ext_c_check"
+
+=== #93 (line 104)
+INSERT INTO ext(id, t) VALUES (4, 'other');
+--
+ERROR 23514 new row for relation "ext" violates check constraint "ext_t_check"
+
+=== #94 (line 105)
+SELECT id, h::text, c::text, t, v FROM ext;
+--
+columns: id (int4 23) | h (text 25) | c (text 25) | t (text 25) | v (text 25)
+row: 1 | "\"a\"=>\"1\", \"b\"=>\"2\"" | yes | word | 1
+tag: SELECT 1
+
+=== #95 (line 106)
+ALTER SCHEMA rx RENAME TO ry;
+--
+tag: ALTER SCHEMA
+
+=== #96 (line 107)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #97 (line 108)
+INSERT INTO ext(id, h) VALUES (5, 'b=>1');
+--
+ERROR 23514 new row for relation "ext" violates check constraint "ext_h_check"
+
+=== #98 (line 109)
+INSERT INTO ext(id, h) VALUES (6, 'a=>3');
+--
+tag: INSERT 0 1
+
+=== #99 (line 110)
+SELECT id, v FROM ext ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | 1
+row: 6 | 3
+tag: SELECT 2
+
+=== #100 (line 111)
+ALTER EXTENSION hstore SET SCHEMA rd;
+--
+tag: ALTER EXTENSION
+
+=== #101 (line 112)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #102 (line 113)
+INSERT INTO ext(id, h) VALUES (7, 'b=>1');
+--
+ERROR 23514 new row for relation "ext" violates check constraint "ext_h_check"
+
+=== #103 (line 114)
+INSERT INTO ext(id, h) VALUES (8, 'a=>4');
+--
+tag: INSERT 0 1
+
+=== #104 (line 115)
+SELECT id, v FROM ext ORDER BY id;
+--
+columns: id (int4 23) | v (text 25)
+row: 1 | 1
+row: 6 | 3
+row: 8 | 4
+tag: SELECT 3
+
+=== #105 (line 116)
+CREATE EXTENSION tablefunc;
+--
+tag: CREATE EXTENSION
+
+=== #106 (line 117)
+CREATE TABLE crossed(id int, r tablefunc_crosstab_2, l tablefunc_crosstab_3[]);
+--
+tag: CREATE TABLE
+
+=== #107 (line 118)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #108 (line 119)
+INSERT INTO crossed VALUES (1, ROW('a', 'b', 'c'), ARRAY[ROW('a', 'b', 'c', 'd')::tablefunc_crosstab_3]);
+--
+tag: INSERT 0 1
+
+=== #109 (line 120)
+SELECT id, r::text, (r).category_1, l::text FROM crossed;
+--
+columns: id (int4 23) | r (text 25) | category_1 (text 25) | l (text 25)
+row: 1 | "(a,b,c)" | b | "{\"(a,b,c,d)\"}"
+tag: SELECT 1
+
+=== #110 (line 121)
+SELECT attname, atttypid::regtype FROM pg_attribute WHERE attrelid = 'crossed'::regclass AND attnum > 0 ORDER BY attnum;
+--
+columns: attname (name 19) | atttypid (? 2206)
+row: id | integer
+row: r | tablefunc_crosstab_2
+row: l | tablefunc_crosstab_3[]
+tag: SELECT 3
+
+=== #111 (line 122)
+SELECT t.typname, a.typname, a.typelem::regtype FROM pg_type t JOIN pg_type a ON a.oid = t.typarray WHERE t.typname LIKE 'tablefunc%' ORDER BY 1;
+--
+columns: typname (name 19) | typname (name 19) | typelem (? 2206)
+row: tablefunc_crosstab_2 | _tablefunc_crosstab_2 | tablefunc_crosstab_2
+row: tablefunc_crosstab_3 | _tablefunc_crosstab_3 | tablefunc_crosstab_3
+row: tablefunc_crosstab_4 | _tablefunc_crosstab_4 | tablefunc_crosstab_4
+tag: SELECT 3
+
+=== #112 (line 123)
+DROP TABLE crossed;
+--
+tag: DROP TABLE
+
+=== #113 (line 124)
+DROP EXTENSION tablefunc;
+--
+tag: DROP EXTENSION
+
+=== #114 (line 125)
+DROP TABLE ext, shapes, bits;
+--
+tag: DROP TABLE
+
+=== #115 (line 126)
+DROP EXTENSION hstore, citext, pg_trgm;
+--
+tag: DROP EXTENSION
+
+=== #116 (line 127)
+SELECT again();
+--
+columns: again (text 25)
+row: read
+tag: SELECT 1
+
+=== #117 (line 128)
+DROP SCHEMA rd, ry CASCADE;
+--
+notice: NOTICE 00000 drop cascades to 19 other objects
+tag: DROP SCHEMA
+
+=== #118 (line 129)
+DROP FUNCTION IF EXISTS again();
+--
+notice: NOTICE 00000 function again() does not exist, skipping
+tag: DROP FUNCTION

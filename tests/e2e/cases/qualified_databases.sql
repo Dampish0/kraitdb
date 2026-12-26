@@ -31,3 +31,11 @@ SELECT * FROM e2e_qdb.public.qd_t;
 SELECT rattledb.public.qd_t.a FROM qd_t;
 DROP TABLE qd_t;
 DROP DATABASE e2e_qdb;
+-- a procedure called by its full name from inside a routine
+create procedure qd_add(inout a int) language plpgsql as $$begin a := a + 1; end$$;
+create function qd_call() returns int language plpgsql as $$declare n int := 1; begin call rattledb.public.qd_add(n); return n; end$$;
+select qd_call();
+do $$declare n int := 1; begin call rattledb.public.qd_add(n); raise notice '%', n; end$$;
+do $$declare n int := 1; begin call other.public.qd_add(n); end$$;
+drop function qd_call();
+drop procedure qd_add(int);

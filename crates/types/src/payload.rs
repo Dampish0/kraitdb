@@ -52,7 +52,11 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
         Value::Macaddr8(v) => v.send(),
         Value::Bit(v) | Value::Varbit(v) => v.send(),
         Value::Hstore(v) => v.send(),
+        Value::Ltree(v) => v.send(),
+        Value::Lquery(v) => v.send(),
+        Value::Ltxtquery(v) => v.send(),
         Value::Money(v) => v.to_be_bytes().to_vec(),
+        Value::Xml(s) => xml::output(s).into_bytes(),
         Value::Geo(g) => g.send(),
         Value::Xid(v) => v.to_be_bytes().to_vec(),
         Value::Tid(block,line) => {
@@ -66,13 +70,37 @@ pub fn send(v: &Value) -> Result<Vec<u8>, SqlError> {
     })
 }
 
-fn utf8(bytes: &[u8]) -> Result<&str, SqlError> {
-    if bytes.contains(&0) { return Err(invalid()); }
-    std::str::from_utf8(bytes).map_err(|_| invalid())
+/// The error for an xml value with bytes that its encoding doesn't have.
+fn bad_xml(bytes: &[u8]) -> SqlError {
+    let valid = std::str::from_utf8(bytes).map_or_else(|e| e.valid_up_to(),|s| s.len());
+    let text = bytes.get(..valid).and_then(|b| std::str::from_utf8(b).ok()).unwrap_or("");
+    let line = text.rsplit('\n').next().unwrap_or("");
+    SqlError::new("2200N","invalid XML content".to_string()).with_detail(format!(
+        "line {}: Invalid bytes in character encoding\n{}\n{}^",text.split('\n').count(),line," ".repeat(line.chars().count())))
 }
+
+/// An xml value declares its own encoding, whatever the client's is: UTF8
+/// unless it says otherwise.
+fn xml_text(bytes: &[u8]) -> Vec<u8> {
+    let end = bytes.windows(2).position(|w| w == b"?>").map_or(0,|at| at.saturating_add(2));
+    let head = bytes.get(..end).and_then(|b| std::str::from_utf8(b).ok()).unwrap_or("");
+    let latin1 = match xml::declaration(head) {
+        Ok(Some(d)) => d.encoding.and_then(builtins::encoding::Encoding::parse) == Some(builtins::encoding::Encoding::Latin1),
+        _ => false,
+    };
+    if latin1 { builtins::encoding::latin1_to_utf8(bytes) } else { bytes.to_vec() }
+}
+
+/// An xml value for a client whose encoding isn't UTF8.
+pub fn labelled_xml(text: &str, encoding: &str) -> String { xml::labelled(text,encoding) }
 
 pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
     match ty {
+        Type::Xml => {
+            let text = xml_text(bytes);
+            if std::str::from_utf8(&text).is_err() { return Err(bad_xml(&text)); }
+            parse_text(ty,utf8(&text)?)
+        }
         Type::Numeric => Numeric::recv(bytes).map(Value::Number),
         Type::Timetz => {
             let t = Temporal::recv(TimeKind::Time,bytes.get(..8).ok_or_else(invalid)?)?;
@@ -110,6 +138,9 @@ pub fn receive(ty: Type, bytes: &[u8]) -> Result<Value, SqlError> {
         Type::Bit => crate::Bits::recv(bytes).map(Value::Bit),
         Type::Varbit => crate::Bits::recv(bytes).map(Value::Varbit),
         Type::Hstore => crate::Hstore::recv(bytes).map(Value::Hstore),
+        Type::Ltree => crate::Ltree::recv(bytes).map(Value::Ltree),
+        Type::Lquery => crate::Lquery::recv(bytes).map(|q| Value::Lquery(Box::new(q))),
+        Type::Ltxtquery => crate::Ltxtquery::recv(bytes).map(|q| Value::Ltxtquery(Box::new(q))),
         Type::Array(oid) => {
             let t = Type::scalar(oid).ok_or_else(invalid)?;
             let a = Array::recv_with(bytes,oid,|b| receive(t,b))?;

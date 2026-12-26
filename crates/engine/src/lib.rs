@@ -11,6 +11,7 @@ mod event_triggers;
 mod json_deparse;
 mod json_eval;
 mod json_sql;
+mod xml_sql;
 mod json_table;
 mod dml;
 mod sample;
@@ -150,6 +151,7 @@ mod ranges_user;
 mod held;
 mod in_list;
 mod hstore_ext;
+mod ltree_ext;
 mod extras;
 mod arrays;
 mod settings;
@@ -180,7 +182,7 @@ use catalog::{display, ColumnDef, Row, Table};
 use eval::{eval, AggState};
 
 /// The `server_version` reported to clients: the PostgreSQL version rattleDB speaks, then rattleDB's own.
-pub const SERVER_VERSION: &str = "17.11 (rattleDB 0.2.0-alpha)";
+pub const SERVER_VERSION: &str = "17.11 (rattleDB 0.3.0-alpha)";
 
 /// PostgreSQL's limit on the columns of a table.
 const MAX_COLUMNS: usize = 1600;
@@ -439,20 +441,25 @@ fn default_binder(db: literals::Session<'_>) -> Binder<'_> {
 
 /// Enforce assignment modifiers in table rows, NEW fields and PL locals.
 fn apply_modifier(value: &mut Value, modifier: Option<usize>) -> Result<(), SqlError> {
+    fit_modifier(value, modifier, false)
+}
+
+/// As `apply_modifier`; an `explicit` cast cuts a string that is too long.
+fn fit_modifier(value: &mut Value, modifier: Option<usize>, explicit: bool) -> Result<(), SqlError> {
     let Some(n) = modifier else { return Ok(()); };
     match value {
-        Value::Array(t,a) => *value = arrays::typmod(*t,a,n,false)?,
+        Value::Array(t,a) => *value = arrays::typmod(*t,a,n,explicit)?,
         Value::Number(x) => {
             let (p,s) = bind::precision(n);
             *x = x.coerce(p,s)?;
         }
-        Value::Bpchar(s) => *value = types::bpchar(s, n, false)?,
-        Value::Bit(s) => *s = types::fit_bits(s, n, false, false)?,
-        Value::Varbit(s) => *s = types::fit_bits(s, n, true, false)?,
+        Value::Bpchar(s) => *value = types::bpchar(s, n, explicit)?,
+        Value::Bit(s) => *s = types::fit_bits(s, n, false, explicit)?,
+        Value::Varbit(s) => *s = types::fit_bits(s, n, true, explicit)?,
         Value::Timetz(t,_) => *t = types::temporal_modify(t, i32::try_from(n).unwrap_or(-1))?,
         Value::Temporal(t) => *t = types::temporal_modify(t, i32::try_from(n).unwrap_or(-1))?,
         Value::Text(s) if s.chars().count() > n => {
-            if !s.chars().skip(n).all(|c| c == ' ') {
+            if !explicit && !s.chars().skip(n).all(|c| c == ' ') {
                 return Err(SqlError::new(codes::STRING_DATA_RIGHT_TRUNCATION,
                     format!("value too long for type character varying({})", n)));
             }

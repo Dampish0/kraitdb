@@ -301,6 +301,10 @@ def cases():
     yield from cursors()
     yield from latin1()
     yield from orm()
+    yield from parameter_errors()
+    yield from xml()
+    yield from binary_copy()
+    yield from copy_options()
 
 
 def latin1():
@@ -435,9 +439,181 @@ def orm():
     yield 'cached plan prepare', parse('select * from proto_orm.plan', 'star'), sync
     yield 'cached plan changed', simple('alter table proto_orm.plan add b int; begin')
     yield 'cached plan error', bind(stmt='star'), execute(), sync
-    yield 'cached plan rollback', simple('rollback'), (b'C', b'Sstar\0'), sync
-    yield 'cached plan closed', (b'S', b'')
+    yield 'cached plan rollback', simple('rollback')
+    yield 'cached plan closed', (b'C', b'Sstar\0'), sync
     yield 'error fields cleanup', simple('drop schema proto_orm cascade')
+
+
+def parameter_errors():
+    """Errors in a parameter's value name the portal and the parameter."""
+    for portal_name in ('', 'p1'):
+        for label, oid, fmt, value in [('text integer', 23, 0, b'x'), ('empty integer', 23, 0, b''), ('bad utf8', 25, 0, b'a\xff'), ('binary utf8', 25, 1, b'a\xff'),
+                                       ('short integer', 23, 1, b'\0\1'), ('long integer', 23, 1, b'\0\0\0\0\1'), ('format', 23, 2, b'1'), ('jsonb version', 3802, 1, b'\2{}'),
+                                       ('uuid', 2950, 1, b'1'), ('array', 1007, 0, b'{1'), ('boolean', 16, 1, b'')]:
+            yield 'parameter %s %s' % (portal_name or 'unnamed', label), parse('select $1::text, $2', types=[25, oid]), \
+                bind([b'1', value], portal=portal_name, formats=[0, fmt]), execute(portal_name), sync
+
+
+def xml():
+    """xml in both formats, with and without a declaration."""
+    texts = [b'<a>x</a>', b'x<b/>', '<a>\u00e5</a>'.encode(), b'<?xml version="1.0"?><a/>', b'<?xml version="1.0" encoding="UTF-8"?><a/>',
+             b'<?xml version="1.1" standalone="yes"?><a/>', b'']
+    yield 'xml setup', simple('create table proto_xml(n int, d xml)')
+    for fmt in (0, 1):
+        for i, text in enumerate(texts):
+            yield 'xml parameter %d %d' % (fmt, i), parse('select $1::xml, $1::xml::text', types=[142]), describe, \
+                bind([text], formats=[fmt], results=[fmt]), portal, execute(), sync
+    yield 'xml latin1 parameter', parse('select $1::xml::text', types=[142]), \
+        bind([b'<?xml version="1.0" encoding="ISO-8859-1"?><a>\xe5</a>'], formats=[1]), execute(), sync
+    rows = b''.join(pack('!hii', 2, 4, n) + pack('!i', len(t)) + t for n, t in enumerate(texts))
+    yield 'xml copy in', simple('copy proto_xml from stdin binary'), \
+        (b'd', b'PGCOPY\n\xff\r\n\0' + pack('!ii', 0, 0) + rows + pack('!h', -1)), (b'c', b'')
+    yield 'xml copy out', simple('copy (select * from proto_xml order by n) to stdout binary')
+    yield 'xml copy text', simple('copy (select * from proto_xml order by n) to stdout')
+    yield 'xml array', parse('select array_agg(d order by n) from proto_xml'), bind(results=[1]), execute(), sync
+    yield 'xml latin1', simple("set client_encoding = 'latin1'")
+    for i, text in enumerate([b'<a>\xe5</a>', b'<a>\xc3\xa5</a>', b'<?xml version="1.0" encoding="LATIN1"?><a>\xe5</a>', b'<?xml version="1.0" standalone="no"?><a/>']):
+        for fmt in (0, 1):
+            yield 'xml latin1 session %d %d' % (fmt, i), parse('select $1::xml, length($1::xml::text), array[$1::xml]', types=[142]), \
+                bind([text], formats=[fmt], results=[fmt]), execute(), sync
+    yield 'xml latin1 end', simple('reset client_encoding')
+    yield 'xml cleanup', simple('drop table proto_xml')
+
+
+def binary_copy():
+    """COPY in the binary format, as pgx and Npgsql load rows."""
+    head = b'PGCOPY\n\xff\r\n\0' + pack('!ii', 0, 0)
+    end = pack('!h', -1)
+
+    def row(*fields):
+        return pack('!h', len(fields)) + b''.join(pack('!i', -1) if f is None else pack('!i', len(f)) + f for f in fields)
+
+    def number(n):
+        return pack('!i', n)
+
+    def load(*frames, into='proto_bin(a, b)'):
+        return (simple('copy %s from stdin (format binary)' % into),) + tuple((b'd', f) for f in frames) + (done,)
+
+    yield 'binary setup', simple("create type proto_mood as enum ('sad', 'glad'); create domain proto_even as int check (value % 2 = 0); "
+                                 'create type proto_pair as (x int, y text); create table proto_bin(a int primary key, b varchar(5) not null)')
+    one, two = row(number(1), b'one'), row(number(2), b'two')
+    yield ('binary in',) + load(head + one + two + end)
+    yield ('binary in bytes',) + load(*[bytes([c]) for c in head + row(number(3), b'') + end])
+    yield ('binary in extension',) + load(b'PGCOPY\n\xff\r\n\0' + pack('!ii', 7, 5) + b'ab', b'cde' + row(number(4), b'\xc3\xa5')[:9], row(number(4), b'\xc3\xa5')[9:])
+    yield 'binary out', simple('copy proto_bin to stdout binary')
+    yield 'binary out columns', simple('copy binary proto_bin (b) to stdout')
+    yield 'binary out query', simple('copy (select null::int, * from proto_bin where a = 1) to stdout with (format binary)')
+    yield 'binary out empty', simple("copy (select 1 where false) to stdout with (format 'binary')")
+    yield 'binary extended', parse('copy proto_bin from stdin with binary'), bind(), execute(), (b'd', head + row(number(5), b'x') + end), done, sync
+    for name, frames in [
+            ('nothing', []), ('text', [b'1\tone\n']), ('short text', [b'1\n']), ('no flags', [head[:13]]), ('no length', [head[:17]]),
+            ('flags', [head[:11] + pack('!ii', 1 << 20, 0)]), ('oids', [head[:11] + pack('!ii', 1 << 16, 0)]),
+            ('extension', [head[:15] + pack('!i', 9) + b'abc']), ('negative extension', [head[:15] + pack('!i', -2)]),
+            ('few fields', [head + row(number(6)) + end]), ('many fields', [head + one.replace(b'one', b'six') + row(number(6), b'', b'')]),
+            ('cut field', [head + row(number(6), b'six')[:-1]]), ('cut length', [head + row(number(6), b'six')[:12]]), ('cut row', [head + b'\0\2']),
+            ('one byte', [head + b'\0']), ('field size', [head + pack('!hii', 2, -2, 0)]), ('after the end', [head + end + b'x']),
+            ('frame after the end', [head + end, b'x']), ('long integer', [head + row(b'12345', b'x')]), ('no text', [head + row(number(6), b'\xff')]),
+            ('duplicate', [head + row(number(7), b'x') + one]), ('null', [head + row(number(7), None)]), ('too long', [head + row(number(7), b'123456')])]:
+        yield ('binary ' + name,) + load(*frames)
+    yield 'binary fail', simple('copy proto_bin from stdin binary'), (b'd', head + one), (b'f', z('stop'))
+    yield 'binary left', simple('select * from proto_bin order by a')
+    for options in ("format binary, delimiter ','", "format binary, null 'x'", 'format binary, header', 'format binary, quote \'"\'',
+                    'format binary, escape \'"\'', 'format binary, force_quote *', "format 'BINARY'", 'format xyz', 'format binary, format csv'):
+        yield 'binary option ' + options, simple('copy proto_bin to stdout (%s)' % options)
+    yield 'binary option csv', simple('copy proto_bin to stdout binary csv')
+    yield 'binary option twice', simple('copy binary proto_bin to stdout binary')
+    yield 'binary option query', simple('copy binary (select 1) to stdout')
+    yield 'binary types', simple('create table proto_kinds(n int, m proto_mood, e proto_even, p proto_pair, o oid, c regclass, s name, os oid[], ns name[], '
+                                 'r int4range, j jsonb, t timestamptz, q numeric(6,2), f char(3), l bool, i interval)')
+    pair = pack('!iiiiii', 2, 23, 4, 9, 25, 2) + b'hi'
+    kinds = [number(1), b'glad', number(4), pair, pack('!I', 4000000000), number(1259), b'a name', pack('!iiiiiiI', 1, 0, 26, 1, 1, 4, 3000000000),
+             pack('!iiiiii', 1, 0, 19, 1, 1, 2) + b'ab', b'\x02' + number(4) + number(1) + number(4) + number(5), b'\x01{"a": [1]}',
+             pack('!q', 86400000001), pack('!hhhhhh', 2, 0, 0, 2, 12, 5000), b'ab', b'\1', pack('!qii', 1500000, 2, 3)]
+    yield ('binary types in',) + load(head + row(*kinds) + row(*[None] * len(kinds)) + end, into='proto_kinds')
+    yield 'binary types text', simple('select n, m::text, e, p::text, o, c, s, os, ns, r, j, t, q, f, l, i from proto_kinds order by n')
+    yield 'binary types out', simple('copy proto_kinds to stdout binary')
+    yield ('binary enum label',) + load(head + row(number(2), b'mad'), into='proto_kinds(n, m)')
+    yield ('binary domain check',) + load(head + row(number(2), number(3)), into='proto_kinds(n, e)')
+    yield ('binary numeric',) + load(head + row(number(2), pack('!hhhhh', 1, 1, 0, 0, 5)), into='proto_kinds(n, q)')
+    yield 'binary latin1', simple("set client_encoding = 'latin1'")
+    yield ('binary latin1 in',) + load(head + row(number(8), b'\xe5\xe4') + end)
+    yield 'binary latin1 out', simple('copy (select a, b, array[b] from proto_bin where a in (4, 8) order by a) to stdout binary')
+    yield 'binary latin1 untranslatable', simple('copy (select chr(8364)) to stdout binary')
+    yield 'binary cleanup', simple('reset client_encoding; drop table proto_bin, proto_kinds; drop type proto_pair, proto_mood; drop domain proto_even')
+
+
+def copy_options():
+    """The options of COPY in the text formats, and its WHERE clause."""
+    def load(tail, data=b'', into='proto_opt'):
+        return 'options %s %s' % (into, tail), simple('copy %s from stdin %s' % (into, tail)), (b'd', data), done
+
+    yield 'options setup', simple("create domain proto_pos as int check (value > 0); create table proto_opt(a int, b text default 'dflt', c int default 7, d proto_pos); "
+                                  'create table proto_gen(a int, b int generated always as (a * 2) stored, c int); create table proto_zero(a int, b serial, c text default null)')
+    for options, data in [
+            ('format csv, force_null (b)', b'1,"",3,\n2,,3,4\n'), ("format csv, force_not_null (b), null 'N'", b'3,N,N,5\n4,"N",N,5\n'),
+            ("format csv, force_null *, null 'N'", b'5,"N",N,"N"\n'), ('format csv, force_not_null *', b'6,,3,4\n'),
+            ('format csv, force_not_null *', b'6,,3,\n'), ('format csv, force_not_null (b), force_null (b)', b'7,"",3,4\n8,,3,4\n'),
+            ('format csv, force_null (zz)', b''), ('format csv, force_not_null (zz)', b''), ('force_null (b)', b''), ('force_not_null (b)', b''),
+            ('format csv, force_null (b), force_null (b)', b''), ('format csv, force_null (b, b)', b'9,"",3,4\n'), ('format csv, force_null b', b''),
+            ("default '\\D'", b'10\t\\D\t\\D\t3\n11\t\\\\D\t3\t3\n'), ("format csv, default 'DD'", b'12,DD,DD,4\n13,"DD",1,4\n'),
+            ("default '\\D'", b'\\D\tx\t1\t1\n'), ("default '\\N'", b''), ("format csv, default ''", b''), ("default E'a\\nb'", b''), ("default E'a\\tb'", b''),
+            ("format csv, default 'a\"b'", b''), ("format csv, default 'a,b'", b''), ("format binary, default 'x'", b''),
+            ('header match', b'a\tb\tc\td\n14\tx\t1\t1\n'), ('header match', b'a\tbb\tc\td\n14\tx\t1\t1\n'), ('header match', b'a\tb\tc\n14\tx\t1\n'),
+            ('header match', b'a\t\\N\tc\td\n'), ('header match', b'a\tb\tc\td\te\n'), ('header match', b''), ('header foo', b''), ('header 2', b''), ('header 1', b'x\n'),
+            ("header 'MATCH'", b'a\tb\tc\td\n'), ('header 0', b'15\tx\t1\t1\n'), ('header', b'x\n16\tx\t1\t1\n'), ("encoding 'nope'", b''), ('encoding 3', b''),
+            ("encoding 'latin1'", b'17\t\xe5\t1\t1\n'), ("encoding 'utf8', encoding 'utf8'", b''), ('encoding latin1, header match', b'a\tb\tc\td\n'),
+            ('on_error ignore', b'19\tx\t1\t1\nbad\tx\t1\t1\n20\tx\tbad\t1\n21\tx\t1\t-4\n22\tx\t1\n'),
+            ('on_error ignore', b'19\tx\t1\t1\nbad\tx\t1\t1\n20\tx\tbad\t1\n21\tx\t1\t-4\n23\tx\t1\t1\n'),
+            ('on_error ignore, log_verbosity verbose', b'24\tx\t1\t1\nbad\tx\t1\t1\n20\tx\tbad\t1\n21\tx\t1\t-4\n99999999999\tx\t1\t1\n25\tx\t1\t1\n'),
+            ('on_error ignore, log_verbosity verbose, format csv', b'"b""a\nd",x,1,1\n26,x,,\n'), ('on_error ignore, log_verbosity default', b'bad\tx\t1\t1\n'),
+            ('on_error ignore, log_verbosity verbose', b'x' * 150 + b'\tx\t1\t1\n'),
+            ('on_error stop, log_verbosity verbose', b'bad\tx\t1\t1\n'), ('on_error foo', b''), ('on_error', b''), ("on_error 'IGNORE'", b'bad\tx\t1\t1\n'),
+            ('log_verbosity foo', b''), ('log_verbosity', b''), ('log_verbosity VERBOSE', b''), ('format binary, on_error ignore', b''), ("format binary, on_error stop, delimiter 'x'", b''),
+            ('reject_limit 3, on_error ignore', b''), ('on_error stop, on_error stop', b''), ('log_verbosity default, log_verbosity default', b''),
+            ('freeze foo', b''), ('freeze 2', b''), ('nope 1', b''), ('nope', b''), ('', b''), ('format csv, header, header', b''), ("delimiter 'ab'", b''), ("delimiter ''", b''),
+            ("delimiter 'a'", b''), ("delimiter E'\\n'", b''), ("null E'a\\nb'", b''), ("null E'a\\tb'", b''), ("format csv, quote 'ab'", b''), ("format csv, quote ','", b''),
+            ("format csv, escape 'ab'", b''), ("format csv, null '\"'", b''), ('format', b''), ('format 3', b''), ('delimiter', b''), ('null', b''), ('format csv, force_quote (a)', b''),
+            ("quote '\"'", b''), ("escape '\"'", b''), ("delimiter 5", b'27\n'), ("delimiter '|', null 5", b'27|5|1|1\n'), ('format csv, delimiter \'"\'', b'')]:
+        yield load('(%s)' % options, data)
+    for options, data in [("csv force null b force not null c", b'29,"",3,4\n'), ("csv force not null b, c", b'30,,3,4\n'), ('header', b'x\n'), ("encoding 'latin1'", b'31\t\xe5\t1\t1\n'),
+                          ("delimiter as '|' null as 'x'", b'32|x|1|1\n'), ("delimiters '|'", b''), ('csv header quote as \'"\' escape as \'"\'', b'x\n'), ('header match', b''),
+                          ("default 'x'", b''), ('on_error ignore', b''), ('csv csv', b'')]:
+        yield load(options, data)
+    for clause, data in [
+            ('where a > 40', b'40\tx\t1\t1\n41\tx\t1\t1\n'), ('(format csv) where b is null', b'42,x,1,1\n43,,1,1\n'), ('csv where a = 44', b'44,x,1,1\n45,,1,1\n'),
+            ('where zz > 1', b''), ('where a', b''), ('where a in (select 1)', b''), ('where sum(a) > 1', b''), ('where row_number() over () = 1', b''),
+            ('where generate_series(1,2) = 1', b''), ('where 1/(a-45) > 0', b'45\tx\t1\t1\n'), ("where proto_opt.a = 46 and public.proto_opt.b = 'x'", b'46\tx\t1\t1\n'),
+            ('where proto_opt is not null and $1', b''), ('where a > 1 null', b''), ('where false', b'47\tx\t1\t-1\n'), ('where proto_opt.zz = 1', b''),
+            ('where current_user = session_user and random() < 2', b'48\tx\t1\t1\n')]:
+        yield load(clause, data)
+    yield load("where b = 'dflt' and c = 7", b'49\n', 'proto_opt(a)')
+    yield load('(format csv, header match)', b'"c",a\n50,51\n', 'proto_opt(c, a)')
+    yield load('(format csv, force_null (b))', b'', 'proto_opt(a)')
+    yield load('(format csv, force_not_null (b))', b'', 'proto_opt(a)')
+    yield load('(on_error ignore)', b'x\n52\n', 'proto_opt(d)')
+    yield load('where b > 3', b'', 'proto_gen')
+    yield load('where a > 1 and c > 1', b'1\t2\n2\t2\n', 'proto_gen')
+    yield load('(force_null (b), format csv)', b'', 'proto_gen')
+    yield load('(header match)', b'a\tc\n5\t5\n', 'proto_gen')
+    yield load("(default 'D')", b'1\tD\tx\n2\t9\tx\n3\tD\t\\N\n', 'proto_zero')
+    yield load("(default 'D', on_error ignore)", b'x\tD\tx\n4\tD\tx\n', 'proto_zero')
+    yield load("(default 'D')", b'5\tD\tD\n', 'proto_zero')
+    yield load('(on_error ignore)', b'x\n6\n', 'proto_zero(a)')
+    yield load('(format csv, on_error ignore, log_verbosity verbose)', b'7,1,"a\nb"\n8,1,"a\nb"\nx,1,c\nx,1,"a\nb"\n', 'proto_zero')
+    yield load('(format csv, on_error ignore, log_verbosity verbose)', b'9,1,"a\r\nb"\r\nx,1,"a\r\nb"\r\nx,1,c\r\n', 'proto_zero')
+    yield load('', b'1' * 99 + b'\xc3\xa5\xc3\xa4\t1\tx\n', 'proto_zero')
+    yield load('', b'10\t1\t' + b'z' * 120 + b'\tx\n', 'proto_zero')
+    yield load('where a > 1', b'PGCOPY', 'proto_opt')
+    yield 'options binary where', simple('copy proto_opt(a) from stdin binary where a > 60'), (b'd', b'PGCOPY\n\xff\r\n\0' + pack('!iihiihiih', 0, 0, 1, 4, 60, 1, 4, 61, -1)), done
+    for tail in ("(default 'x')", '(header match)', '(on_error stop)', '(on_error ignore)', '(format csv, force_null (b))', '(format csv, force_not_null (b))', '(force_null (b))',
+                 "(encoding 'sql_ascii')", "(encoding 'latin1')", '(log_verbosity verbose)', 'where a > 1', '(format csv) where a > 1', '(format csv, force_quote b)', '(format csv, force_quote (zz))',
+                 '(format csv, force_quote (b, b))', '(freeze)', '(freeze false)', '(header 0)'):
+        yield 'options out ' + tail, simple('copy (select * from proto_opt where a = 17) to stdout ' + tail)
+        yield 'options table out ' + tail, simple('copy proto_gen to stdout ' + tail)
+    yield 'options out force_quote (d)', simple('copy proto_opt(a) to stdout (format csv, force_quote (d))')
+    yield 'options out euro', simple("copy (select chr(8364)) to stdout (encoding 'latin1')")
+    yield 'options left', simple('select * from proto_opt order by a, b; select * from proto_gen; select * from proto_zero')
+    yield 'options cleanup', simple('drop table proto_opt, proto_gen, proto_zero; drop domain proto_pos')
 
 
 def transcript(conn, messages):

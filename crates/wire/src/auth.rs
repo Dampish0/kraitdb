@@ -50,7 +50,7 @@ pub fn initial(body: &[u8], allow_plus: bool) -> Result<(bool,Option<String>), W
 /// SASLResponse has no NUL terminator and no inner length.
 pub fn sasl_response(body: &[u8]) -> Result<String, WireError> {
     if !body.is_empty() && !body.contains(&0) {
-        if let Some(text) = utf8(body) {
+        if let Ok(text) = utf8(body) {
             return Ok(text);
         }
     }

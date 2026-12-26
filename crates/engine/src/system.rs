@@ -9,6 +9,7 @@ mod resolve;
 pub(crate) use resolve::has_operator;
 mod routines;
 mod search;
+pub(crate) mod type_io;
 
 /// The comments on the built-in text search objects, as object, class, sub-object and text.
 pub(super) fn text_search_comments() -> Vec<(u32, u32, u32, String)> {
@@ -58,7 +59,7 @@ pub(super) fn definitions() -> BTreeMap<String,Table> {
         for col in fields.next().unwrap_or("").split_whitespace() {
             if let Some((name,wire)) = col.split_once(':') {
                 let ty = match int(wire) {
-                    24 if !matches!(name,"typinput"|"typoutput"|"amhandler"|"amproc") => Type::Int8,
+                    24 if !matches!(name,"amhandler"|"amproc") => Type::Int8,
                     22 => Type::Array(21),
                     30 | 1028 | 2211 => Type::Array(20),
                     1002 | 1003 | 1009 | 1034 => Type::Array(25),
@@ -125,12 +126,12 @@ fn type_rows(rows: &mut Rows) {
     }
     for line in metadata::TYPES.lines() {
         let f: Vec<_> = line.split('|').collect();
-        if let [oid,name,_,kind,cat,elem,array,len,byval,align,storage,coll,delim,input,output] = f.as_slice() {
+        if let [oid,name,_,kind,cat,elem,array,len,byval,align,storage,coll,delim,..] = f.as_slice() {
             rows.push(&[("oid",id(int(oid))),("typname",text(name)),("typnamespace",id(11)),("typowner",id(10)),
                 ("typlen",I(len.parse().unwrap_or(-1))),("typbyval",B(*byval=="t")),("typtype",text(kind)),
                 ("typcategory",text(cat)),("typisdefined",B(true)),("typdelim",text(delim)),("typrelid",id(0)),
                 ("typelem",id(int(elem))),("typarray",id(int(array))),("typalign",text(align)),
-                ("typstorage",text(storage)),("typcollation",id(int(coll))),("typinput",text(input)),("typoutput",text(output)),
+                ("typstorage",text(storage)),("typcollation",id(int(coll))),
                 ("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]);
         }
     }
@@ -182,7 +183,7 @@ fn procs(rows: &mut Rows) {
             rows.push(&[("proargnames",names),("proargmodes",modes),("proallargtypes",all),("oid",id(int(oid))),("proname",text(name)),("pronamespace",id(11)),("proowner",id(10)),
                 ("proargtypes",vector(Type::Int8,args)),("pronargs",num(args.split_whitespace().count())),("prorettype",id(int(ret))),
                 ("prokind",text(kind)),("provolatile",text(vol)),("proisstrict",B(*strict=="t")),("proretset",B(*set=="t")),
-                ("prosrc",text(src)),("prolang",id(if src.starts_with("select ") { 14 } else { 12 })),("provariadic",id(0)),("pronargdefaults",num(count))]);
+                ("prosrc",text(src)),("prolang",id(if src.is_empty() || src.starts_with("select ") { 14 } else { 12 })),("provariadic",id(0)),("pronargdefaults",num(count))]);
         }
     }
 }
@@ -517,6 +518,7 @@ impl Engine {
             }
         }
         if name == "pg_constraint" { self.trigger_rows(&mut rows)?; }
+        if name == "pg_type" { return Ok(self.type_functions(table,rows.rows)); }
         Ok(rows.rows)
     }
 }
@@ -607,10 +609,10 @@ impl Engine {
             rows.push(&[("oid",id(oid)),("typname",text(&t.name)),("typnamespace",id(t.schema)),("typowner",id(self.owner_id(oid))),
                 ("typacl",self.acl_value(oid,"type","").unwrap_or(N)),("typlen",I(len)),("typbyval",B(len==4)),("typtype",text(kind)),("typcategory",text(category)),("typisdefined",B(true)),
                 ("typdelim",text(",")),("typrelid",id(if kind=="c" { oid } else { 0 })),("typelem",id(0)),
-                ("typarray",id(oid.saturating_add(1))),("typalign",text("i")),("typstorage",text(if len>0 {"p"} else {"x"})),
+                ("typarray",id(types::array_oid(oid))),("typalign",text("i")),("typstorage",text(if len>0 {"p"} else {"x"})),
                 ("typcollation",id(self.type_collation(&t.kind))),("typbasetype",id(base)),("typnotnull",B(required)),("typdefault",default),
                 ("typtypmod",I(-1)),("typndims",I(0))]);
-            rows.push(&[("oid",id(oid.saturating_add(1))),("typname",text(&format!("_{}",t.name))),("typnamespace",id(t.schema)),
+            rows.push(&[("oid",id(types::array_oid(oid))),("typname",text(&format!("_{}",t.name))),("typnamespace",id(t.schema)),
                 ("typowner",id(self.owner_id(oid))),("typlen",I(-1)),("typtype",text("b")),("typcategory",text("A")),("typisdefined",B(true)),
                 ("typdelim",text(",")),("typrelid",id(0)),("typelem",id(oid)),("typarray",id(0)),("typalign",text("i")),
                 ("typstorage",text("x")),("typcollation",id(0)),("typbasetype",id(0)),("typtypmod",I(-1)),("typndims",I(0))]);

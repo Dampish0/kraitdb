@@ -1899,8 +1899,24 @@ const NAMED: &str = "1268|parse_ident|25 16|1009|f|i|t|f|parse_ident
 3960|json_populate_record|2283 114 16|2283|f|s|f|f|json_populate_record
 3961|json_populate_recordset|2283 114 16|2283|f|s|f|t|json_populate_recordset";
 
+/// The xml functions that the server has.
+const XML: &str = "2614|xmlexists|25 142|16|f|i|t|f|xmlexists
+2895|xmlcomment|25|142|f|i|t|f|xmlcomment
+2897|xmlvalidate|142 25|16|f|i|t|f|xmlvalidate
+2900|xmlconcat2|142 142|142|f|i|f|f|xmlconcat2
+2901|xmlagg|142|142|a|i|f|f|aggregate_dummy
+2931|xpath|25 142 1009|143|f|i|t|f|xpath
+2932|xpath|25 142|143|f|i|t|f|
+3049|xpath_exists|25 142 1009|16|f|i|t|f|xpath_exists
+3050|xpath_exists|25 142|16|f|i|t|f|
+3051|xml_is_well_formed|25|16|f|s|t|f|xml_is_well_formed
+3052|xml_is_well_formed_document|25|16|f|i|t|f|xml_is_well_formed_document
+3053|xml_is_well_formed_content|25|16|f|i|t|f|xml_is_well_formed_content
+3813|xmltext|25|142|f|i|t|f|xmltext";
+
 /// The functions of those casts and operators that `metadata::PROCS` has not, in
 /// its layout; the source, last, may hold `|`.
 pub fn procs() -> impl Iterator<Item = &'static str> {
     PROCS_1.lines().chain(PROCS_2.lines()).chain(PROCS_3.lines()).chain(NAMED.lines())
+        .chain(XML.lines()).chain(crate::type_functions::procs())
 }

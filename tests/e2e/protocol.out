@@ -1529,4 +1529,1263 @@ Z 49
 3
 Z 49
 -- error fields cleanup
+N {'S': 'NOTICE', 'C': '00000', 'M': 'drop cascades to 4 other objects', 'D': 'drop cascades to type proto_orm.pos\ndrop cascades to table proto_orm.p\ndrop cascades to table proto_orm.ch\ndrop cascades to table proto_orm.plan'}
+C 44524f5020534348454d4100
+Z 49
+-- parameter unnamed text integer
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: "x"', 'W': "unnamed portal parameter $2 = '...'"}
+Z 49
+-- parameter unnamed empty integer
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: ""', 'W': "unnamed portal parameter $2 = ''"}
+Z 49
+-- parameter unnamed bad utf8
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed binary utf8
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed short integer
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'insufficient data left in message', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed long integer
+1
+E {'S': 'ERROR', 'C': '22P03', 'M': 'incorrect binary data format in bind parameter 2', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed format
+1
+E {'S': 'ERROR', 'C': '22023', 'M': 'unsupported format code: 2', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed jsonb version
+1
+E {'S': 'ERROR', 'C': 'XX000', 'M': 'unsupported jsonb version number 2', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed uuid
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'insufficient data left in message', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter unnamed array
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'malformed array literal: "{1"', 'D': 'Unexpected end of input.', 'W': "unnamed portal parameter $2 = '...'"}
+Z 49
+-- parameter unnamed boolean
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'no data left in message', 'W': 'unnamed portal parameter $2'}
+Z 49
+-- parameter p1 text integer
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: "x"', 'W': 'portal "p1" parameter $2 = \'...\''}
+Z 49
+-- parameter p1 empty integer
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: ""', 'W': 'portal "p1" parameter $2 = \'\''}
+Z 49
+-- parameter p1 bad utf8
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 binary utf8
+1
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 short integer
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'insufficient data left in message', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 long integer
+1
+E {'S': 'ERROR', 'C': '22P03', 'M': 'incorrect binary data format in bind parameter 2', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 format
+1
+E {'S': 'ERROR', 'C': '22023', 'M': 'unsupported format code: 2', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 jsonb version
+1
+E {'S': 'ERROR', 'C': 'XX000', 'M': 'unsupported jsonb version number 2', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 uuid
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'insufficient data left in message', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- parameter p1 array
+1
+E {'S': 'ERROR', 'C': '22P02', 'M': 'malformed array literal: "{1"', 'D': 'Unexpected end of input.', 'W': 'portal "p1" parameter $2 = \'...\''}
+Z 49
+-- parameter p1 boolean
+1
+E {'S': 'ERROR', 'C': '08P01', 'M': 'no data left in message', 'W': 'portal "p1" parameter $2'}
+Z 49
+-- xml setup
+C 435245415445205441424c4500
+Z 49
+-- xml parameter 0 0
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 0002000000083c613e783c2f613e000000083c613e783c2f613e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 1
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 000200000005783c622f3e00000005783c622f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 2
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 0002000000093c613ec3a53c2f613e000000093c613ec3a53c2f613e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 3
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 0002000000043c612f3e000000193c3f786d6c2076657273696f6e3d22312e30223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 4
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 0002000000043c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 5
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 00020000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 0 6
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+D 00020000000000000000
+C 53454c454354203100
+Z 49
+-- xml parameter 1 0
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 0002000000083c613e783c2f613e000000083c613e783c2f613e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 1
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 000200000005783c622f3e00000005783c622f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 2
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 0002000000093c613ec3a53c2f613e000000093c613ec3a53c2f613e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 3
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 0002000000043c612f3e000000193c3f786d6c2076657273696f6e3d22312e30223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 4
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 0002000000043c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 5
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 00020000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml parameter 1 6
+1
+t 00010000008e
+T [('xml', False, 0, 142, -1, -1, 0), ('text', False, 0, 25, -1, -1, 0)]
+2
+T [('xml', False, 0, 142, -1, -1, 1), ('text', False, 0, 25, -1, -1, 1)]
+D 00020000000000000000
+C 53454c454354203100
+Z 49
+-- xml latin1 parameter
+1
+2
+D 0001000000343c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d2249534f2d383835392d31223f3e3c613ec3a53c2f613e
+C 53454c454354203100
+Z 49
+-- xml copy in
+G 01000200010001
+C 434f5059203700
+Z 49
+-- xml copy out
+H 01000200010001
+d 5047434f50590aff0d0a00000000000000000000020000000400000000000000083c613e783c2f613e
+d 0002000000040000000100000005783c622f3e
+d 00020000000400000002000000093c613ec3a53c2f613e
+d 00020000000400000003000000043c612f3e
+d 00020000000400000004000000043c612f3e
+d 000200000004000000050000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e
+d 0002000000040000000600000000
+d ffff
+c
+C 434f5059203700
+Z 49
+-- xml copy text
+H 00000200000000
+d 30093c613e783c2f613e0a
+d 3109783c622f3e0a
+d 32093c613ec3a53c2f613e0a
+d 33093c612f3e0a
+d 34093c612f3e0a
+d 35093c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e0a
+d 36090a
+c
+C 434f5059203700
+Z 49
+-- xml array
+1
+2
+D 00010000007800000001000000000000008e0000000700000001000000083c613e783c2f613e00000005783c622f3e000000093c613ec3a53c2f613e000000043c612f3e000000043c612f3e0000002a3c3f786d6c2076657273696f6e3d22312e3122207374616e64616c6f6e653d22796573223f3e3c612f3e00000000
+C 53454c454354203100
+Z 49
+-- xml latin1
+C 53455400
+S 636c69656e745f656e636f64696e67004c4154494e3100
+Z 49
+-- xml latin1 session 0 0
+1
+2
+D 0003000000083c613ee53c2f613e00000001380000000a7b3c613ee53c2f613e7d
+C 53454c454354203100
+Z 49
+-- xml latin1 session 1 0
+1
+E {'S': 'ERROR', 'C': '2200N', 'M': 'invalid XML content', 'D': 'line 1: Invalid bytes in character encoding\n<a>\n   ^', 'W': 'unnamed portal parameter $1'}
+Z 49
+-- xml latin1 session 0 1
+1
+2
+D 0003000000093c613ec3a53c2f613e00000001390000000b7b3c613ec3a53c2f613e7d
+C 53454c454354203100
+Z 49
+-- xml latin1 session 1 1
+1
+2
+D 00030000002f3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e31223f3e3c613ee53c2f613e00000004000000080000004700000001000000000000008e00000001000000010000002f3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e31223f3e3c613ee53c2f613e
+C 53454c454354203100
+Z 49
+-- xml latin1 session 0 2
+1
+2
+D 0003000000083c613ee53c2f613e0000000234370000000a7b3c613ee53c2f613e7d
+C 53454c454354203100
+Z 49
+-- xml latin1 session 1 2
+1
+2
+D 00030000002f3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e31223f3e3c613ee53c2f613e000000040000002f0000004700000001000000000000008e00000001000000010000002f3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e31223f3e3c613ee53c2f613e
+C 53454c454354203100
+Z 49
+-- xml latin1 session 0 3
+1
+2
+D 0003000000293c3f786d6c2076657273696f6e3d22312e3022207374616e64616c6f6e653d226e6f223f3e3c612f3e000000023431000000317b223c3f786d6c2076657273696f6e3d5c22312e305c22207374616e64616c6f6e653d5c226e6f5c223f3e3c612f3e227d
+C 53454c454354203100
+Z 49
+-- xml latin1 session 1 3
+1
+2
+D 00030000003b3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e3122207374616e64616c6f6e653d226e6f223f3e3c612f3e00000004000000290000005300000001000000000000008e00000001000000010000003b3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d224c4154494e3122207374616e64616c6f6e653d226e6f223f3e3c612f3e
+C 53454c454354203100
+Z 49
+-- xml latin1 end
+C 524553455400
+S 636c69656e745f656e636f64696e67005554463800
+Z 49
+-- xml cleanup
+C 44524f50205441424c4500
+Z 49
+-- binary setup
+C 435245415445205459504500
+C 43524541544520444f4d41494e00
+C 435245415445205459504500
+C 435245415445205441424c4500
+Z 49
+-- binary in
+G 01000200010001
+C 434f5059203200
+Z 49
+-- binary in bytes
+G 01000200010001
+C 434f5059203100
+Z 49
+-- binary in extension
+G 01000200010001
+C 434f5059203100
+Z 49
+-- binary out
+H 01000200010001
+d 5047434f50590aff0d0a00000000000000000000020000000400000001000000036f6e65
+d 000200000004000000020000000374776f
+d 0002000000040000000300000000
+d 0002000000040000000400000002c3a5
+d ffff
+c
+C 434f5059203400
+Z 49
+-- binary out columns
+H 0100010001
+d 5047434f50590aff0d0a0000000000000000000001000000036f6e65
+d 00010000000374776f
+d 000100000000
+d 000100000002c3a5
+d ffff
+c
+C 434f5059203400
+Z 49
+-- binary out query
+H 010003000100010001
+d 5047434f50590aff0d0a0000000000000000000003ffffffff0000000400000001000000036f6e65
+d ffff
+c
+C 434f5059203100
+Z 49
+-- binary out empty
+H 0100010001
+d 5047434f50590aff0d0a000000000000000000ffff
+c
+C 434f5059203000
+Z 49
+-- binary extended
+1
+2
+G 01000200010001
+C 434f5059203100
+Z 49
+-- binary nothing
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'COPY file signature not recognized'}
+Z 49
+-- binary text
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'COPY file signature not recognized'}
+Z 49
+-- binary short text
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'COPY file signature not recognized'}
+Z 49
+-- binary no flags
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (missing flags)'}
+Z 49
+-- binary no length
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (missing length)'}
+Z 49
+-- binary flags
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unrecognized critical flags in COPY file header'}
+Z 49
+-- binary oids
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (WITH OIDS)'}
+Z 49
+-- binary extension
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (wrong length)'}
+Z 49
+-- binary negative extension
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid COPY file header (missing length)'}
+Z 49
+-- binary few fields
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'row field count is 1, expected 2', 'W': 'COPY proto_bin, line 1'}
+Z 49
+-- binary many fields
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'row field count is 3, expected 2', 'W': 'COPY proto_bin, line 2'}
+Z 49
+-- binary cut field
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unexpected EOF in COPY data', 'W': 'COPY proto_bin, line 1, column b'}
+Z 49
+-- binary cut length
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unexpected EOF in COPY data', 'W': 'COPY proto_bin, line 1, column b'}
+Z 49
+-- binary cut row
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unexpected EOF in COPY data', 'W': 'COPY proto_bin, line 1, column a'}
+Z 49
+-- binary one byte
+G 01000200010001
+C 434f5059203000
+Z 49
+-- binary field size
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'invalid field size', 'W': 'COPY proto_bin, line 1, column a'}
+Z 49
+-- binary after the end
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'received copy data after EOF marker', 'W': 'COPY proto_bin, line 1'}
+Z 49
+-- binary frame after the end
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P04', 'M': 'received copy data after EOF marker', 'W': 'COPY proto_bin, line 1'}
+Z 49
+-- binary long integer
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P03', 'M': 'incorrect binary data format', 'W': 'COPY proto_bin, line 1, column a'}
+Z 49
+-- binary no text
+G 01000200010001
+E {'S': 'ERROR', 'C': '22021', 'M': 'invalid byte sequence for encoding "UTF8": 0xff', 'W': 'COPY proto_bin, line 1, column b'}
+Z 49
+-- binary duplicate
+G 01000200010001
+E {'S': 'ERROR', 'C': '23505', 'M': 'duplicate key value violates unique constraint "proto_bin_pkey"', 'D': 'Key (a)=(1) already exists.', 'W': 'COPY proto_bin, line 2', 's': 'public', 't': 'proto_bin', 'n': 'proto_bin_pkey'}
+Z 49
+-- binary null
+G 01000200010001
+E {'S': 'ERROR', 'C': '23502', 'M': 'null value in column "b" of relation "proto_bin" violates not-null constraint', 'D': 'Failing row contains (7, null).', 'W': 'COPY proto_bin, line 1', 's': 'public', 't': 'proto_bin', 'c': 'b'}
+Z 49
+-- binary too long
+G 01000200010001
+E {'S': 'ERROR', 'C': '22001', 'M': 'value too long for type character varying(5)', 'W': 'COPY proto_bin, line 1, column b'}
+Z 49
+-- binary fail
+G 01000200010001
+E {'S': 'ERROR', 'C': '57014', 'M': 'COPY from stdin failed: stop', 'W': 'COPY proto_bin, line 2'}
+Z 49
+-- binary left
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 1043, -1, 9, 0)]
+D 00020000000131000000036f6e65
+D 000200000001320000000374776f
+D 0002000000013300000000
+D 0002000000013400000002c3a5
+D 000200000001350000000178
+C 53454c454354203500
+Z 49
+-- binary option format binary, delimiter ','
+E {'S': 'ERROR', 'C': '42601', 'M': 'cannot specify DELIMITER in BINARY mode'}
+Z 49
+-- binary option format binary, null 'x'
+E {'S': 'ERROR', 'C': '42601', 'M': 'cannot specify NULL in BINARY mode'}
+Z 49
+-- binary option format binary, header
+E {'S': 'ERROR', 'C': '0A000', 'M': 'cannot specify HEADER in BINARY mode'}
+Z 49
+-- binary option format binary, quote '"'
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY QUOTE requires CSV mode'}
+Z 49
+-- binary option format binary, escape '"'
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY ESCAPE requires CSV mode'}
+Z 49
+-- binary option format binary, force_quote *
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY FORCE_QUOTE requires CSV mode'}
+Z 49
+-- binary option format 'BINARY'
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY format "BINARY" not recognized', 'P': '27'}
+Z 49
+-- binary option format xyz
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY format "xyz" not recognized', 'P': '27'}
+Z 49
+-- binary option format binary, format csv
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '42'}
+Z 49
+-- binary option csv
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '33'}
+Z 49
+-- binary option twice
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '33'}
+Z 49
+-- binary option query
+E {'S': 'ERROR', 'C': '42601', 'M': 'syntax error at or near "("', 'P': '13'}
+Z 49
+-- binary types
+C 435245415445205441424c4500
+Z 49
+-- binary types in
+G 0100100001000100010001000100010001000100010001000100010001000100010001
+C 434f5059203200
+Z 49
+-- binary types text
+T [('n', True, 1, 23, 4, -1, 0), ('m', False, 0, 25, -1, -1, 0), ('e', True, 3, 23, 4, -1, 0), ('p', False, 0, 25, -1, -1, 0), ('o', True, 5, 26, 4, -1, 0), ('c', True, 6, 2205, 4, -1, 0), ('s', True, 7, 19, 64, -1, 0), ('os', True, 8, 1028, -1, -1, 0), ('ns', True, 9, 1003, -1, -1, 0), ('r', True, 10, 3904, -1, -1, 0), ('j', True, 11, 3802, -1, -1, 0), ('t', True, 12, 1184, 8, -1, 0), ('q', True, 13, 1700, -1, 393222, 0), ('f', True, 14, 1042, -1, 7, 0), ('l', True, 15, 16, 1, -1, 0), ('i', True, 16, 1186, 16, -1, 0)]
+D 0010000000013100000004676c616400000001340000000628392c6869290000000a343030303030303030300000000870675f636c6173730000000661206e616d650000000c7b333030303030303030307d000000047b61627d000000055b312c35290000000a7b2261223a205b315d7d0000001d323030302d30312d30322030303a30303a30302e3030303030312b30300000000531322e35300000000361622000000001740000001833206d6f6e73203220646179732030303a30303a30312e35
+D 0010ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+C 53454c454354203200
+Z 49
+-- binary types out
+H 0100100001000100010001000100010001000100010001000100010001000100010001
+d 5047434f50590aff0d0a0000000000000000000010000000040000000100000004676c616400000004000000040000001a000000020000001700000004000000090000001900000002686900000004ee6b280000000004000004eb0000000661206e616d650000001c00000001000000000000001a000000010000000100000004b2d05e000000001a00000001000000000000001300000001000000010000000261620000001102000000040000000100000004000000050000000b017b2261223a205b315d7d00000008000000141dd760010000000c0002000000000002000c138800000003616220000000010100000010000000000016e3600000000200000003
+d 0010ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+d ffff
+c
+C 434f5059203200
+Z 49
+-- binary enum label
+G 01000200010001
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input value for enum proto_mood: "mad"', 'W': 'COPY proto_kinds, line 1, column m'}
+Z 49
+-- binary domain check
+G 01000200010001
+E {'S': 'ERROR', 'C': '23514', 'M': 'value for domain proto_even violates check constraint "proto_even_check"', 'W': 'COPY proto_kinds, line 1, column e', 's': 'public', 'd': 'proto_even', 'n': 'proto_even_check'}
+Z 49
+-- binary numeric
+G 01000200010001
+E {'S': 'ERROR', 'C': '22003', 'M': 'numeric field overflow', 'D': 'A field with precision 6, scale 2 must round to an absolute value less than 10^4.', 'W': 'COPY proto_kinds, line 1, column q'}
+Z 49
+-- binary latin1
+C 53455400
+S 636c69656e745f656e636f64696e67004c4154494e3100
+Z 49
+-- binary latin1 in
+G 01000200010001
+C 434f5059203100
+Z 49
+-- binary latin1 out
+H 010003000100010001
+d 5047434f50590aff0d0a0000000000000000000003000000040000000400000001e500000019000000010000000000000413000000010000000100000001e5
+d 0003000000040000000800000002e5e40000001a000000010000000000000413000000010000000100000002e5e4
+d ffff
+c
+C 434f5059203200
+Z 49
+-- binary latin1 untranslatable
+H 0100010001
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- binary cleanup
+C 524553455400
+C 44524f50205441424c4500
+C 44524f50205459504500
+C 44524f5020444f4d41494e00
+S 636c69656e745f656e636f64696e67005554463800
+Z 49
+-- options setup
+C 43524541544520444f4d41494e00
+C 435245415445205441424c4500
+C 435245415445205441424c4500
+C 435245415445205441424c4500
+Z 49
+-- options proto_opt (format csv, force_null (b))
+G 0000040000000000000000
+C 434f5059203200
+Z 49
+-- options proto_opt (format csv, force_not_null (b), null 'N')
+G 0000040000000000000000
+C 434f5059203200
+Z 49
+-- options proto_opt (format csv, force_null *, null 'N')
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt (format csv, force_not_null *)
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt (format csv, force_not_null *)
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: ""', 'W': 'COPY proto_opt, line 1, column d: ""'}
+Z 49
+-- options proto_opt (format csv, force_not_null (b), force_null (b))
+G 0000040000000000000000
+C 434f5059203200
+Z 49
+-- options proto_opt (format csv, force_null (zz))
+E {'S': 'ERROR', 'C': '42703', 'M': 'column "zz" of relation "proto_opt" does not exist'}
+Z 49
+-- options proto_opt (format csv, force_not_null (zz))
+E {'S': 'ERROR', 'C': '42703', 'M': 'column "zz" of relation "proto_opt" does not exist'}
+Z 49
+-- options proto_opt (force_null (b))
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY FORCE_NULL requires CSV mode'}
+Z 49
+-- options proto_opt (force_not_null (b))
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY FORCE_NOT_NULL requires CSV mode'}
+Z 49
+-- options proto_opt (format csv, force_null (b), force_null (b))
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '56'}
+Z 49
+-- options proto_opt (format csv, force_null (b, b))
+E {'S': 'ERROR', 'C': '42701', 'M': 'column "b" specified more than once'}
+Z 49
+-- options proto_opt (format csv, force_null b)
+E {'S': 'ERROR', 'C': '22023', 'M': 'argument to option "force_null" must be a list of column names', 'P': '40'}
+Z 49
+-- options proto_opt (default '\D')
+G 0000040000000000000000
+C 434f5059203200
+Z 49
+-- options proto_opt (format csv, default 'DD')
+G 0000040000000000000000
+C 434f5059203200
+Z 49
+-- options proto_opt (default '\D')
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unexpected default marker in COPY data', 'D': 'Column "a" has no default value.', 'W': 'COPY proto_opt, line 1: "\\D\tx\t1\t1"'}
+Z 49
+-- options proto_opt (default '\N')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'NULL specification and DEFAULT specification cannot be the same'}
+Z 49
+-- options proto_opt (format csv, default '')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'NULL specification and DEFAULT specification cannot be the same'}
+Z 49
+-- options proto_opt (default E'a\nb')
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY default representation cannot use newline or carriage return'}
+Z 49
+-- options proto_opt (default E'a\tb')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY delimiter character must not appear in the DEFAULT specification'}
+Z 49
+-- options proto_opt (format csv, default 'a"b')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'CSV quote character must not appear in the DEFAULT specification'}
+Z 49
+-- options proto_opt (format csv, default 'a,b')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY delimiter character must not appear in the DEFAULT specification'}
+Z 49
+-- options proto_opt (format binary, default 'x')
+E {'S': 'ERROR', 'C': '42601', 'M': 'cannot specify DEFAULT in BINARY mode'}
+Z 49
+-- options proto_opt (header match)
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt (header match)
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'column name mismatch in header line field 2: got "bb", expected "b"', 'W': 'COPY proto_opt, line 1: "a\tbb\tc\td"'}
+Z 49
+-- options proto_opt (header match)
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'wrong number of fields in header line: got 3, expected 4', 'W': 'COPY proto_opt, line 1: "a\tb\tc"'}
+Z 49
+-- options proto_opt (header match)
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'column name mismatch in header line field 2: got null value ("\\N"), expected "b"', 'W': 'COPY proto_opt, line 1: "a\t\\N\tc\td"'}
+Z 49
+-- options proto_opt (header match)
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'wrong number of fields in header line: got 5, expected 4', 'W': 'COPY proto_opt, line 1: "a\tb\tc\td\te"'}
+Z 49
+-- options proto_opt (header match)
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'wrong number of fields in header line: got 1, expected 4', 'W': 'COPY proto_opt, line 1: ""'}
+Z 49
+-- options proto_opt (header foo)
+E {'S': 'ERROR', 'C': '42601', 'M': 'header requires a Boolean value or "match"'}
+Z 49
+-- options proto_opt (header 2)
+E {'S': 'ERROR', 'C': '42601', 'M': 'header requires a Boolean value or "match"'}
+Z 49
+-- options proto_opt (header 1)
+G 0000040000000000000000
+C 434f5059203000
+Z 49
+-- options proto_opt (header 'MATCH')
+G 0000040000000000000000
+C 434f5059203000
+Z 49
+-- options proto_opt (header 0)
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt (header)
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt (encoding 'nope')
+E {'S': 'ERROR', 'C': '22023', 'M': 'argument to option "encoding" must be a valid encoding name', 'P': '28'}
+Z 49
+-- options proto_opt (encoding 3)
+E {'S': 'ERROR', 'C': '22023', 'M': 'argument to option "encoding" must be a valid encoding name', 'P': '28'}
+Z 49
+-- options proto_opt (encoding 'latin1')
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt (encoding 'utf8', encoding 'utf8')
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '45'}
+Z 49
+-- options proto_opt (encoding latin1, header match)
+G 0000040000000000000000
+C 434f5059203000
+Z 49
+-- options proto_opt (on_error ignore)
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'missing data for column "d"', 'W': 'COPY proto_opt, line 5: "22\tx\t1"'}
+Z 49
+-- options proto_opt (on_error ignore)
+G 0000040000000000000000
+N {'S': 'NOTICE', 'C': '00000', 'M': '3 rows were skipped due to data type incompatibility'}
+C 434f5059203200
+Z 49
+-- options proto_opt (on_error ignore, log_verbosity verbose)
+G 0000040000000000000000
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 2 for column "a": "bad"', 'W': 'COPY proto_opt'}
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 3 for column "c": "bad"', 'W': 'COPY proto_opt'}
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 4 for column "d": "-4"', 'W': 'COPY proto_opt'}
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 5 for column "a": "99999999999"', 'W': 'COPY proto_opt'}
+N {'S': 'NOTICE', 'C': '00000', 'M': '4 rows were skipped due to data type incompatibility'}
+C 434f5059203200
+Z 49
+-- options proto_opt (on_error ignore, log_verbosity verbose, format csv)
+G 0000040000000000000000
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 1 for column "a": "b"a\nd"', 'W': 'COPY proto_opt'}
+N {'S': 'NOTICE', 'C': '00000', 'M': '1 row was skipped due to data type incompatibility'}
+C 434f5059203100
+Z 49
+-- options proto_opt (on_error ignore, log_verbosity default)
+G 0000040000000000000000
+N {'S': 'NOTICE', 'C': '00000', 'M': '1 row was skipped due to data type incompatibility'}
+C 434f5059203000
+Z 49
+-- options proto_opt (on_error ignore, log_verbosity verbose)
+G 0000040000000000000000
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 1 for column "a": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."', 'W': 'COPY proto_opt'}
+N {'S': 'NOTICE', 'C': '00000', 'M': '1 row was skipped due to data type incompatibility'}
+C 434f5059203000
+Z 49
+-- options proto_opt (on_error stop, log_verbosity verbose)
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: "bad"', 'W': 'COPY proto_opt, line 1, column a: "bad"'}
+Z 49
+-- options proto_opt (on_error foo)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY ON_ERROR "foo" not recognized', 'P': '28'}
+Z 49
+-- options proto_opt (on_error)
+E {'S': 'ERROR', 'C': '42601', 'M': 'on_error requires a parameter'}
+Z 49
+-- options proto_opt (on_error 'IGNORE')
+G 0000040000000000000000
+N {'S': 'NOTICE', 'C': '00000', 'M': '1 row was skipped due to data type incompatibility'}
+C 434f5059203000
+Z 49
+-- options proto_opt (log_verbosity foo)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY LOG_VERBOSITY "foo" not recognized', 'P': '28'}
+Z 49
+-- options proto_opt (log_verbosity)
+E {'S': 'ERROR', 'C': '42601', 'M': 'log_verbosity requires a parameter'}
+Z 49
+-- options proto_opt (log_verbosity VERBOSE)
+G 0000040000000000000000
+C 434f5059203000
+Z 49
+-- options proto_opt (format binary, on_error ignore)
+E {'S': 'ERROR', 'C': '42601', 'M': 'only ON_ERROR STOP is allowed in BINARY mode'}
+Z 49
+-- options proto_opt (format binary, on_error stop, delimiter 'x')
+E {'S': 'ERROR', 'C': '42601', 'M': 'cannot specify DELIMITER in BINARY mode'}
+Z 49
+-- options proto_opt (reject_limit 3, on_error ignore)
+E {'S': 'ERROR', 'C': '42601', 'M': 'option "reject_limit" not recognized', 'P': '28'}
+Z 49
+-- options proto_opt (on_error stop, on_error stop)
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '43'}
+Z 49
+-- options proto_opt (log_verbosity default, log_verbosity default)
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '51'}
+Z 49
+-- options proto_opt (freeze foo)
+E {'S': 'ERROR', 'C': '42601', 'M': 'freeze requires a Boolean value'}
+Z 49
+-- options proto_opt (freeze 2)
+E {'S': 'ERROR', 'C': '42601', 'M': 'freeze requires a Boolean value'}
+Z 49
+-- options proto_opt (nope 1)
+E {'S': 'ERROR', 'C': '42601', 'M': 'option "nope" not recognized', 'P': '28'}
+Z 49
+-- options proto_opt (nope)
+E {'S': 'ERROR', 'C': '42601', 'M': 'option "nope" not recognized', 'P': '28'}
+Z 49
+-- options proto_opt ()
+E {'S': 'ERROR', 'C': '42601', 'M': 'syntax error at or near ")"', 'P': '28'}
+Z 49
+-- options proto_opt (format csv, header, header)
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '48'}
+Z 49
+-- options proto_opt (delimiter 'ab')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY delimiter must be a single one-byte character'}
+Z 49
+-- options proto_opt (delimiter '')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY delimiter must be a single one-byte character'}
+Z 49
+-- options proto_opt (delimiter 'a')
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY delimiter cannot be "a"'}
+Z 49
+-- options proto_opt (delimiter E'\n')
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY delimiter cannot be newline or carriage return'}
+Z 49
+-- options proto_opt (null E'a\nb')
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY null representation cannot use newline or carriage return'}
+Z 49
+-- options proto_opt (null E'a\tb')
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY delimiter character must not appear in the NULL specification'}
+Z 49
+-- options proto_opt (format csv, quote 'ab')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY quote must be a single one-byte character'}
+Z 49
+-- options proto_opt (format csv, quote ',')
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY delimiter and quote must be different'}
+Z 49
+-- options proto_opt (format csv, escape 'ab')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY escape must be a single one-byte character'}
+Z 49
+-- options proto_opt (format csv, null '"')
+E {'S': 'ERROR', 'C': '22023', 'M': 'CSV quote character must not appear in the NULL specification'}
+Z 49
+-- options proto_opt (format)
+E {'S': 'ERROR', 'C': '42601', 'M': 'format requires a parameter'}
+Z 49
+-- options proto_opt (format 3)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY format "3" not recognized', 'P': '28'}
+Z 49
+-- options proto_opt (delimiter)
+E {'S': 'ERROR', 'C': '42601', 'M': 'delimiter requires a parameter'}
+Z 49
+-- options proto_opt (null)
+E {'S': 'ERROR', 'C': '42601', 'M': 'null requires a parameter'}
+Z 49
+-- options proto_opt (format csv, force_quote (a))
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY FORCE_QUOTE cannot be used with COPY FROM'}
+Z 49
+-- options proto_opt (quote '"')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY QUOTE requires CSV mode'}
+Z 49
+-- options proto_opt (escape '"')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY ESCAPE requires CSV mode'}
+Z 49
+-- options proto_opt (delimiter 5)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY delimiter cannot be "5"'}
+Z 49
+-- options proto_opt (delimiter '|', null 5)
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt (format csv, delimiter '"')
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY delimiter and quote must be different'}
+Z 49
+-- options proto_opt csv force null b force not null c
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt csv force not null b, c
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt header
+G 0000040000000000000000
+C 434f5059203000
+Z 49
+-- options proto_opt encoding 'latin1'
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt delimiter as '|' null as 'x'
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt delimiters '|'
+G 0000040000000000000000
+C 434f5059203000
+Z 49
+-- options proto_opt csv header quote as '"' escape as '"'
+G 0000040000000000000000
+C 434f5059203000
+Z 49
+-- options proto_opt header match
+E {'S': 'ERROR', 'C': '42601', 'M': 'syntax error at or near "match"', 'P': '34'}
+Z 49
+-- options proto_opt default 'x'
+E {'S': 'ERROR', 'C': '42601', 'M': 'syntax error at or near "default"', 'P': '27'}
+Z 49
+-- options proto_opt on_error ignore
+E {'S': 'ERROR', 'C': '42601', 'M': 'syntax error at or near "on_error"', 'P': '27'}
+Z 49
+-- options proto_opt csv csv
+E {'S': 'ERROR', 'C': '42601', 'M': 'conflicting or redundant options', 'P': '31'}
+Z 49
+-- options proto_opt where a > 40
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt (format csv) where b is null
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt csv where a = 44
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt where zz > 1
+E {'S': 'ERROR', 'C': '42703', 'M': 'column "zz" does not exist', 'P': '33'}
+Z 49
+-- options proto_opt where a
+E {'S': 'ERROR', 'C': '42804', 'M': 'argument of WHERE must be type boolean, not type integer', 'P': '33'}
+Z 49
+-- options proto_opt where a in (select 1)
+E {'S': 'ERROR', 'C': '0A000', 'M': 'cannot use subquery in COPY FROM WHERE condition', 'P': '35'}
+Z 49
+-- options proto_opt where sum(a) > 1
+E {'S': 'ERROR', 'C': '42803', 'M': 'aggregate functions are not allowed in COPY FROM WHERE conditions', 'P': '33'}
+Z 49
+-- options proto_opt where row_number() over () = 1
+E {'S': 'ERROR', 'C': '42P20', 'M': 'window functions are not allowed in COPY FROM WHERE conditions', 'P': '33'}
+Z 49
+-- options proto_opt where generate_series(1,2) = 1
+E {'S': 'ERROR', 'C': '0A000', 'M': 'set-returning functions are not allowed in COPY FROM WHERE conditions', 'P': '33'}
+Z 49
+-- options proto_opt where 1/(a-45) > 0
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22012', 'M': 'division by zero', 'W': 'COPY proto_opt, line 1: "45\tx\t1\t1"'}
+Z 49
+-- options proto_opt where proto_opt.a = 46 and public.proto_opt.b = 'x'
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt where proto_opt is not null and $1
+E {'S': 'ERROR', 'C': '42P02', 'M': 'there is no parameter $1', 'P': '59'}
+Z 49
+-- options proto_opt where a > 1 null
+E {'S': 'ERROR', 'C': '42601', 'M': 'syntax error at or near "null"', 'P': '39'}
+Z 49
+-- options proto_opt where false
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '23514', 'M': 'value for domain proto_pos violates check constraint "proto_pos_check"', 'W': 'COPY proto_opt, line 1, column d: "-1"', 's': 'public', 'd': 'proto_pos', 'n': 'proto_pos_check'}
+Z 49
+-- options proto_opt where proto_opt.zz = 1
+E {'S': 'ERROR', 'C': '42703', 'M': 'column proto_opt.zz does not exist', 'P': '33'}
+Z 49
+-- options proto_opt where current_user = session_user and random() < 2
+G 0000040000000000000000
+C 434f5059203100
+Z 49
+-- options proto_opt(a) where b = 'dflt' and c = 7
+G 0000010000
+C 434f5059203100
+Z 49
+-- options proto_opt(c, a) (format csv, header match)
+G 00000200000000
+C 434f5059203100
+Z 49
+-- options proto_opt(a) (format csv, force_null (b))
+E {'S': 'ERROR', 'C': '42P10', 'M': 'FORCE_NULL column "b" not referenced by COPY'}
+Z 49
+-- options proto_opt(a) (format csv, force_not_null (b))
+E {'S': 'ERROR', 'C': '42P10', 'M': 'FORCE_NOT_NULL column "b" not referenced by COPY'}
+Z 49
+-- options proto_opt(d) (on_error ignore)
+G 0000010000
+N {'S': 'NOTICE', 'C': '00000', 'M': '1 row was skipped due to data type incompatibility'}
+C 434f5059203100
+Z 49
+-- options proto_gen where b > 3
+E {'S': 'ERROR', 'C': '42P10', 'M': 'generated columns are not supported in COPY FROM WHERE conditions', 'D': 'Column "b" is a generated column.'}
+Z 49
+-- options proto_gen where a > 1 and c > 1
+G 00000200000000
+C 434f5059203100
+Z 49
+-- options proto_gen (force_null (b), format csv)
+E {'S': 'ERROR', 'C': '42P10', 'M': 'column "b" is a generated column', 'D': 'Generated columns cannot be used in COPY.'}
+Z 49
+-- options proto_gen (header match)
+G 00000200000000
+C 434f5059203100
+Z 49
+-- options proto_zero (default 'D')
+G 000003000000000000
+C 434f5059203300
+Z 49
+-- options proto_zero (default 'D', on_error ignore)
+G 000003000000000000
+N {'S': 'NOTICE', 'C': '00000', 'M': '1 row was skipped due to data type incompatibility'}
+C 434f5059203100
+Z 49
+-- options proto_zero (default 'D')
+G 000003000000000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'unexpected default marker in COPY data', 'D': 'Column "c" has no default value.', 'W': 'COPY proto_zero, line 1: "5\tD\tD"'}
+Z 49
+-- options proto_zero(a) (on_error ignore)
+G 0000010000
+N {'S': 'NOTICE', 'C': '00000', 'M': '1 row was skipped due to data type incompatibility'}
+C 434f5059203100
+Z 49
+-- options proto_zero (format csv, on_error ignore, log_verbosity verbose)
+G 000003000000000000
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 4 for column "a": "x"', 'W': 'COPY proto_zero'}
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 6 for column "a": "x"', 'W': 'COPY proto_zero'}
+N {'S': 'NOTICE', 'C': '00000', 'M': '2 rows were skipped due to data type incompatibility'}
+C 434f5059203200
+Z 49
+-- options proto_zero (format csv, on_error ignore, log_verbosity verbose)
+G 000003000000000000
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 4 for column "a": "x"', 'W': 'COPY proto_zero'}
+N {'S': 'NOTICE', 'C': '00000', 'M': 'skipping row due to data type incompatibility at line 5 for column "a": "x"', 'W': 'COPY proto_zero'}
+N {'S': 'NOTICE', 'C': '00000', 'M': '2 rows were skipped due to data type incompatibility'}
+C 434f5059203100
+Z 49
+-- options proto_zero 
+G 000003000000000000
+E {'S': 'ERROR', 'C': '22003', 'M': 'value "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111åä" is out of range for type integer', 'W': 'COPY proto_zero, line 1, column a: "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111..."'}
+Z 49
+-- options proto_zero 
+G 000003000000000000
+E {'S': 'ERROR', 'C': '22P04', 'M': 'extra data after last expected column', 'W': 'COPY proto_zero, line 1: "10\t1\tzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz..."'}
+Z 49
+-- options proto_opt where a > 1
+G 0000040000000000000000
+E {'S': 'ERROR', 'C': '22P02', 'M': 'invalid input syntax for type integer: "PGCOPY"', 'W': 'COPY proto_opt, line 1, column a: "PGCOPY"'}
+Z 49
+-- options binary where
+G 0100010001
+C 434f5059203100
+Z 49
+-- options out (default 'x')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY DEFAULT cannot be used with COPY TO'}
+Z 49
+-- options table out (default 'x')
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY DEFAULT cannot be used with COPY TO'}
+Z 49
+-- options out (header match)
+E {'S': 'ERROR', 'C': '0A000', 'M': 'cannot use "match" with HEADER in COPY TO'}
+Z 49
+-- options table out (header match)
+E {'S': 'ERROR', 'C': '0A000', 'M': 'cannot use "match" with HEADER in COPY TO'}
+Z 49
+-- options out (on_error stop)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY ON_ERROR cannot be used with COPY TO', 'P': '56'}
+Z 49
+-- options table out (on_error stop)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY ON_ERROR cannot be used with COPY TO', 'P': '27'}
+Z 49
+-- options out (on_error ignore)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY ON_ERROR cannot be used with COPY TO', 'P': '56'}
+Z 49
+-- options table out (on_error ignore)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY ON_ERROR cannot be used with COPY TO', 'P': '27'}
+Z 49
+-- options out (format csv, force_null (b))
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY FORCE_NULL cannot be used with COPY TO'}
+Z 49
+-- options table out (format csv, force_null (b))
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY FORCE_NULL cannot be used with COPY TO'}
+Z 49
+-- options out (format csv, force_not_null (b))
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY FORCE_NOT_NULL cannot be used with COPY TO'}
+Z 49
+-- options table out (format csv, force_not_null (b))
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY FORCE_NOT_NULL cannot be used with COPY TO'}
+Z 49
+-- options out (force_null (b))
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY FORCE_NULL requires CSV mode'}
+Z 49
+-- options table out (force_null (b))
+E {'S': 'ERROR', 'C': '0A000', 'M': 'COPY FORCE_NULL requires CSV mode'}
+Z 49
+-- options out (encoding 'sql_ascii')
+H 0000040000000000000000
+d 313709c3a5093109310a
+c
+C 434f5059203100
+Z 49
+-- options table out (encoding 'sql_ascii')
+H 00000200000000
+d 3209320a
+d 3509350a
+c
+C 434f5059203200
+Z 49
+-- options out (encoding 'latin1')
+H 0000040000000000000000
+d 313709e5093109310a
+c
+C 434f5059203100
+Z 49
+-- options table out (encoding 'latin1')
+H 00000200000000
+d 3209320a
+d 3509350a
+c
+C 434f5059203200
+Z 49
+-- options out (log_verbosity verbose)
+H 0000040000000000000000
+d 313709c3a5093109310a
+c
+C 434f5059203100
+Z 49
+-- options table out (log_verbosity verbose)
+H 00000200000000
+d 3209320a
+d 3509350a
+c
+C 434f5059203200
+Z 49
+-- options out where a > 1
+E {'S': 'ERROR', 'C': '42601', 'M': 'syntax error at or near "where"', 'P': '55'}
+Z 49
+-- options table out where a > 1
+E {'S': 'ERROR', 'C': '42601', 'M': 'WHERE clause not allowed with COPY TO', 'P': '26'}
+Z 49
+-- options out (format csv) where a > 1
+E {'S': 'ERROR', 'C': '42601', 'M': 'syntax error at or near "where"', 'P': '68'}
+Z 49
+-- options table out (format csv) where a > 1
+E {'S': 'ERROR', 'C': '42601', 'M': 'WHERE clause not allowed with COPY TO', 'P': '39'}
+Z 49
+-- options out (format csv, force_quote b)
+E {'S': 'ERROR', 'C': '22023', 'M': 'argument to option "force_quote" must be a list of column names', 'P': '68'}
+Z 49
+-- options table out (format csv, force_quote b)
+E {'S': 'ERROR', 'C': '22023', 'M': 'argument to option "force_quote" must be a list of column names', 'P': '39'}
+Z 49
+-- options out (format csv, force_quote (zz))
+E {'S': 'ERROR', 'C': '42703', 'M': 'column "zz" does not exist'}
+Z 49
+-- options table out (format csv, force_quote (zz))
+E {'S': 'ERROR', 'C': '42703', 'M': 'column "zz" of relation "proto_gen" does not exist'}
+Z 49
+-- options out (format csv, force_quote (b, b))
+E {'S': 'ERROR', 'C': '42701', 'M': 'column "b" specified more than once'}
+Z 49
+-- options table out (format csv, force_quote (b, b))
+E {'S': 'ERROR', 'C': '42P10', 'M': 'column "b" is a generated column', 'D': 'Generated columns cannot be used in COPY.'}
+Z 49
+-- options out (freeze)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY FREEZE cannot be used with COPY TO'}
+Z 49
+-- options table out (freeze)
+E {'S': 'ERROR', 'C': '22023', 'M': 'COPY FREEZE cannot be used with COPY TO'}
+Z 49
+-- options out (freeze false)
+H 0000040000000000000000
+d 313709c3a5093109310a
+c
+C 434f5059203100
+Z 49
+-- options table out (freeze false)
+H 00000200000000
+d 3209320a
+d 3509350a
+c
+C 434f5059203200
+Z 49
+-- options out (header 0)
+H 0000040000000000000000
+d 313709c3a5093109310a
+c
+C 434f5059203100
+Z 49
+-- options table out (header 0)
+H 00000200000000
+d 3209320a
+d 3509350a
+c
+C 434f5059203200
+Z 49
+-- options out force_quote (d)
+E {'S': 'ERROR', 'C': '42P10', 'M': 'FORCE_QUOTE column "d" not referenced by COPY'}
+Z 49
+-- options out euro
+H 0000010000
+E {'S': 'ERROR', 'C': '22P05', 'M': 'character with byte sequence 0xe2 0x82 0xac in encoding "UTF8" has no equivalent in encoding "LATIN1"'}
+Z 49
+-- options left
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 25, -1, -1, 0), ('c', True, 3, 23, 4, -1, 0), ('d', True, 4, 23, 4, -1, 0)]
+D 00040000000131ffffffff0000000133ffffffff
+D 00040000000132ffffffff00000001330000000134
+D 00040000000133000000014effffffff0000000135
+D 00040000000134000000014effffffff0000000135
+D 00040000000135ffffffffffffffffffffffff
+D 000400000001360000000000000001330000000134
+D 00040000000137ffffffff00000001330000000134
+D 000400000001380000000000000001330000000134
+D 00040000000231300000000464666c7400000001370000000133
+D 0004000000023131000000025c4400000001330000000133
+D 00040000000231320000000464666c7400000001370000000134
+D 000400000002313300000002444400000001310000000134
+D 0004000000023134000000017800000001310000000131
+D 0004000000023135000000017800000001310000000131
+D 0004000000023136000000017800000001310000000131
+D 000400000002313700000002c3a500000001310000000131
+D 0004000000023139000000017800000001310000000131
+D 0004000000023233000000017800000001310000000131
+D 0004000000023234000000017800000001310000000131
+D 0004000000023235000000017800000001310000000131
+D 00040000000232360000000178ffffffffffffffff
+D 0004000000023237ffffffff00000001310000000131
+D 0004000000023239ffffffff00000001330000000134
+D 00040000000233300000000000000001330000000134
+D 000400000002333100000002c3a500000001310000000131
+D 0004000000023332ffffffff00000001310000000131
+D 0004000000023431000000017800000001310000000131
+D 0004000000023433ffffffff00000001310000000131
+D 0004000000023434000000017800000001310000000131
+D 0004000000023436000000017800000001310000000131
+D 0004000000023438000000017800000001310000000131
+D 00040000000234390000000464666c740000000137ffffffff
+D 00040000000235310000000464666c74000000023530ffffffff
+D 00040000000236310000000464666c740000000137ffffffff
+D 0004ffffffff0000000464666c740000000137000000023532
+C 53454c45435420333500
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 23, 4, -1, 0), ('c', True, 3, 23, 4, -1, 0)]
+D 0003000000013200000001340000000132
+D 000300000001350000000231300000000135
+C 53454c454354203200
+T [('a', True, 1, 23, 4, -1, 0), ('b', True, 2, 23, 4, -1, 0), ('c', True, 3, 25, -1, -1, 0)]
+D 0003000000013100000001310000000178
+D 0003000000013200000001390000000178
+D 000300000001330000000132ffffffff
+D 0003000000013400000001330000000178
+D 000300000001360000000134ffffffff
+D 00030000000137000000013100000003610a62
+D 00030000000138000000013100000003610a62
+D 00030000000139000000013100000004610d0a62
+C 53454c454354203800
+Z 49
+-- options cleanup
+C 44524f50205441424c4500
+C 44524f5020444f4d41494e00
 Z 49

@@ -43,6 +43,7 @@ pub(crate) fn oid(ty: Type) -> u32 {
 pub(crate) fn plain(oid: u32) -> Option<Type> {
     if oid == 26 { return Some(Type::Int8); }
     Type::scalar(oid).or_else(|| Type::extended(oid))
+        .or_else(|| added().into_iter().map(Type::array).find(|t| t.oid() == oid))
 }
 
 fn line(data: &'static str, key: &str) -> Option<&'static str> {
@@ -54,6 +55,9 @@ pub(crate) fn has_operator(symbol: &str, left: Option<Type>, right: Type) -> boo
     let types = format!("{},{},",left.map_or(0,oid),oid(right));
     line(OPERATORS,symbol).map_or(false,|rest| rest.split(' ').any(|word| word.starts_with(&types)))
 }
+
+/// The types that extensions add, which the table of built-in ones has not.
+fn added() -> [Type;5] { [Type::Citext,Type::Hstore,Type::Ltree,Type::Lquery,Type::Ltxtquery] }
 
 fn number(s: &str) -> u32 { s.parse().unwrap_or(0) }
 
@@ -78,13 +82,18 @@ impl Engine {
             let id = oid.saturating_sub(1);
             return if self.objects.types.contains_key(&id) { id } else { 0 };
         }
-        match field(oid,4) { Some("A") => field(oid,5).map_or(0,number), _ => 0 }
+        match field(oid,4) {
+            Some("A") => field(oid,5).map_or(0,number),
+            Some(_) => 0,
+            None if self.objects.types.contains_key(&types::element_oid(oid)) => types::element_oid(oid),
+            None => added().into_iter().find(|t| t.array().oid() == oid).map_or(0,Type::oid),
+        }
     }
 
     /// The array type over a type, or 0.
     pub(super) fn array_over(&self, oid: u32) -> u32 {
-        if self.objects.types.contains_key(&oid) { return oid.saturating_add(1); }
-        field(oid,6).map_or(0,number)
+        if self.objects.types.contains_key(&oid) { return types::array_oid(oid); }
+        field(oid,6).map(number).or_else(|| added().into_iter().find(|t| t.oid() == oid).map(|t| t.array().oid())).unwrap_or(0)
     }
 
     fn category(&self, oid: u32) -> char {
@@ -94,6 +103,7 @@ impl Engine {
             Some(_) => 'C',
             None if self.element_of(oid) != 0 => 'A',
             None if oid == UNKNOWN => 'X',
+            None if oid == Type::Citext.oid() => 'S',
             None => field(oid,4).and_then(|c| c.chars().next()).unwrap_or('U'),
         }
     }
@@ -102,6 +112,7 @@ impl Engine {
     pub(super) fn pathway(&self, from: u32, to: u32) -> Option<(How,bool)> {
         let (a,b) = (self.under(from).0,self.under(to).0);
         if a == b { return Some((How::Relabel,true)); }
+        if let Some(found) = citext_cast(a,b) { return Some(found); }
         if let Some(rest) = line(CASTS,&a.to_string()) {
             for word in rest.split(' ') {
                 let Some(how) = word.chars().last() else { continue; };
@@ -279,6 +290,18 @@ impl Engine {
             if !PREFERRED.contains(&best) && free(best,t) && !free(t,best) { best = t; }
         }
         Some(if best == UNKNOWN { TEXT } else { best })
+    }
+}
+
+/// The casts that come with citext.
+fn citext_cast(from: u32, to: u32) -> Option<(How,bool)> {
+    let citext = Type::Citext.oid();
+    match (from,to) {
+        (f,TEXT | 1043) if f == citext => Some((How::Relabel,true)),
+        (f,1042) if f == citext => Some((How::Relabel,false)),
+        (TEXT | 1043,t) if t == citext => Some((How::Relabel,false)),
+        (16 | 869 | 1042,t) if t == citext => Some((How::Function,false)),
+        _ => None,
     }
 }
 

@@ -19,3 +19,5 @@ mod snapshot;
 mod sql_text;
 #[cfg(test)]
 mod upgrade;
+#[cfg(test)]
+mod xml;

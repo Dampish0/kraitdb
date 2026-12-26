@@ -17,7 +17,7 @@ impl Engine {
         crate::methods::Installed { btree_gist: self.extension_installed("btree_gist"),
             citext: self.extension_installed("citext"), trgm: self.extension_installed("pg_trgm"),
             hstore: self.extension_installed("hstore"), bloom: self.extension_installed("bloom"),
-            btree_gin: self.extension_installed("btree_gin") }
+            btree_gin: self.extension_installed("btree_gin"), ltree: self.extension_installed("ltree") }
     }
 
     /// Whether the statement table is collecting.

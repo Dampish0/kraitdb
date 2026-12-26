@@ -50,6 +50,10 @@ const TRGM_CLASSES: [(u32,u32,&str,u32,u32,bool);2] =
 const HSTORE_CLASSES: [(u32,u32,&str,u32,u32,bool);3] = [(15513,403,"btree_hstore_ops",15512,15502,true),
     (15515,405,"hash_hstore_ops",15514,15502,true),(15517,2742,"gin_hstore_ops",15516,15502,true)];
 
+const LTREE_CLASSES: [(u32,u32,&str,u32,u32,bool);4] = [(16337,403,"ltree_ops",16336,16330,true),
+    (16339,405,"hash_ltree_ops",16338,16330,true),(16371,783,"gist_ltree_ops",16370,16330,true),
+    (16373,783,"gist__ltree_ops",16372,16331,true)];
+
 const BLOOM_CLASSES: [(u32,u32,&str,u32,u32,bool);2] =
     [(15523,15520,"int4_ops",15522,23,true),(15525,15520,"text_ops",15524,25,true)];
 /// bloom's pg_amop (oid, family, type, operator) and pg_amproc (oid, family, type, function).
@@ -65,6 +69,7 @@ pub struct Installed {
     pub hstore: bool,
     pub bloom: bool,
     pub btree_gin: bool,
+    pub ltree: bool,
 }
 
 fn listed(list: &'static [(u32,u32,&'static str,u32,u32,bool)]) -> impl Iterator<Item=Class> {
@@ -90,7 +95,7 @@ fn gist_scalar(k: usize) -> Option<(u32,u32,&'static str,u32)> {
 /// Every class rattleDB knows, the extensions' included: stored definitions
 /// and names resolve against this (an index on an extension's class keeps
 /// it installed, since DROP EXTENSION refuses with 2BP01).
-pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext: true, trgm: true, hstore: true, bloom: true, btree_gin: true }) }
+pub fn classes() -> Vec<Class> { available(Installed { btree_gist: true, citext: true, trgm: true, hstore: true, bloom: true, btree_gin: true, ltree: true }) }
 
 /// The classes a new index may use: the core ones, plus those of the
 /// extensions installed in the current database.
@@ -109,6 +114,7 @@ fn available(installed: Installed) -> Vec<Class> {
     if installed.hstore { out.extend(listed(&HSTORE_CLASSES)); }
     if installed.bloom { out.extend(listed(&BLOOM_CLASSES)); }
     if installed.btree_gin { out.extend(btree_gin::classes()); }
+    if installed.ltree { out.extend(listed(&LTREE_CLASSES)); }
     out
 }
 
@@ -129,6 +135,7 @@ pub fn extension_class(ext: &str, access: &Access) -> Option<(&'static str, &'st
         "btree_gist" => btree_gist_class(access).map(|c| (c, "gist")),
         "pg_trgm" => listed(&TRGM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, access.method.name())),
         "hstore" => listed(&HSTORE_CLASSES).find(|c| c.method == 2742 && access.classes.contains(&c.oid)).map(|c| (c.name, "gin")),
+        "ltree" => listed(&LTREE_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, access.method.name())),
         "bloom" => listed(&BLOOM_CLASSES).find(|c| access.classes.contains(&c.oid)).map(|c| (c.name, "bloom")),
         _ => None,
     }
@@ -430,6 +437,7 @@ pub fn entry_class(oid: u32) -> Option<am::gin::Class> {
         (783,10072) => G::TsVector,
         (783,10075) => G::TsQuery,
         (783,16101) => G::TrgmOps,
+        (783,16371 | 16373) => G::Whole,
         (783,_) if register_btree_gist().iter().any(|g| g.oid == oid) => G::Scalar,
         (4000,10086) => G::Scalar,
         (4000,10018) => G::Inet,
@@ -441,7 +449,7 @@ pub fn entry_class(oid: u32) -> Option<am::gin::Class> {
 
 /// GiST's classes that are kept in GIN's layout: tsvector, pg_trgm and the
 /// geometric types.
-fn unranged(oid: u32) -> bool { matches!(oid,10060..=10063 | 10072 | 10075 | 16101) }
+fn unranged(oid: u32) -> bool { matches!(oid,10060..=10063 | 10072 | 10075 | 16101 | 16371 | 16373) }
 
 fn corrupt() -> SqlError { SqlError::new("XX001","index does not match its access method".to_string()) }
 
@@ -543,7 +551,8 @@ pub fn catalog(relation: &str, installed: Installed) -> Option<Vec<Vec<(&'static
             let hstore = installed.hstore.then(|| listed(&HSTORE_CLASSES)).into_iter().flatten();
             let bloom = installed.bloom.then(|| listed(&BLOOM_CLASSES)).into_iter().flatten();
             let scalar = installed.btree_gin.then(btree_gin::classes).into_iter().flatten();
-            for c in citext.chain(trgm).chain(hstore).chain(bloom).chain(scalar) {
+            let ltree = installed.ltree.then(|| listed(&LTREE_CLASSES)).into_iter().flatten();
+            for c in citext.chain(trgm).chain(hstore).chain(bloom).chain(scalar).chain(ltree) {
                 rows.push(vec![("oid",id(c.family)),("opfmethod",id(c.method)),("opfname",text(c.name)),
                     ("opfnamespace",id(11)),("opfowner",id(10))]);
             }
@@ -636,7 +645,7 @@ mod tests {
         assert!(default_class(783,Type::Int4).map(|c| c.name) == Some("gist_int4_ops"));
         // A scalar type has a GIN class only with btree_gin installed.
         assert!(default_class(2742,Type::Int4).map(|c| c.oid) == Some(15600 + 7 * 11 + 1));
-        let none = Installed { btree_gist: false, citext: false, trgm: false, hstore: false, bloom: false, btree_gin: false };
+        let none = Installed { btree_gist: false, citext: false, trgm: false, hstore: false, bloom: false, btree_gin: false, ltree: false };
         assert!(default_in(available(none),2742,Type::Int4).is_none());
         assert!(default_class(2742,Type::Varchar).map(|c| c.name) == Some("varchar_ops"));
         assert!(gin_class(15601) == Some(am::gin::Class::Scalar) && gin_class(15600).is_none());

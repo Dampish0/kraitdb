@@ -144,15 +144,28 @@ parameters use wider values internally and retain their OIDs and binary
 widths for direct projection. Operations on them use the engine types.
 Numeric parameter binary input is outside the results-only numeric scope.
 
-COPY accepts table columns for STDIN and STDOUT, or a SELECT for STDOUT.
-Text and CSV support HEADER, DELIMITER and NULL. CSV also accepts QUOTE,
-ESCAPE and FORCE_QUOTE on output. COPY FROM accepts FREEZE
-as a no-op because the store has no tuple ages. It assembles one logical
-record at a time across CopyData boundaries and inserts into the session's
-heap transaction under one statement mark. CopyFail, bad fields, constraints
-and disconnect roll back the load. COPY TO reads through the same transaction,
-materializes the query and emits one CopyData per record. Server
-files, programs and binary COPY are unsupported.
+COPY accepts table columns for STDIN and STDOUT, or a SELECT for STDOUT. All
+options of PostgreSQL 17 work, in parentheses and in the older syntax:
+HEADER (also MATCH), DELIMITER, NULL, DEFAULT, ENCODING, ON_ERROR,
+LOG_VERBOSITY, and QUOTE, ESCAPE and the three FORCE options for CSV. FREEZE
+does nothing, because the store keeps no age of a row. `COPY FROM ... WHERE`
+drops the rows that don't match before they reach a trigger. COPY FROM
+assembles one logical record at a time across CopyData boundaries and
+inserts into the session's heap transaction under one statement mark.
+CopyFail, bad fields, constraints and disconnect roll back the load. COPY TO
+reads through the same transaction, materializes the query and emits one
+CopyData per record. Server files and programs are unsupported.
+
+ON_ERROR ignore skips a row when a type refuses one of its values or a
+domain's constraint does, and ends with a notice of how many. Any other
+error, such as a missing column or a duplicate key, still ends the COPY.
+
+`COPY ... BINARY`, `WITH BINARY` and `(FORMAT binary)` use PostgreSQL's
+binary file layout in both directions: the signature, flags and header
+extension, then per row its field count and each field after its length, and
+a count of -1 at the end. A field has the binary form that a parameter or a
+result of its type has. A malformed file is `22P04` with the line and column,
+and is reported before any row is written.
 
 ## Client encoding
 
@@ -166,6 +179,8 @@ ways, column names, row values, notices, errors and notification payloads.
 A character that LATIN1 lacks gives `22P05` in place of the message that
 holds it (rows sent before it stand); in a notification it closes the
 connection. `SQL_ASCII` converts nothing, and input must still be UTF8.
+A binary `xml` value is read in the encoding that its declaration names, or
+UTF8, whatever `client_encoding` is, and is sent declared as `LATIN1`.
 
 `convert`, `convert_from` and `convert_to` accept `UTF8`, `LATIN1` and
 `SQL_ASCII`. `pg_client_encoding()` gives the session's encoding.

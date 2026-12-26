@@ -275,7 +275,7 @@ impl Engine {
             .find(|id| self.objects.functions.get(id).map_or(false,|f| signature::inputs(&f.args) == wanted));
         let own = own.or_else(|| self.extension_procedure(n.schema.as_deref(),&n.name,&wanted));
         if own.is_some() || n.schema.as_deref().unwrap_or("pg_catalog") != "pg_catalog" { return own; }
-        metadata::PROCS.lines().find_map(|line| {
+        system::proc_lines().find_map(|line| {
             let mut f = line.split('|');
             let id = f.next()?.parse().ok()?;
             if f.next() != Some(n.name.as_str()) { return None; }

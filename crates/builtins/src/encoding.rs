@@ -30,29 +30,10 @@ impl Encoding {
 
 /// PostgreSQL's 22021 for the character that starts `bytes`.
 pub fn invalid(encoding: Encoding, bytes: &[u8]) -> SqlError {
-    let n = match (encoding, bytes.first().copied()) {
-        (Encoding::Utf8, Some(0xc0..=0xdf)) => 2,
-        (Encoding::Utf8, Some(0xe0..=0xef)) => 3,
-        (Encoding::Utf8, Some(0xf0..=0xf7)) => 4,
-        _ => 1,
-    };
-    let mut message = format!("invalid byte sequence for encoding \"{}\":", encoding.name());
-    for &byte in bytes.iter().take(n) {
-        if byte == 0 && !message.ends_with(':') { break; }
-        message.push_str(&format!(" 0x{:02x}", byte));
-    }
-    SqlError::new("22021", message)
+    if encoding == Encoding::Utf8 { sqlbase::invalid_utf8(bytes) } else { sqlbase::invalid_bytes(encoding.name(), 1, bytes) }
 }
 
-/// `bytes` as UTF8 text without zero bytes.
-pub fn utf8(bytes: &[u8]) -> Result<&str, SqlError> {
-    let nul = bytes.iter().position(|&b| b == 0);
-    let at = match std::str::from_utf8(bytes) {
-        Ok(text) => match nul { None => return Ok(text), Some(at) => at },
-        Err(e) => nul.map_or(e.valid_up_to(), |at| at.min(e.valid_up_to())),
-    };
-    Err(invalid(Encoding::Utf8, bytes.get(at..).unwrap_or(&[])))
-}
+pub use sqlbase::utf8;
 
 /// LATIN1 is the first 256 code points, so every byte has a character. Zero
 /// bytes are kept: the protocol uses them to end strings.

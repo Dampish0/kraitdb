@@ -5,6 +5,7 @@
 mod payload;
 pub mod search;
 pub use fts;
+pub use xml;
 pub mod spans;
 pub mod money;
 pub mod geometry;
@@ -12,6 +13,7 @@ pub mod arrays;
 pub use builtins::uuid::Uuid;
 pub use builtins::bits::{Bits, fit as fit_bits, MAX_BITS};
 pub use builtins::hstore::Hstore;
+pub use ltree::{lca as ltree_lca, Lquery, Ltree, Ltxtquery};
 pub use net::{Inet, Kind as NetKind, MacAddr, MacAddr8};
 pub use array::Array;
 mod ops;
@@ -21,12 +23,12 @@ pub use numeric::Numeric;
 pub use datetime::{Kind as TimeKind, Temporal, Session as Clock, Style, Dates, Order, Intervals, Zone, set_zone_directory, zone_abbrevs, zone_names};
 pub use datetime::{interval_fields, temporal_modify, from_unix_micros, INTERVAL_ALL_FIELDS, INTERVAL_ANY_PRECISION};
 pub use json::{Json, Jsonb, JsonPath};
-pub use sqlbase::{codes, SqlError, format_float8};
-pub use payload::{receive, send, record};
+pub use sqlbase::{codes, invalid_utf8, utf8, SqlError, format_float8};
+pub use payload::{receive, send, record, labelled_xml};
 pub use arrays::hstore_from_array;
 
 pub use ops::{timetz_key, round_half_even, arithmetic, cast, cast_in, type_of, compare, negate, ArithmeticOp};
-pub use text::{MAX_TEXT, printable, sized, within, format_in, format_json, format_text, parse_in, parse_text, settled};
+pub use text::{MAX_TEXT, printable, sized, within, format_in, format_json, format_text, parse_in, parse_text, settled, xml_value};
 pub use text::parse_interval_of;
 
 /// A SQL type that a value or an expression can have.
@@ -94,6 +96,10 @@ pub enum Type {
     Varbit,
     /// The hstore extension's set of key and value pairs.
     Hstore,
+    /// The ltree extension's label path, its pattern and its label search.
+    Ltree,
+    Lquery,
+    Ltxtquery,
     /// A currency amount in cents.
     Money,
     Point,
@@ -107,11 +113,24 @@ pub enum Type {
     /// An infinite line.
     Line,
     Circle,
+    /// XML text, checked for being well formed.
+    Xml,
 }
 
 // Scalar and array metadata from pg_type. Keep the two OIDs together so
 // catalog, parameters, COPY and result descriptors cannot drift apart.
 type Meta = (u32, u32, i16, &'static str, &'static str, &'static str, &'static str);
+
+/// The OID of the array type of the named type `oid`: the next one, except for
+/// the row types of tablefunc, whose fixed OIDs follow each other.
+pub fn array_oid(oid: u32) -> u32 {
+    match oid { 16231..=16233 => oid.saturating_add(10), _ => oid.saturating_add(1) }
+}
+
+/// The named type whose array type would have this OID.
+pub fn element_oid(oid: u32) -> u32 {
+    match oid { 16241..=16243 => oid.saturating_sub(10), 16232..=16234 => 0, _ => oid.saturating_sub(1) }
+}
 
 impl Type {
     fn meta(self) -> Meta {
@@ -130,12 +149,16 @@ impl Type {
             Type::Line => (628, 629, 24, "line", "line", "_line", "line[]"),
             Type::Circle => (718, 719, 24, "circle", "circle", "_circle", "circle[]"),
             Type::Money => (790, 791, 8, "money", "money", "_money", "money[]"),
+            Type::Xml => (142, 143, -1, "xml", "xml", "_xml", "xml[]"),
             Type::Int8 => (20, 1016, 8, "int8", "bigint", "_int8", "bigint[]"),
             Type::Int2 => (21, 1005, 2, "int2", "smallint", "_int2", "smallint[]"),
             Type::Int4 => (23, 1007, 4, "int4", "integer", "_int4", "integer[]"),
             Type::Text => (25, 1009, -1, "text", "text", "_text", "text[]"),
             Type::Citext => (15500, 15501, -1, "citext", "citext", "_citext", "citext[]"),
             Type::Hstore => (15502, 15503, -1, "hstore", "hstore", "_hstore", "hstore[]"),
+            Type::Ltree => (16330, 16331, -1, "ltree", "ltree", "_ltree", "ltree[]"),
+            Type::Lquery => (16332, 16333, -1, "lquery", "lquery", "_lquery", "lquery[]"),
+            Type::Ltxtquery => (16334, 16335, -1, "ltxtquery", "ltxtquery", "_ltxtquery", "ltxtquery[]"),
             Type::Json => (114, 199, -1, "json", "json", "_json", "json[]"),
             Type::Cidr => (650, 651, -1, "cidr", "cidr", "_cidr", "cidr[]"),
             Type::Float4 => (700, 1021, 4, "float4", "real", "_float4", "real[]"),
@@ -171,7 +194,7 @@ impl Type {
             Type::TstzMulti => (4534, 6153, -1, "tstzmultirange", "tstzmultirange", "_tstzmultirange", "tstzmultirange[]"),
             Type::DateMulti => (4535, 6155, -1, "datemultirange", "datemultirange", "_datemultirange", "datemultirange[]"),
             Type::Int8Multi => (4536, 6157, -1, "int8multirange", "int8multirange", "_int8multirange", "int8multirange[]"),
-            Type::Named(oid) => (oid,oid.saturating_add(1),-1,"record","record","_record","record[]"),
+            Type::Named(oid) => (oid,array_oid(oid),-1,"record","record","_record","record[]"),
             Type::Array(oid) => {
                 if let Some(t) = Self::scalar(oid) {
                     let m = t.meta();
@@ -204,6 +227,7 @@ impl Type {
             27 => Type::Tid,
             28 => Type::Xid,
             114 => Type::Json,
+            142 => Type::Xml,
             650 => Type::Cidr,
             // Anonymous rows, so that `record[]` has an element type.
             2249 => Type::Named(2249),
@@ -234,6 +258,9 @@ impl Type {
             2950 => Type::Uuid,
             15500 => Type::Citext,
             15502 => Type::Hstore,
+            16330 => Type::Ltree,
+            16332 => Type::Lquery,
+            16334 => Type::Ltxtquery,
             3614 => Type::TsVector,
             3615 => Type::TsQuery,
             3734 => Type::Regconfig,
@@ -252,6 +279,8 @@ impl Type {
             4534 => Type::TstzMulti,
             4535 => Type::DateMulti,
             4536 => Type::Int8Multi,
+            // The row types of tablefunc, which have fixed OIDs.
+            16231..=16233 => Type::Named(oid),
             n if n >= 16384 => Type::Named(n),
             _ => return None,
         })
@@ -315,6 +344,11 @@ impl Type {
             3905 => Some(Type::Array(3904)),
             15501 => Some(Type::Array(15500)),
             15503 => Some(Type::Array(15502)),
+            143 => Some(Type::Array(142)),
+            16331 => Some(Type::Array(16330)),
+            16333 => Some(Type::Array(16332)),
+            16335 => Some(Type::Array(16334)),
+            16241..=16243 => Some(Type::Array(element_oid(oid))),
             3907 => Some(Type::Array(3906)),
             3909 => Some(Type::Array(3908)),
             3911 => Some(Type::Array(3910)),
@@ -369,6 +403,9 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         // The engine hides it until the extension is installed.
         "citext" => Type::Citext,
         "hstore" => Type::Hstore,
+        "ltree" => Type::Ltree,
+        "lquery" => Type::Lquery,
+        "ltxtquery" => Type::Ltxtquery,
         "character" | "char" | "bpchar" => Type::Bpchar,
         "varchar" | "character varying" => Type::Varchar,
         "numeric" | "decimal" => Type::Numeric,
@@ -379,6 +416,7 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "timestamptz" | "timestamp with time zone" => Type::Timestamptz,
         "interval" => Type::Interval,
         "json" => Type::Json,
+        "xml" => Type::Xml,
         "jsonb" => Type::Jsonb,
         "jsonpath" => Type::JsonPath,
         "tsvector" => Type::TsVector,
@@ -418,7 +456,7 @@ pub fn lookup_type(name: &str) -> Result<Option<Type>, SqlError> {
         "datemultirange" => Type::DateMulti,
         "int8multirange" => Type::Int8Multi,
         "serial" | "bigserial" | "smallserial"
-        | "xml" | "oid" | "name" => {
+        | "oid" | "name" => {
             return Err(SqlError::new(codes::FEATURE_NOT_SUPPORTED, format!("type {} is not supported yet", name)));
         }
         _ => return Ok(None),
@@ -462,8 +500,13 @@ pub enum Value {
     Bit(Bits),
     Varbit(Bits),
     Hstore(Hstore),
+    Ltree(Ltree),
+    Lquery(Box<Lquery>),
+    Ltxtquery(Box<Ltxtquery>),
     /// Cents.
     Money(i64),
+    /// The text as written; see the `xml` crate.
+    Xml(String),
     Geo(Box<builtins::geo::Geo>),
     Xid(u32),
     /// Block and 1-based line pointer.

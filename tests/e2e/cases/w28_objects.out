@@ -1,0 +1,290 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+-- setup
+drop view if exists w28_mv_v;
+--
+(setup: output not checked)
+
+=== #2 (line 3)
+drop table if exists w28_fit, w28_held, w28_other;
+--
+notice: NOTICE 00000 table "w28_fit" does not exist, skipping
+notice: NOTICE 00000 table "w28_held" does not exist, skipping
+notice: NOTICE 00000 table "w28_other" does not exist, skipping
+tag: DROP TABLE
+
+=== #3 (line 4)
+drop type if exists w28_tm, w28_a3;
+--
+notice: NOTICE 00000 type "w28_tm" does not exist, skipping
+notice: NOTICE 00000 type "w28_a3" does not exist, skipping
+tag: DROP TYPE
+
+=== #4 (line 5)
+drop table if exists w28_row;
+--
+notice: NOTICE 00000 table "w28_row" does not exist, skipping
+tag: DROP TABLE
+
+=== #5 (line 7)
+create type w28_tm as (v varchar(3), n numeric(5,2), c char(2));
+--
+tag: CREATE TYPE
+
+=== #6 (line 8)
+create table w28_fit (c w28_tm, a w28_tm[]);
+--
+tag: CREATE TABLE
+
+=== #7 (line 9)
+insert into w28_fit values (row('abcd',1.234,'x'), null);
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #8 (line 10)
+insert into w28_fit values ('("abcdef",1,x)', null);
+--
+ERROR 22001 value too long for type character varying(3) [position 29]
+
+=== #9 (line 11)
+insert into w28_fit values (row('ab',12345,'x'), null);
+--
+ERROR 22003 numeric field overflow
+
+=== #10 (line 12)
+insert into w28_fit values (row('ab  ',1.234,'x'), array[row('q',2.005,'y')::w28_tm]);
+--
+tag: INSERT 0 1
+
+=== #11 (line 13)
+insert into w28_fit values (null, array[row('qqqq',1,'y')]::w28_tm[]);
+--
+tag: INSERT 0 1
+
+=== #12 (line 14)
+select c::text, a::text from w28_fit;
+--
+columns: c (text 25) | a (text 25)
+row: "(\"ab \",1.23,\"x \")" | "{\"(q,2.01,\\\"y \\\")\"}"
+row: NULL | "{\"(qqq,1.00,\\\"y \\\")\"}"
+tag: SELECT 2
+
+=== #13 (line 15)
+select row('abcd',1.234,'xyz')::w28_tm::text;
+--
+columns: row (text 25)
+row: "(abc,1.23,xy)"
+tag: SELECT 1
+
+=== #14 (line 16)
+select '(abcd,1,x)'::w28_tm;
+--
+ERROR 22001 value too long for type character varying(3) [position 8]
+
+=== #15 (line 17)
+select (row('a',1.005,'b')::w28_tm).n;
+--
+columns: n (numeric 1700)
+row: 1.01
+tag: SELECT 1
+
+=== #16 (line 18)
+update w28_fit set c.v = 'zzzzz';
+--
+ERROR 22001 value too long for type character varying(3)
+
+=== #17 (line 19)
+update w28_fit set c.n = 3.456;
+--
+tag: UPDATE 2
+
+=== #18 (line 20)
+select c::text from w28_fit where c is not null;
+--
+columns: c (text 25)
+row: "(\"ab \",3.46,\"x \")"
+tag: SELECT 1
+
+=== #19 (line 21)
+select attname, format_type(atttypid, atttypmod) from pg_attribute where attrelid = (select typrelid from pg_type where typname = 'w28_tm') order by attnum;
+--
+columns: attname (name 19) | format_type (text 25)
+row: v | character varying(3)
+row: n | numeric(5,2)
+row: c | character(2)
+tag: SELECT 3
+
+=== #20 (line 23)
+create type w28_a3 as (a int, b text);
+--
+tag: CREATE TYPE
+
+=== #21 (line 24)
+create table w28_held (id int primary key, c w28_a3, arr w28_a3[]);
+--
+tag: CREATE TABLE
+
+=== #22 (line 25)
+insert into w28_held values (1, row(1,'x'), array[row(2,'y')::w28_a3]), (2, null, '{}');
+--
+tag: INSERT 0 2
+
+=== #23 (line 26)
+alter type w28_a3 add attribute d int;
+--
+tag: ALTER TYPE
+
+=== #24 (line 27)
+select id, c::text, arr::text from w28_held order by id;
+--
+columns: id (int4 23) | c (text 25) | arr (text 25)
+row: 1 | "(1,x,)" | "{\"(2,y,)\"}"
+row: 2 | NULL | {}
+tag: SELECT 2
+
+=== #25 (line 28)
+insert into w28_held values (3, row(3,'z',4), null);
+--
+tag: INSERT 0 1
+
+=== #26 (line 29)
+alter type w28_a3 drop attribute b;
+--
+tag: ALTER TYPE
+
+=== #27 (line 30)
+select id, c::text, arr::text from w28_held order by id;
+--
+columns: id (int4 23) | c (text 25) | arr (text 25)
+row: 1 | "(1,)" | "{\"(2,)\"}"
+row: 2 | NULL | {}
+row: 3 | "(3,4)" | NULL
+tag: SELECT 3
+
+=== #28 (line 31)
+select id from w28_held where c = row(3,4)::w28_a3;
+--
+columns: id (int4 23)
+row: 3
+tag: SELECT 1
+
+=== #29 (line 32)
+alter type w28_a3 drop attribute a, add attribute b varchar(2);
+--
+tag: ALTER TYPE
+
+=== #30 (line 33)
+select id, c::text, arr::text from w28_held order by id;
+--
+columns: id (int4 23) | c (text 25) | arr (text 25)
+row: 1 | "(,)" | "{\"(,)\"}"
+row: 2 | NULL | {}
+row: 3 | "(4,)" | NULL
+tag: SELECT 3
+
+=== #31 (line 34)
+update w28_held set c.b = 'ok' where id = 1;
+--
+tag: UPDATE 1
+
+=== #32 (line 35)
+select (c).b, (c).d from w28_held where id = 1;
+--
+columns: b (varchar 1043) | d (int4 23)
+row: ok | NULL
+tag: SELECT 1
+
+=== #33 (line 36)
+alter table w28_held drop column arr;
+--
+tag: ALTER TABLE
+
+=== #34 (line 37)
+alter type w28_a3 alter attribute d type bigint;
+--
+ERROR 0A000 cannot alter type "w28_a3" because column "w28_held.c" uses it
+
+=== #35 (line 38)
+alter type w28_a3 drop attribute nope;
+--
+ERROR 42703 column "nope" of relation "w28_a3" does not exist
+
+=== #36 (line 39)
+alter type w28_a3 drop attribute if exists nope;
+--
+notice: NOTICE 00000 column "nope" of relation "w28_a3" does not exist, skipping
+tag: ALTER TYPE
+
+=== #37 (line 41)
+create table w28_row (a int);
+--
+tag: CREATE TABLE
+
+=== #38 (line 42)
+create table w28_other (b int check ((null::w28_row) is null), c text default (null::w28_row)::text);
+--
+tag: CREATE TABLE
+
+=== #39 (line 43)
+drop table w28_row;
+--
+ERROR 2BP01 cannot drop table w28_row because other objects depend on it
+
+=== #40 (line 44)
+drop table w28_row cascade;
+--
+notice: NOTICE 00000 drop cascades to 2 other objects
+tag: DROP TABLE
+
+=== #41 (line 45)
+insert into w28_other (b) values (1);
+--
+tag: INSERT 0 1
+
+=== #42 (line 46)
+select b, c from w28_other;
+--
+columns: b (int4 23) | c (text 25)
+row: 1 | NULL
+tag: SELECT 1
+
+=== #43 (line 48)
+comment on language plpgsql is 'w28 comment';
+--
+tag: COMMENT
+
+=== #44 (line 49)
+select obj_description(oid, 'pg_language') from pg_language where lanname = 'plpgsql';
+--
+columns: obj_description (text 25)
+row: w28 comment
+tag: SELECT 1
+
+=== #45 (line 50)
+comment on procedural language plpgsql is null;
+--
+tag: COMMENT
+
+=== #46 (line 51)
+select obj_description(oid, 'pg_language') from pg_language where lanname = 'plpgsql';
+--
+columns: obj_description (text 25)
+row: NULL
+tag: SELECT 1
+
+=== #47 (line 52)
+comment on language w28_nope is null;
+--
+ERROR 42704 language "w28_nope" does not exist
+
+=== #48 (line 54)
+drop table w28_fit, w28_held, w28_other;
+--
+tag: DROP TABLE
+
+=== #49 (line 55)
+drop type w28_tm, w28_a3;
+--
+tag: DROP TYPE

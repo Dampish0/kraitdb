@@ -53,6 +53,10 @@ pub(super) fn wire(b: &Bound) -> Option<(u32,i16)> {
         _ => {}
     }
     let name = match &b.kind { Kind::Call(name,_) => name.as_str(), _ => return None };
+    if let Some(oid) = name.strip_prefix("#pseudo") {
+        let oid: u32 = oid.parse().ok()?;
+        return Some((oid,if oid == 2275 { -2 } else { -1 }));
+    }
     Some(match name {
         "pg_get_userbyid"|"current_user"|"current_role"|"user"|"session_user"|"current_database"|
         "current_schema"|"current_catalog"|"pg_encoding_to_char"|"pg_client_encoding"|"cast_name" => (19,64),
@@ -183,6 +187,7 @@ pub(super) fn format_type(oid: u32,modifier: Option<i64>) -> Option<String> {
 fn scalar_name(oid: u32,modifier: Option<i64>) -> Option<String> {
     if oid == Type::Citext.oid() { return Some("citext".to_string()); }
     if oid == Type::Hstore.oid() { return Some("hstore".to_string()); }
+    if let Some(t) = crate::ltree_ext::TYPES.iter().find(|t| t.oid() == oid) { return Some(t.name().to_string()); }
     if let Some(line) = fields(metadata::COMPOSITES,oid) { return Some(line.split('|').nth(1)?.to_string()); }
     let sql = fields(metadata::TYPES,oid)?.split('|').nth(2)?;
     if let Some(n) = modifier {
@@ -265,6 +270,8 @@ impl Engine {
                 let raw = n.schema.as_ref().map_or_else(|| n.name.clone(),|s| format!("{}\0{}",s,n.name));
                 let ids = self.candidates(&raw).ok()?;
                 if !ids.is_empty() { return if ids.len()==1 { ids.first().copied() } else { None }; }
+                let added = self.extension_named(n.schema.as_deref(),&n.name);
+                if !added.is_empty() { return if added.len()==1 { added.first().copied() } else { None }; }
                 if n.schema.as_deref().unwrap_or("pg_catalog") != "pg_catalog" { return None; }
                 if let Some(id) = methods::handler_oid(&n.name) { return Some(id); }
                 let mut matches = system::proc_lines().filter(|l| l.split('|').nth(1) == Some(n.name.as_str()));
@@ -308,7 +315,7 @@ impl Engine {
     pub(super) fn type_name(&self,ty: Type) -> String {
         let id = ty.element().unwrap_or(ty).oid();
         let suffix = if ty.element().is_some() { "[]" } else { "" };
-        match self.type_label(id).filter(|_| matches!(ty.element().unwrap_or(ty),Type::Named(_) | Type::Citext | Type::Hstore)) {
+        match self.type_label(id).filter(|_| matches!(ty.element().unwrap_or(ty),Type::Named(_) | Type::Citext | Type::Hstore | Type::Ltree | Type::Lquery | Type::Ltxtquery)) {
             Some(name) => format!("{}{}",name,suffix),
             None => ty.name().to_string(),
         }
@@ -325,7 +332,7 @@ impl Engine {
         }
         let (id,ty,suffix) = match self.objects.types.get(&oid) {
             Some(t) => (oid,t,""),
-            None => { let id = oid.checked_sub(1)?; (id,self.objects.types.get(&id)?,"[]") }
+            None => { let id = types::element_oid(oid); (id,self.objects.types.get(&id)?,"[]") }
         };
         let prefix = if self.type_visible(id,&ty.name) { String::new() }
             else { format!("{}.",quote(self.space_name(ty.schema))) };
@@ -465,7 +472,7 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
             if db.objects.functions.contains_key(&oid) || crate::extensions::member(oid) =>
             db.function_definition(oid,name).map_or(N,S),
         "pg_get_function_result"|"pg_get_function_arguments" => {
-            let mut f = fields(metadata::PROCS,oid).unwrap_or("").split('|');
+            let mut f = system::proc_line(oid).unwrap_or("").split('|');
             let args = f.nth(2).unwrap_or("");
             let result = f.next().unwrap_or("");
             let parts: Vec<_> = (if name=="pg_get_function_result" { result } else { args }).split_whitespace()
@@ -502,8 +509,8 @@ pub(super) fn apply(db: &Engine,name: &str,a: &[Value]) -> Result<Value,SqlError
         "brin_summarize_new_values"|"brin_summarize_range"|"brin_desummarize_range" => db.brin_call(name,a)?,
         "pg_type_is_visible" if db.objects.types.contains_key(&oid) => B(db.objects.types.get(&oid).is_some_and(|t| db.type_visible(oid,&t.name))),
         // The array types of named and relation row types.
-        "pg_type_is_visible" if db.objects.types.contains_key(&oid.wrapping_sub(1)) => B(db.objects.types.get(&oid.wrapping_sub(1))
-            .is_some_and(|t| db.type_visible(oid.wrapping_sub(1),&t.name))),
+        "pg_type_is_visible" if db.objects.types.contains_key(&types::element_oid(oid)) => B(db.objects.types.get(&types::element_oid(oid))
+            .is_some_and(|t| db.type_visible(types::element_oid(oid),&t.name))),
         // The row type of a table or view, and its array type.
         "pg_type_is_visible" if db.tables.of(oid).is_some() && oid >= 16384 => B(db.visible(oid)),
         "pg_type_is_visible" if oid & 0x4000_0000 != 0 && db.tables.of(oid & !0x4000_0000).is_some() =>

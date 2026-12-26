@@ -52,6 +52,8 @@ pub(crate) enum Form {
     Field(Box<Node>,String),
     /// With the collation's name as SQL writes it.
     Collate(Box<Node>,String),
+    /// The words of an SQL/XML form, each run of them before an argument.
+    Xml(Vec<(String,Option<Node>)>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -477,11 +479,15 @@ impl<'a> Reader<'a> {
     /// `left op ANY (array)`.
     fn each(&self, symbol: &str, all: bool, left: Node, right: Node) -> Option<Node> {
         let element = if right.ty == UNKNOWN { UNKNOWN } else { Some(self.db.element_of(self.db.under(right.ty).0)).filter(|e| *e != 0)? };
-        let found = self.db.builtin_operator(symbol,Some(left.ty),element)?;
-        let array = self.db.array_over(*found.args.get(1)?);
-        if array == 0 || found.result != 16 { return None; }
-        let args = self.every(vec![left,right],&[*found.args.first()?,array])?;
-        let symbol = self.shown_operator(symbol,&found.args);
+        let added = crate::extension_schemas::operator_types(symbol,Some(left.ty),element).filter(|f| self.db.extension_installed(f.0));
+        let (types,result) = match added {
+            Some((_,types,result)) => (types.to_vec(),result),
+            None => { let found = self.db.builtin_operator(symbol,Some(left.ty),element)?; (found.args,found.result) }
+        };
+        let array = self.db.array_over(*types.get(1)?);
+        if array == 0 || result != 16 { return None; }
+        let args = self.every(vec![left,right],&[*types.first()?,array])?;
+        let symbol = self.shown_operator(symbol,&types);
         Some(make(Form::Each { symbol,all,args },16))
     }
 
@@ -496,6 +502,7 @@ impl<'a> Reader<'a> {
             Form::Call(c) => any(&c.args),
             Form::Cast { arg,.. } | Form::Not(arg) | Form::IsNull(arg,_) | Form::Is(arg,_) | Form::Field(arg,_) | Form::Collate(arg,_) => self.varies(arg),
             Form::Rows { left,right,.. } => any(left) || any(right),
+            Form::Xml(pieces) => pieces.iter().any(|p| p.1.as_ref().map_or(false,|n| self.varies(n))),
             Form::Case { arg,whens,other } => arg.as_ref().map_or(false,|a| self.varies(a)) || self.varies(other) ||
                 whens.iter().any(|(a,b)| self.varies(a) || self.varies(b)),
             Form::Get { base,axes } => self.varies(base) || axes.iter().any(|(a,b)|
@@ -611,7 +618,13 @@ impl<'a> Reader<'a> {
                 let symbol = match (negated,case_insensitive) { (false,false) => "~~", (true,false) => "!~~", (false,true) => "~~*", (true,true) => "!~~*" };
                 self.operator(symbol,Some(left),right,Some(at))?
             }
-            ExprKind::Cast { operand,type_name } => self.convert(operand,type_name)?,
+            ExprKind::Cast { operand,type_name } => {
+                let node = self.convert(operand,type_name)?;
+                match &operand.kind {
+                    ExprKind::Function { name,.. } if name == "#xmlserialize" => serialized(node)?,
+                    _ => node,
+                }
+            }
             ExprKind::Case { operand,whens,else_result } => {
                 let arg = match operand {
                     Some(e) => { let n = self.expr(e)?; Some(if n.ty == UNKNOWN { self.coerce(n,TEXT,false)? } else { n }) }
@@ -726,10 +739,106 @@ impl<'a> Reader<'a> {
         Some(make(Form::Shaped(shape,self.every(args,&found.args)?),found.result))
     }
 
+    /// An argument of an SQL/XML form, as the type that the form takes it in.
+    fn xml_arg(&mut self, arg: &sql::Expr, ty: u32) -> Option<Node> {
+        let node = self.expr(arg)?;
+        if ty == UNKNOWN { Some(node) } else { self.coerce(node,ty,false) }
+    }
+
+    /// The `#xml` calls that the parser makes, written back as SQL.
+    fn xml_form(&mut self, name: &str, args: &[sql::Expr]) -> Option<Node> {
+        const XML: u32 = 142;
+        let word = |i: usize| match args.get(i).map(|a| &a.kind) { Some(ExprKind::String(s)) => Some(s.as_str()),_ => None };
+        let column = |e: &sql::Expr| match &e.kind { ExprKind::Column { name,.. } => Some(name.clone()),_ => None };
+        let mut pieces: Vec<(String,Option<Node>)> = Vec::new();
+        let mut ty = XML;
+        match name {
+            "#xmlparse" => {
+                let kept = if args.len() > 2 { " PRESERVE WHITESPACE)" } else { " STRIP WHITESPACE)" };
+                pieces.push((format!("XMLPARSE({} ",word(0)?.to_uppercase()),Some(self.xml_arg(args.get(1)?,TEXT)?)));
+                pieces.push((kept.to_string(),None));
+            }
+            "#xmlserialize" => {
+                // `serialized` fills in the type.
+                ty = TEXT;
+                pieces.push((format!("XMLSERIALIZE({} ",word(0)?.to_uppercase()),Some(self.xml_arg(args.get(1)?,XML)?)));
+                pieces.push((" AS text NO INDENT)".to_string(),None));
+            }
+            "#xmlelement" => {
+                let count = match args.get(1).map(|a| &a.kind) { Some(ExprKind::Number(n)) => n.parse::<usize>().ok()?,_ => return None };
+                let start = format!("XMLELEMENT(NAME {}",super::deparse::quote(word(0)?));
+                let mut rest = args.get(2..)?.iter();
+                pieces.push((start,None));
+                for i in 0..count {
+                    let (label,value) = (rest.next()?,rest.next()?);
+                    let label = match &label.kind { ExprKind::String(s) => s.clone(),_ => column(value)? };
+                    let lead = if i == 0 { ", XMLATTRIBUTES(".to_string() } else { format!(", ") };
+                    pieces.push((lead,Some(self.xml_arg(value,UNKNOWN)?)));
+                    pieces.push((format!(" AS {}",super::deparse::quote(&label)),None));
+                }
+                if count > 0 { pieces.push((")".to_string(),None)); }
+                for content in rest { pieces.push((", ".to_string(),Some(self.xml_arg(content,UNKNOWN)?))); }
+                pieces.push((")".to_string(),None));
+            }
+            "#xmlforest" => {
+                for (i,pair) in args.chunks(2).enumerate() {
+                    let value = pair.get(1)?;
+                    let label = match &pair.first()?.kind { ExprKind::String(s) => s.clone(),_ => column(value)? };
+                    let lead = if i == 0 { "XMLFOREST(" } else { ", " };
+                    pieces.push((lead.to_string(),Some(self.xml_arg(value,UNKNOWN)?)));
+                    pieces.push((format!(" AS {}",super::deparse::quote(&label)),None));
+                }
+                pieces.push((")".to_string(),None));
+            }
+            "#xmlpi" => {
+                let start = format!("XMLPI(NAME {}",super::deparse::quote(word(0)?));
+                pieces.push((start,None));
+                if let Some(value) = args.get(1) { pieces.push((", ".to_string(),Some(self.xml_arg(value,TEXT)?))); }
+                pieces.push((")".to_string(),None));
+            }
+            "#xmlroot" => {
+                pieces.push(("XMLROOT(".to_string(),Some(self.xml_arg(args.first()?,XML)?)));
+                let version = args.get(1)?;
+                if matches!(version.kind,ExprKind::Null) {
+                    pieces.push((", VERSION NO VALUE".to_string(),None));
+                } else {
+                    pieces.push((", VERSION ".to_string(),Some(self.xml_arg(version,TEXT)?)));
+                }
+                let standalone = match word(2)? {
+                    "yes" => ", STANDALONE YES)",
+                    "no" => ", STANDALONE NO)",
+                    "novalue" => ", STANDALONE NO VALUE)",
+                    _ => ")",
+                };
+                pieces.push((standalone.to_string(),None));
+            }
+            "#xmlexists" => {
+                ty = 16;
+                pieces.push(("XMLEXISTS((".to_string(),Some(self.xml_arg(args.first()?,TEXT)?)));
+                pieces.push((") PASSING (".to_string(),Some(self.xml_arg(args.get(1)?,XML)?)));
+                pieces.push(("))".to_string(),None));
+            }
+            "#xmlisdocument" => {
+                let arg = self.xml_arg(args.first()?,XML)?;
+                return Some(make(Form::Is(Box::new(arg),"DOCUMENT"),16));
+            }
+            "#xmlconcat" => {
+                for (i,arg) in args.iter().enumerate() {
+                    let lead = if i == 0 { "XMLCONCAT(" } else { ", " };
+                    pieces.push((lead.to_string(),Some(self.xml_arg(arg,XML)?)));
+                }
+                pieces.push((")".to_string(),None));
+            }
+            _ => return None,
+        }
+        Some(make(Form::Xml(pieces),ty))
+    }
+
     fn function(&mut self, name: &str, args: &[sql::Expr], star: bool, distinct: bool, at: usize, options: Option<&sql::Options>) -> Option<Node> {
         let next = self.token(at).map_or("",|n| self.word(n.saturating_add(1))).to_string();
         let here = self.token(at).map_or("",|n| self.word(n)).to_string();
         match name {
+            name if name.starts_with("#xml") => return self.xml_form(name,args),
             "#collate" => {
                 let ExprKind::String(name) = &args.get(1)?.kind else { return None; };
                 let arg = self.expr(args.first()?)?;
@@ -889,7 +998,12 @@ impl<'a> Reader<'a> {
                     if name != "count" { return None; }
                     (quote(name),Vec::new(),20,None,true)
                 } else {
-                    match self.db.builtin_function(name,&types).filter(|_| space.is_none()) {
+                    // citext has a `replace` and the like of its own.
+                    let own = self.db.extension_signature(local,&types).is_some_and(|(_,args,_)|
+                        args.iter().zip(&types).all(|(a,t)| a == t || *t == UNKNOWN) && args.iter().any(|a| types.contains(a)));
+                    let citext = Type::Citext.oid();
+                    match self.db.builtin_function(name,&types).filter(|_| space.is_none() && !own) {
+                        Some(_) if matches!(name,"min" | "max") && types == [citext] => (quote(name),vec![citext],citext,None,true),
                         Some(found) => (quote(name),found.args,found.result,found.pack,found.aggregate || found.window),
                         None => {
                             let (ext,args,result) = self.db.extension_signature(local,&types)?;
@@ -1378,6 +1492,33 @@ fn columns(t: &Tree, names: &[sql::Ident]) -> Vec<Col> {
         let name = names.get(n).map_or(name,|i| &i.name).clone();
         Col { bound: name.clone(),shown: name,ty: *ty,typmod: *typmod }
     }).collect()
+}
+
+/// `XMLSERIALIZE` under the cast that the parser puts over it. The type is
+/// part of the form, and only one with a modifier is also written as a cast.
+fn serialized(node: Node) -> Option<Node> {
+    fn typed(node: &mut Node, name: &str) -> Option<()> {
+        match &mut node.kind {
+            Form::Xml(pieces) => pieces.last_mut()?.0 = format!(" AS {} NO INDENT)",name),
+            Form::Cast { arg,.. } => typed(arg,name)?,
+            _ => return None,
+        }
+        Some(())
+    }
+    fn form(node: Node) -> Option<Node> {
+        match node.kind {
+            Form::Cast { arg,.. } => form(*arg),
+            _ => Some(node),
+        }
+    }
+    let (ty,typmod) = (node.ty,node.typmod);
+    let name = builtin::format_type(ty,Some(i64::from(typmod)))?;
+    let mut node = node;
+    typed(&mut node,&name)?;
+    if typmod != -1 { return Some(node); }
+    let mut inner = form(node)?;
+    inner.ty = ty;
+    Some(inner)
 }
 
 /// A type as `format_type` prints it.

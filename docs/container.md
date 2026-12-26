@@ -12,7 +12,7 @@ Give the bootstrap superuser `rattledb` a password and allow it with SCRAM, in B
 mkdir -p rattledb-conf && cd rattledb-conf
 umask 077
 read -r -s -p 'Password for rattledb: ' password; printf '\n'
-printf '%s\n' "$password" | docker run --rm -i ghcr.io/dampish0/rattledb:0.2.0-alpha --make-verifier rattledb > users.conf
+printf '%s\n' "$password" | docker run --rm -i ghcr.io/dampish0/rattledb:0.3.0-alpha --make-verifier rattledb > users.conf
 unset password
 cat > hba.conf <<'RULES'
 # TYPE  DATABASE  USER      ADDRESS  METHOD
@@ -23,7 +23,7 @@ chmod 644 users.conf hba.conf
 cd ..
 docker run -d --name rattledb -p 127.0.0.1:5432:5432 \
     -v "$PWD/rattledb-conf:/etc/rattledb:ro" -v rattledb-data:/var/lib/rattledb \
-    ghcr.io/dampish0/rattledb:0.2.0-alpha
+    ghcr.io/dampish0/rattledb:0.3.0-alpha
 ```
 
 The files must be readable by UID 65532; `users.conf` contains verifiers, not passwords. `postgres` is an alias of `rattledb` and needs the same rule. Connect with `psql -h 127.0.0.1 -U rattledb -d rattledb`, then create ordinary roles in SQL; see [authentication](auth.md) and [roles](roles.md).

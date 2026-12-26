@@ -50,6 +50,7 @@ pub(crate) enum AggFunc {
     /// `any_value`: the first value that is not NULL.
     Any,
     StringAgg,
+    XmlAgg,
     CountStar,
     Count,
     Sum,
@@ -420,6 +421,14 @@ pub(crate) fn resolve_type(type_name: &TypeName) -> Result<(Type, Option<usize>)
     Ok((ty, None))
 }
 
+/// The OID of a pseudo-type that a NULL can be cast to.
+fn pseudo_type(name: &str) -> Option<u32> {
+    match name {
+        "anyarray" => Some(2277), "anyelement" => Some(2283), "any" => Some(2276),
+        "record" => Some(2249), "cstring" => Some(2275), _ => None,
+    }
+}
+
 /// Whether the type's modifier is the precision of its seconds, and no more.
 pub(crate) fn timed(scalar: Type) -> bool { matches!(scalar, Type::Time | Type::Timetz | Type::Timestamp | Type::Timestamptz) }
 
@@ -488,6 +497,8 @@ fn figure_name(expr: &Expr) -> (Option<String>, u8) {
         ExprKind::Function { name, args, .. } if name == "#json format" => args.first().map(figure_name).unwrap_or((None,0)),
         ExprKind::Function { name, .. } if name.starts_with("#json") =>
             crate::json_sql::label(name).map_or((None,0), |n| (Some(n.to_string()),2)),
+        ExprKind::Function { name, .. } if name == "#xmlisdocument" => (None,0),
+        ExprKind::Function { name, .. } if name.starts_with("#xml") => (name.strip_prefix('#').map(String::from),2),
         ExprKind::Function { name, .. } => (Some(name.split_once('\0').map_or_else(
             || name.trim_start_matches(sql::WRITTEN), |p| p.1).to_string()), 2),
         // A bit string literal is a cast only inside the server.
@@ -551,7 +562,7 @@ pub(crate) struct Binder<'a> {
     pub(crate) ready: Vec<Bound>,
 }
 
-fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) -> SqlError {
+pub(super) fn not_exist_operator(left: Type, symbol: &str, right: Type, position: usize) -> SqlError {
     SqlError::at(
         codes::UNDEFINED_FUNCTION,
         format!("operator does not exist: {} {} {}", left.name(), symbol, right.name()),
@@ -567,6 +578,7 @@ fn not_exist_prefix(symbol: &str, ty: Type, position: usize) -> SqlError {
 
 pub(crate) fn not_exist_function(name: &str, args: &[Bound], position: usize) -> SqlError {
     let types: Vec<&str> = args.iter().map(|a| a.ty.name()).collect();
+    let name = name.strip_prefix("#ext").unwrap_or(name);
     SqlError::at(
         codes::UNDEFINED_FUNCTION,
         format!("function {}({}) does not exist", name, types.join(", ")),
@@ -623,6 +635,9 @@ impl<'a> Binder<'a> {
         }
         if self.clause=="trigger WHEN condition" {
             return Err(SqlError::at("0A000","cannot use subquery in trigger WHEN condition".to_string(),at));
+        }
+        if self.clause==crate::copy::FILTER {
+            return Err(SqlError::at("0A000","cannot use subquery in COPY FROM WHERE condition".to_string(),at));
         }
         let engine = self.engine.ok_or_else(|| SqlError::at(codes::FEATURE_NOT_SUPPORTED,
             format!("cannot use subquery in {}", if self.clause=="statistics expressions" { "statistics expression" } else { self.clause }), at))?;
@@ -706,8 +721,10 @@ impl<'a> Binder<'a> {
                 };
                 if !crate::operator_call::is_comparison(op.symbol()) || self.has_operator(op.symbol()) {
                     let element = right.ty;
-                    let array = Bound::new(Kind::ArrayQuery(plan.clone()), element.array(), pos);
-                    if let Some(found) = self.user_quantified(op.symbol(), left.clone(), array, element, *all, at)? {
+                    let mut pair = [left.clone(), Bound::new(Kind::ArrayQuery(plan.clone()), element.array(), pos)];
+                    self.quantified_operands(op.symbol(), &mut pair, at)?;
+                    let [value, array] = pair;
+                    if let Some(found) = self.user_quantified(op.symbol(), value, array, element, *all, at)? {
                         return Ok(found);
                     }
                 }
@@ -836,6 +853,13 @@ impl<'a> Binder<'a> {
                 self.like(a, p, escape.as_deref(), *negated, *case_insensitive, at, pos)
             }
             ExprKind::Cast { operand, type_name } => {
+                // A NULL of a pseudo-type: clients see that type, and no value is of it.
+                if let (ExprKind::Null,Some(oid)) = (&operand.kind,pseudo_type(&type_name.name)) {
+                    let null = Bound::new(Kind::Const(Value::Null),Type::Text,pos);
+                    // PostgreSQL returns a NULL of anyelement or "any" as text.
+                    if matches!(oid,2283|2276) { return Ok(null); }
+                    return Ok(Bound::new(Kind::Call(format!("#pseudo{}",oid),vec![null]),Type::Text,pos));
+                }
                 if let (ExprKind::Param(n), Some(engine)) = (&operand.kind, self.engine) {
                     let declared = engine.declared_oid(*n);
                     if let Some(oid) = crate::params::wire_alias(&type_name.name).filter(|&oid| matches!(declared,0|705) || declared == oid) {
@@ -862,8 +886,10 @@ impl<'a> Binder<'a> {
                     Some(db) => db.cast_type(type_name)?,
                     None => crate::named::stored_type(type_name)?,
                 };
+                if let Some(db) = self.engine { db.warn_precision(ty,type_name); }
                 if domain != 0 {
-                    let b = self.bind(operand)?;
+                    let mut b = self.bind(operand)?;
+                    self.infer_domain(&mut b,domain,ty)?;
                     let value = self.cast(b,ty,max_length,at,pos)?;
                     return Ok(Bound::new(Kind::Call(format!("#domain{}",domain),vec![value]),ty,pos));
                 }
@@ -872,6 +898,9 @@ impl<'a> Binder<'a> {
                         let value = self.array_expr(args,Some(t),pos)?;
                         return self.cast(value,ty,max_length,at,pos);
                     }
+                }
+                if matches!(&operand.kind, ExprKind::Function { name, .. } if name == "#xmlserialize") {
+                    return self.xml_serialize(operand, ty, max_length, at, pos);
                 }
                 let b = self.bind(operand)?;
                 if ty == Type::Text {
@@ -890,6 +919,7 @@ impl<'a> Binder<'a> {
                 _ => Err(crate::scalar::bad()),
             },
             ExprKind::Function { name, args, .. } if name.starts_with("#json") => self.sql_json(name, args, at, pos),
+            ExprKind::Function { name, args, .. } if name.starts_with("#xml") => self.sql_xml(name, args, at, pos),
             ExprKind::Function { name, args, builtin: true, .. } if name == "#collate" => self.collate(args, at),
             ExprKind::Function { name, args, .. } if name.starts_with(crate::rules::PATH) => {
                 let (inner, db) = (args.first().ok_or_else(crate::scalar::bad)?, self.engine.ok_or_else(crate::scalar::bad)?);
@@ -901,6 +931,10 @@ impl<'a> Binder<'a> {
             ExprKind::Function { name, args, .. } if name == "#collation_for" || name == "pg_collation_for" && args.len() == 1 => self.collation_for(args, pos),
             ExprKind::Function { name, args, builtin, .. } if !*builtin && now_precision(name, args).is_some() => {
                 let (ty, n) = now_precision(name, args).unwrap_or((Type::Timestamptz, 6));
+                if let (Some(db),Some(Expr { kind: ExprKind::Number(raw), .. })) = (self.engine,args.first()) {
+                    let written = TypeName { name: String::new(), modifiers: raw.parse().into_iter().collect(), dimensions: 0, position: 0 };
+                    db.warn_precision(ty,&written);
+                }
                 let b = self.function(name, &[], false, false, false, at, pos, &sql::Options::default())?;
                 self.cast(b, ty, Some(n), at, pos)
             }
@@ -1213,7 +1247,8 @@ impl<'a> Binder<'a> {
         if matches!(to.element().unwrap_or(to),Type::Named(_)) && b.ty != to {
             if let Some(db) = self.engine {
                 if let Kind::Const(v) = &b.kind {
-                    let value = db.named_value(to,v).map_err(|e| e.or_at(b.pos))?;
+                    let value = if coercion == Coercion::Explicit { db.named_cast(to,v) } else { db.named_value(to,v) }
+                        .map_err(|e| e.or_at(b.pos))?;
                     if b.ty == Type::Unknown { db.note_literal_type(to); }
                     return Ok(Some(Bound::new(Kind::Const(value),to,pos)));
                 }
@@ -1221,7 +1256,10 @@ impl<'a> Binder<'a> {
                     if b.ty == Type::Unknown { db.infer(n,to.oid(),b.pos)?; }
                 }
             }
-            return Ok(Some(Bound::new(Kind::Call("#named".to_string(),vec![b]),to,pos)));
+            let mut args = vec![b];
+            // A written cast cuts strings that an assignment refuses.
+            if coercion == Coercion::Explicit { args.push(Bound::new(Kind::Const(Value::Bool(true)),Type::Bool,pos)); }
+            return Ok(Some(Bound::new(Kind::Call("#named".to_string(),args),to,pos)));
         }
         let typmod = typmod_of(to, max_length);
         // An integer becomes the rightmost bits, not the first ones.
@@ -1244,6 +1282,12 @@ impl<'a> Binder<'a> {
                 let value = match value {
                     Value::Text(s) if to == Type::Interval && max_length.is_some() => types::parse_interval_of(s, typmod)
                         .map_err(|e| e.or_at(b.pos))?,
+                    // xmloption decides whether it has to be a document. A rebound
+                    // DEFAULT was checked when it was made.
+                    Value::Text(s) if scalar == Type::Xml => match self.engine {
+                        Some(db) => types::parse_in(to, s, db.clock()?),
+                        None => parse_text(to, s),
+                    }.map_err(|e| e.or_at(b.pos))?,
                     Value::Text(s) if to.temporal().is_some() || to == Type::Timetz || to.element().is_some() || to.family().is_some() => {
                         // A DEFAULT is rebound without an engine. Literals that
                         // depend on the session wait until it's known.
@@ -1332,6 +1376,11 @@ impl<'a> Binder<'a> {
 
     /// An explicit cast, `x::type` or `CAST(x AS type)`.
     fn cast(&mut self, b: Bound, to: Type, max_length: Option<usize>, at: usize, pos: usize) -> Result<Bound, SqlError> {
+        // A cast of a pseudo-type's NULL leaves the pseudo-type.
+        let b = match &b.kind {
+            Kind::Call(name,args) if name.starts_with("#pseudo") => args.first().cloned().unwrap_or(b),
+            _ => b,
+        };
         let b = match to {
             Type::Text => named(b),
             Type::Int4 | Type::Int8 => crate::builtin_domains::numbered(b),
@@ -1367,8 +1416,24 @@ impl<'a> Binder<'a> {
         }
     }
 
+    /// A parameter of no type yet that goes into the domain `domain` is of the
+    /// domain, as PostgreSQL reports it; its values have the base type `ty`.
+    fn infer_domain(&self, b: &mut Bound, domain: u32, ty: Type) -> Result<(), SqlError> {
+        if domain == 0 || b.ty != Type::Unknown || crate::builtin_domains::is(domain) { return Ok(()); }
+        let (Some(db),Kind::Param(n)) = (self.engine,&b.kind) else { return Ok(()); };
+        let Some((own,_)) = db.user_parameter(domain) else { return Ok(()); };
+        // An array column of a domain over a single value takes the domain's array.
+        let array = ty.element().is_some() && own.element().is_none();
+        let oid = if array { domain.saturating_add(1) } else { domain };
+        db.infer(*n,oid,b.pos)?;
+        b.ty = ty;
+        Ok(())
+    }
+
     /// Converts a value for a column in `INSERT` or `UPDATE`.
     pub fn assign(&mut self, b: Bound, column: &ColumnDef) -> Result<Bound, SqlError> {
+        let mut b = b;
+        self.infer_domain(&mut b,column.domain,column.ty)?;
         let (from, pos) = (b.ty, b.pos);
         let coerced = if crate::builtin_domains::is(column.domain) {
             self.builtin_coerce(b, column.domain, column.ty.element().is_some(), false)?
@@ -1463,6 +1528,7 @@ impl<'a> Binder<'a> {
         };
         if let Some(found) = crate::geometry::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
         if let Some(found) = crate::hstore_ext::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
+        if let Some(found) = crate::ltree_ext::operator(self, op.symbol(), &l, &r, at)? { return Ok(found); }
         if let symbol @ ("~~" | "!~~" | "~~*" | "!~~*") = op.symbol() {
             return self.like(l, r, None, symbol.starts_with('!'), symbol.ends_with('*'), at, pos);
         }
@@ -1627,8 +1693,11 @@ impl<'a> Binder<'a> {
     /// Resolves the operand types of a comparison, PostgreSQL's way.
     pub(super) fn comparison_operands(&mut self, l: Bound, r: Bound, symbol: &str, at: usize) -> Result<(Bound, Bound), SqlError> {
         use Type::*;
-        if matches!(l.ty, Json | JsonPath) || matches!(r.ty, Json | JsonPath) {
+        if matches!(l.ty, Json | JsonPath | Xml) || matches!(r.ty, Json | JsonPath | Xml) {
             return Err(not_exist_operator(l.ty,symbol,r.ty,at));
+        }
+        if l.ty.element() == Some(Xml) && r.ty.element() == Some(Xml) {
+            return Err(SqlError::new("42883", "could not identify an equality operator for type xml".to_string()));
         }
         // A literal beside an `oid`, `name` or `reg*` value is read as one.
         let (l, r) = if r.ty == Unknown {
@@ -1929,7 +1998,7 @@ impl<'a> Binder<'a> {
         let stats = crate::stats::pair(name);
         let mine = self.engine.map_or(false,|db| db.has_aggregate(name));
         let aggregate = mine || opts.within || stats.is_some() || matches!(name, "every" | "array_agg" | "range_agg" | "range_intersect_agg" |
-            "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "bool_or" | "bool_and" | "any_value"
+            "bit_and" | "bit_or" | "bit_xor" | "count" | "sum" | "min" | "max" | "avg" | "string_agg" | "xmlagg" | "bool_or" | "bool_and" | "any_value"
             | "stddev" | "stddev_pop" | "stddev_samp" | "variance" | "var_pop" | "var_samp"
             ) || crate::json_sql::aggregate(name).is_some();
         let old = self.srfs.len();
@@ -2020,6 +2089,7 @@ impl<'a> Binder<'a> {
         }
         if let Some(symbol) = name.strip_prefix("#any").or_else(|| name.strip_prefix("#all")) {
             self.beside_any(&mut bound)?;
+            self.quantified_operands(symbol, &mut bound, at)?;
             if let [left, array] = bound.as_slice() {
                 if let Some(element) = array.ty.element().filter(|_| !crate::operator_call::is_comparison(symbol) || self.has_operator(symbol)) {
                     let all = name.starts_with("#all");
@@ -2135,7 +2205,7 @@ impl<'a> Binder<'a> {
                 (AggFunc::FloatStats(op),Some(self.coerce_implicit(y,Type::Float8)?),
                     if op == "regr_count" { Type::Int8 } else { Type::Float8 })
             } else { self.aggregate_signature(name, star, bound, at)? };
-            if distinct && matches!(func,AggFunc::Any | AggFunc::Collect | AggFunc::StringAgg | AggFunc::JsonArray(..) | AggFunc::JsonObject(..)) {
+            if distinct && matches!(func,AggFunc::Any | AggFunc::Collect | AggFunc::StringAgg | AggFunc::XmlAgg | AggFunc::JsonArray(..) | AggFunc::JsonObject(..)) {
                 for b in arg.iter().chain(separator.iter()) {
                     if !order.iter().any(|k| k.bound == *b) {
                         order.push(crate::SortKey { bound:b.clone(), descending:false, nulls_first:false });
@@ -2343,6 +2413,10 @@ impl<'a> Binder<'a> {
                 let order: Vec<usize> = (0..bound.len()).collect();
                 self.common_domain(&mut bound,&order,context)?;
                 let ty = common_type(&bound, context)?;
+                let of = ty.element().unwrap_or(ty);
+                if name != "coalesce" && (matches!(of, Type::Json | Type::JsonPath | Type::Xid | Type::Xml) || of.geo().is_some()) {
+                    return Err(SqlError::new("42883", format!("could not identify a comparison function for type {}", ty.name())));
+                }
                 let mut coerced = Vec::new();
                 for b in bound {
                     coerced.push(self.coerce_implicit(b, ty)?);
@@ -2431,6 +2505,8 @@ impl<'a> Binder<'a> {
             }
             "string_agg" if arg.ty == Bytea => Ok((AggFunc::StringAgg,Some(arg),Bytea)),
             "string_agg" => Ok((AggFunc::StringAgg, Some(self.coerce_implicit(arg, Text)?), Text)),
+            "xmlagg" if matches!(arg.ty, Type::Xml | Type::Unknown) =>
+                Ok((AggFunc::XmlAgg, Some(self.coerce_implicit(arg, Type::Xml)?), Type::Xml)),
             "every" | "bool_and" | "bool_or" if matches!(arg.ty, Unknown | Bool) => {
                 let func = if name != "bool_or" { AggFunc::BoolAnd } else { AggFunc::BoolOr };
                 Ok((func, Some(self.coerce_implicit(arg, Bool)?), Bool))

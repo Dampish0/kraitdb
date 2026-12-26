@@ -126,6 +126,17 @@ fn encode(mut out: Vec<u8>, row: &[Value]) -> Result<Vec<u8>, SqlError> {
                 out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
                 out.extend_from_slice(&bytes);
             }
+            Value::Ltree(_) | Value::Lquery(_) | Value::Ltxtquery(_) => {
+                let bytes = types::send(v)?;
+                out.push(match v { Value::Ltree(_) => 54, Value::Lquery(_) => 55, _ => 56 });
+                out.extend_from_slice(&u32::try_from(bytes.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
+            Value::Xml(s) => {
+                out.push(53);
+                out.extend_from_slice(&u32::try_from(s.len()).map_err(|_| large())?.to_le_bytes());
+                out.extend_from_slice(s.as_bytes());
+            }
             Value::Money(n) => {
                 out.push(42);
                 out.extend_from_slice(&n.to_le_bytes());
@@ -270,6 +281,15 @@ fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
                 let text = String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?;
                 if tag == 8 { Value::Bpchar(text) } else { Value::Text(text) }
             }
+            tag @ 54..=56 => {
+                let ty = match tag {
+                    54 => types::Type::Ltree,
+                    55 => types::Type::Lquery,
+                    _ => types::Type::Ltxtquery,
+                };
+                let n = input.word()? as usize;
+                types::receive(ty, input.take(n)?).map_err(|_| corrupt())?
+            }
             35 => {
                 let n = input.word()? as usize;
                 Value::Citext(String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?)
@@ -335,6 +355,10 @@ fn decode(bytes: &[u8],depth: usize) -> Result<Vec<Value>,SqlError> {
             }
             33 => Value::Xid(input.word()?),
             42 => Value::Money(input.long()? as i64),
+            53 => {
+                let n = input.word()? as usize;
+                Value::Xml(String::from_utf8(input.take(n)?.to_vec()).map_err(|_| corrupt())?)
+            }
             34 => {
                 let block = input.word()?;
                 Value::Tid(block,u16::try_from(input.word()?).map_err(|_| corrupt())?)

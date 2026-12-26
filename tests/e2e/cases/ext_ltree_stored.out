@@ -1,0 +1,279 @@
+# Expected output recorded from PostgreSQL 17.11 by run.py --record.
+# The reference rattleDB must match. Re-record instead of editing by hand.
+
+=== #1 (line 2)
+DROP VIEW IF EXISTS lts_v;
+--
+notice: NOTICE 00000 view "lts_v" does not exist, skipping
+tag: DROP VIEW
+
+=== #2 (line 3)
+DROP TABLE IF EXISTS lts;
+--
+notice: NOTICE 00000 table "lts" does not exist, skipping
+tag: DROP TABLE
+
+=== #3 (line 4)
+DROP EXTENSION IF EXISTS ltree CASCADE;
+--
+notice: NOTICE 00000 extension "ltree" does not exist, skipping
+tag: DROP EXTENSION
+
+=== #4 (line 5)
+CREATE EXTENSION ltree;
+--
+tag: CREATE EXTENSION
+
+=== #5 (line 6)
+CREATE TABLE lts (id int PRIMARY KEY, p ltree, ps ltree[], q lquery, x ltxtquery);
+--
+tag: CREATE TABLE
+
+=== #6 (line 7)
+INSERT INTO lts VALUES (1,'a.b.c','{a.b,c}','a.*{1,2}.!d|e@*','b & !(d | e)'),(2,'a-1.b_2',NULL,'*.b%','a%'),(3,'','{}','x{0}','z'),(4,NULL,'{a.b,NULL}',NULL,NULL);
+--
+tag: INSERT 0 4
+
+=== #7 (line 8)
+SELECT id, p::text, ps::text, q::text, x::text, nlevel(p) FROM lts ORDER BY id;
+--
+columns: id (int4 23) | p (text 25) | ps (text 25) | q (text 25) | x (text 25) | nlevel (int4 23)
+row: 1 | a.b.c | {a.b,c} | "a.*{1,2}.!d|e@*" | "b & !( d | e )" | 3
+row: 2 | a-1.b_2 | NULL | *.b% | a% | 2
+row: 3 | "" | {} | x{0} | z | 0
+row: 4 | NULL | {a.b,NULL} | NULL | NULL | NULL
+tag: SELECT 4
+
+=== #8 (line 9)
+CREATE VIEW lts_v AS SELECT id, p ^@ 'b & c'::ltxtquery AS a, p ^~ 'a.*' AS b, p ^@> 'a.b.c.d' AS c, p ^<@ 'a' AS d, p ^? '{a.*,z}'::lquery[] AS e, p @ 'b' AS f, p || 'z' AS g_ FROM lts WHERE p <> 'q';
+--
+tag: CREATE VIEW
+
+=== #9 (line 10)
+SELECT id, a, b, c, d, e, f, g_::text FROM lts_v ORDER BY id;
+--
+columns: id (int4 23) | a (bool 16) | b (bool 16) | c (bool 16) | d (bool 16) | e (bool 16) | f (bool 16) | g_ (text 25)
+row: 1 | t | t | t | t | t | t | a.b.c.z
+row: 2 | f | f | f | f | f | f | a-1.b_2.z
+row: 3 | f | f | t | f | f | f | z
+tag: SELECT 3
+
+=== #10 (line 11)
+SELECT pg_get_viewdef('lts_v'::regclass);
+--
+columns: pg_get_viewdef (text 25)
+row: " SELECT id,\n    (p ^@ 'b & c'::ltxtquery) AS a,\n    (p ^~ 'a.*'::lquery) AS b,\n    (p ^@> 'a.b.c.d'::ltree) AS c,\n    (p ^<@ 'a'::ltree) AS d,\n    (p ^? '{a.*,z}'::lquery[]) AS e,\n    (p @ 'b'::ltxtquery) AS f,\n    (p || 'z'::ltree) AS g_\n   FROM lts\n  WHERE (p <> 'q'::ltree);"
+tag: SELECT 1
+
+=== #11 (line 12)
+DROP EXTENSION ltree;
+--
+ERROR 2BP01 cannot drop extension ltree because other objects depend on it
+
+=== #12 (line 13)
+CREATE INDEX lts_hash ON lts USING hash (ps);
+--
+tag: CREATE INDEX
+
+=== #13 (line 14)
+CREATE INDEX lts_btree ON lts (ps);
+--
+tag: CREATE INDEX
+
+=== #14 (line 15)
+CREATE UNIQUE INDEX lts_both ON lts (p, id);
+--
+tag: CREATE INDEX
+
+=== #15 (line 16)
+SELECT id FROM lts WHERE ps = '{a.b,c}'::ltree[];
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #16 (line 17)
+SELECT id FROM lts WHERE ps > '{a}'::ltree[] ORDER BY ps;
+--
+columns: id (int4 23)
+row: 1
+row: 4
+tag: SELECT 2
+
+=== #17 (line 18)
+SELECT id FROM lts ORDER BY p NULLS FIRST;
+--
+columns: id (int4 23)
+row: 4
+row: 3
+row: 1
+row: 2
+tag: SELECT 4
+
+=== #18 (line 19)
+SELECT p::text, count(*) FROM lts GROUP BY p ORDER BY 1;
+--
+columns: p (text 25) | count (int8 20)
+row: "" | 1
+row: a-1.b_2 | 1
+row: a.b.c | 1
+row: NULL | 1
+tag: SELECT 4
+
+=== #19 (line 20)
+SELECT DISTINCT ps::text FROM lts ORDER BY 1;
+--
+columns: ps (text 25)
+row: {a.b,NULL}
+row: {a.b,c}
+row: {}
+row: NULL
+tag: SELECT 4
+
+=== #20 (line 21)
+SELECT a.id, b.id FROM lts a JOIN lts b ON a.p = b.p ORDER BY 1;
+--
+columns: id (int4 23) | id (int4 23)
+row: 1 | 1
+row: 2 | 2
+row: 3 | 3
+tag: SELECT 3
+
+=== #21 (line 22)
+CREATE TABLE lts_check (p ltree CHECK (p <@ 'top'), g int GENERATED ALWAYS AS (nlevel(p)) STORED, d ltree DEFAULT 'top.new');
+--
+tag: CREATE TABLE
+
+=== #22 (line 23)
+INSERT INTO lts_check(p) VALUES ('top.x.y');
+--
+tag: INSERT 0 1
+
+=== #23 (line 24)
+INSERT INTO lts_check(p) VALUES ('other');
+--
+ERROR 23514 new row for relation "lts_check" violates check constraint "lts_check_p_check"
+
+=== #24 (line 25)
+SELECT p::text, g, d::text FROM lts_check;
+--
+columns: p (text 25) | g (int4 23) | d (text 25)
+row: top.x.y | 3 | top.new
+tag: SELECT 1
+
+=== #25 (line 26)
+SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'lts_check'::regclass;
+--
+columns: pg_get_constraintdef (text 25)
+row: CHECK ((p <@ 'top'::ltree))
+tag: SELECT 1
+
+=== #26 (line 27)
+CREATE FUNCTION lts_up(ltree) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT subpath($1, 0, -1)::text $$;
+--
+tag: CREATE FUNCTION
+
+=== #27 (line 28)
+SELECT lts_up(p) FROM lts WHERE id = 1;
+--
+columns: lts_up (text 25)
+row: a.b
+tag: SELECT 1
+
+=== #28 (line 29)
+SELECT lts_up('');
+--
+ERROR 22023 invalid positions
+
+=== #29 (line 30)
+CREATE INDEX lts_expr ON lts (subpath(p, 0, 1)) WHERE nlevel(p) > 1;
+--
+tag: CREATE INDEX
+
+=== #30 (line 31)
+SELECT id FROM lts WHERE nlevel(p) > 1 AND subpath(p, 0, 1) = 'a' ORDER BY id;
+--
+columns: id (int4 23)
+row: 1
+tag: SELECT 1
+
+=== #31 (line 32)
+SELECT pg_get_indexdef('lts_expr'::regclass);
+--
+columns: pg_get_indexdef (text 25)
+row: CREATE INDEX lts_expr ON public.lts USING btree (subpath(p, 0, 1)) WHERE (nlevel(p) > 1)
+tag: SELECT 1
+
+=== #32 (line 33)
+CREATE TYPE lts_pair AS (p ltree, n int);
+--
+tag: CREATE TYPE
+
+=== #33 (line 34)
+SELECT (ROW('a.b', 2)::lts_pair).p::text;
+--
+columns: p (text 25)
+row: a.b
+tag: SELECT 1
+
+=== #34 (line 35)
+SELECT to_json(p), to_jsonb(ps) FROM lts ORDER BY id;
+--
+columns: to_json (? 114) | to_jsonb (? 3802)
+row: "\"a.b.c\"" | "[\"a.b\", \"c\"]"
+row: "\"a-1.b_2\"" | NULL
+row: "\"\"" | []
+row: NULL | "[\"a.b\", null]"
+tag: SELECT 4
+
+=== #35 (line 36)
+SELECT array_agg(p ORDER BY id)::text, min(id) FROM lts;
+--
+columns: array_agg (text 25) | min (int4 23)
+row: "{a.b.c,a-1.b_2,\"\",NULL}" | 1
+tag: SELECT 1
+
+=== #36 (line 37)
+SELECT typname, typcategory, typlen FROM pg_type WHERE typname IN ('ltree','lquery','ltxtquery','_ltree') ORDER BY 1;
+--
+columns: typname (name 19) | typcategory (char 18) | typlen (int2 21)
+row: _ltree | A | -1
+row: lquery | U | -1
+row: ltree | U | -1
+row: ltxtquery | U | -1
+tag: SELECT 4
+
+=== #37 (line 38)
+SELECT 'a.b'::ltree = 'a.b'::lquery;
+--
+ERROR 42883 operator does not exist: ltree = lquery [position 21]
+
+=== #38 (line 39)
+SELECT max(p) FROM lts;
+--
+ERROR 42883 function max(ltree) does not exist [position 8]
+
+=== #39 (line 40)
+DROP TYPE lts_pair;
+--
+tag: DROP TYPE
+
+=== #40 (line 41)
+DROP FUNCTION lts_up;
+--
+tag: DROP FUNCTION
+
+=== #41 (line 42)
+DROP VIEW lts_v;
+--
+tag: DROP VIEW
+
+=== #42 (line 43)
+DROP TABLE lts, lts_check;
+--
+tag: DROP TABLE
+
+=== #43 (line 44)
+DROP EXTENSION ltree;
+--
+tag: DROP EXTENSION

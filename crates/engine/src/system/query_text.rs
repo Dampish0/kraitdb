@@ -374,7 +374,7 @@ impl<'a> Printer<'a> {
                         if *together { self.put("ROWS FROM("); }
                         for (n,c) in calls.iter().enumerate() {
                             if n > 0 { self.put(", "); }
-                            let plain = matches!(c.kind,Form::Call(_) | Form::Shaped(..) | Form::Keyword(_) | Form::List(..));
+                            let plain = matches!(c.kind,Form::Call(_) | Form::Shaped(..) | Form::Keyword(_) | Form::List(..) | Form::Xml(_));
                             if plain { self.expr(c,true)?; } else {
                                 self.put("CAST(");
                                 self.expr(c,true)?;
@@ -475,6 +475,7 @@ impl<'a> Printer<'a> {
                 Around::Other => false,
                 _ => true,
             },
+            Form::Is(_,"DOCUMENT") => true,
             Form::Query { .. } | Form::IsNull(..) | Form::Is(..) | Form::Distinct(_) => !matches!(around,Around::Op(..) | Around::Other),
             Form::And(_) | Form::Not(_) => matches!(around,Around::And | Around::Or),
             Form::Or(_) => matches!(around,Around::Or),
@@ -595,6 +596,12 @@ impl<'a> Printer<'a> {
                 self.put(if *not { " IS NOT NULL" } else { " IS NULL" });
                 self.close();
             }
+            // The only one that PostgreSQL always writes this way.
+            Form::Is(arg,"DOCUMENT") => {
+                if self.pretty { self.put("("); }
+                self.expr(arg,true)?;
+                self.put(if self.pretty { ") IS DOCUMENT" } else { " IS DOCUMENT" });
+            }
             Form::Is(arg,text) => {
                 self.open();
                 self.part(arg,false,Around::Other)?;
@@ -689,6 +696,12 @@ impl<'a> Printer<'a> {
                 self.put(&format!(".{}",quote(name)));
             }
             Form::Shaped(shape,args) => self.shaped(*shape,args)?,
+            Form::Xml(pieces) => {
+                for (words,arg) in pieces {
+                    self.put(words);
+                    if let Some(arg) = arg { self.expr(arg,true)?; }
+                }
+            }
             Form::Collate(arg,name) => {
                 self.open();
                 self.part(arg,implicit,Around::Other)?;

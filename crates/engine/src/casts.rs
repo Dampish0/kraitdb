@@ -32,7 +32,10 @@ pub(super) fn load(objects: &mut functions_user::Catalog, oid: u32, bytes: &[u8]
     let statement = String::from_utf8(statement.to_vec()).map_err(|_| invalid())?;
     let parsed = parse_utility(&statement).map_err(|_| invalid())?;
     let Utility::Object(ObjectCommand::CreateCast(def)) = parsed else { return Err(invalid()); };
-    objects.casts.insert(oid, Arc::new(Cast { function, def: *def, statement }));
+    let mut def = *def;
+    signature::restore_all(std::iter::once(&mut def.source))?;
+    signature::restore_all(std::iter::once(&mut def.target))?;
+    objects.casts.insert(oid, Arc::new(Cast { function, def, statement }));
     Ok(true)
 }
 

@@ -243,8 +243,10 @@ session with `25P04`. Zero disables
 lock_timeout. Negative timeouts and a zero deadlock_timeout raise
 `22023` as in PostgreSQL. The commit-time wait for the installer also
 honours cancellation and disconnect. After deadlock_timeout (default one second), a waiter
-walks current blocker edges under the mutex. A cycle returning to the
-waiter raises `40P01` and removes that request before waking peers.
+walks current blocker edges under the mutex. If a cycle returns to the
+waiter and exists only because of the order of a lock's line, the waiter
+behind passes the one ahead, as PostgreSQL reorders its queue. Any other
+cycle raises `40P01` and removes that request before waking peers.
 
 pg_locks follows PostgreSQL's shape. Each transaction with an ID holds
 `transactionid` ExclusiveLock on it. Row locks live in tuples, so

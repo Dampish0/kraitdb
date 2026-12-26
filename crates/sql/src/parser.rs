@@ -15,6 +15,7 @@ mod dml;
 mod explain;
 mod expr;
 mod json;
+mod xml;
 mod query;
 mod rule;
 mod schema;
@@ -549,6 +550,12 @@ impl<'a> Parser<'a> {
                     return Ok(Statement::Setting { command, name: "client_encoding".to_string(), value: None });
                 }
                 "client_encoding".to_string()
+            } else if set && self.is_kw("xml") && self.is_kw_n(1,"option") {
+                self.bump();
+                self.bump();
+                let word = self.label()?.to_ascii_lowercase();
+                if !matches!(word.as_str(),"document" | "content") { return Err(self.unexpected()); }
+                return Ok(Statement::Setting { command, name: "xmloption".to_string(), value: Some(word) });
             } else if !set && self.is_kw("transaction") {
                 self.bump();
                 self.expect_kw("isolation")?;
@@ -1049,6 +1056,9 @@ mod tests {
         assert!(show(&expr("1 - 2 - 3")) == "((1 - 2) - 3)");
         assert!(show(&expr("-2 ^ 2")) == "(-2 ^ 2)");
         assert!(show(&expr("- x ^ 2")) == "((-x) ^ 2)");
+        assert!(show(&expr("@ a - b * 2 | c")) == "((@(a - (b * 2))) | c)");
+        assert!(show(&expr("a * ~ b + 1 = c")) == "((a * (~(b + 1))) = c)");
+        assert!(show(&expr("- @ a + 1")) == "(-(@(a + 1)))");
         assert!(show(&expr("a OR b AND NOT c = d")) == "(a OR (b AND (NOT (c = d))))");
         assert!(show(&expr("a || b = c")) == "((a || b) = c)");
         assert!(show(&expr("a + 1 IS NOT NULL")) == "((a + 1) IS NOT NULL)");

@@ -165,7 +165,7 @@ pub(crate) fn indexes(db: &Engine,rows: &mut Rows,t: &Table,x: &Index) {
 }
 
 /// Whether an extension adds the type.
-fn added(ty: Type) -> bool { matches!(ty,Type::Citext | Type::Hstore) }
+fn added(ty: Type) -> bool { matches!(ty,Type::Citext | Type::Hstore) || crate::ltree_ext::owns(ty) }
 
 /// The schema and name of the user's type that `information_schema` reports
 /// for a column: an enum's, a composite's or a range's, also under a domain,
@@ -173,7 +173,7 @@ fn added(ty: Type) -> bool { matches!(ty,Type::Citext | Type::Hstore) }
 fn own_type(db: &Engine,c: &ColumnDef) -> Option<(String,String)> {
     let oid = declared_type(db,c);
     let array = c.ty.element().is_some();
-    let mut found = if array { db.objects.types.get(&oid.wrapping_sub(1)).or_else(|| db.objects.types.get(&oid)) }
+    let mut found = if array { db.objects.types.get(&types::element_oid(oid)).or_else(|| db.objects.types.get(&oid)) }
         else { db.objects.types.get(&oid) }?;
     // A domain reports its base type, an array of domains the domain.
     if let (false,named::Data::Domain(d)) = (array,&found.kind) {
@@ -264,8 +264,8 @@ pub(crate) fn information(db: &Engine,rows: &mut Rows,t: &Table) {
             fields.extend([("table_type",text(if t.view.is_some() { "VIEW" } else if t.schema == temporary::TEMP { "LOCAL TEMPORARY" } else { "BASE TABLE" })),("is_insertable_into",yn(t.view.is_none() || db.updatable(t,false,16).0 & 8 == 8)),("is_typed",yn(false))]);
             rows.push(&fields);
         }
-        "columns" => columns(db,rows,t,&base),
-        "role_table_grants"|"column_privileges"|"table_privileges" => {
+        "columns" if t.kind() != "materialized view" => columns(db,rows,t,&base),
+        "role_table_grants"|"column_privileges"|"table_privileges" if t.kind() != "materialized view" => {
             let a=db.acl(t.oid,"table");
             let mut seen=BTreeSet::new();
             for g in &a.items {
